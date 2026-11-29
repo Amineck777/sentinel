@@ -684,3 +684,34 @@
   color: var(--text);
   word-break: break-word;
 }
+
+/* 話題のまとまり(段階5)。グラフの凡例の話題の名前。押すとその話題を光らせる */
+.mem-topic {
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.mem-topic:hover {
+  border-color: var(--line);
+}
+.mem-topic.on {
+  border-color: var(--cyan);
+  background: color-mix(in srgb, var(--cyan) 14%, transparent);
+}
+
+/* 関係の見直しの提案: 線の元 → 関係 → 線の先 */
+.mem-proposal__edge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.mem-proposal__arrow {
+  color: var(--amber, #d9a03f);
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: nowrap;
+}

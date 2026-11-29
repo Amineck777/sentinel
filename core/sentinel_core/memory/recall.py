@@ -9,6 +9,7 @@
 決まり:
 - 出来事は、今のキャラとの出来事だけ(論点5)。汎用モードでは事実だけ
 - 期限(expires_at)を過ぎた予定・約束は入れない
+- しまった記憶(段階5。長く使っていない・期限切れ)は固定枠に入れず、検索の点を弱める
 - 短期記憶(そのまま渡す直近の会話)の中の発言から作った出来事は入れない(同じ話が二重になる)
 - 意味の検索に失敗しても(埋め込みモデルが無い・時間切れ)、キーワード検索だけで続ける
 
@@ -113,6 +114,7 @@ class Recaller:
         related_max: int = 3,
         related_min_score: float = 0.25,
         inferred_weight: float = 0.5,
+        archived_weight: float = 0.5,
     ) -> None:
         self._lt = longterm
         self._embedder = embedder  # None なら意味の検索はしない(キーワードだけ)
@@ -129,6 +131,8 @@ class Recaller:
         self._related_max = related_max
         self._related_min = related_min_score
         self._inferred_weight = inferred_weight
+        # しまった記憶(段階5)の検索の点に掛ける数。0 にすると、しまった記憶は思い出さない
+        self._archived_weight = archived_weight
 
     async def recall(
         self,
@@ -149,8 +153,8 @@ class Recaller:
         for f in self._lt.active_facts(limit=40):
             if not (f["pinned"] or float(f["importance"]) >= FIXED_IMPORTANCE):
                 continue
-            if _expired(f, today):
-                continue
+            if _expired(f, today) or f.get("archived_at"):
+                continue  # しまった記憶(段階5)は、話題が合ったときだけ思い出す
             cost = estimate_tokens(f["content"]) + 2
             if used + cost > self._fixed_tokens:
                 break
@@ -386,7 +390,11 @@ class Recaller:
             scores[key] *= (1.0 + 0.5 * float(row.get("importance") or 0)) * (
                 1.0 + 0.3 * math.exp(-days / 30)
             )
-        ranked = sorted(scores, key=lambda k: scores[k], reverse=True)
+            if row.get("archived_at"):
+                # しまった記憶(段階5)は弱める。話題がはっきり合ったときだけ上に来る
+                scores[key] *= self._archived_weight
+        # 点が 0 のもの(archived_weight = 0 のときのしまった記憶)は入れない
+        ranked = sorted((k for k in scores if scores[k] > 0), key=lambda k: scores[k], reverse=True)
         top = scores[ranked[0]] if ranked else 1.0
         return [(k, scores[k] / top) for k in ranked]
 

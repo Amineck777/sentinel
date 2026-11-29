@@ -11,6 +11,8 @@ dependencies = [
     "platformdirs>=4.2",
     # 記憶の意味の検索(ADR 0116 論点3)。SQLite の拡張として、ベクトルの距離を計算する
     "sqlite-vec>=0.1.6",
+    # 記憶の話題のまとまり(記憶のグラフ 段階5)。グラフの分析。純 Python で配布が楽
+    "networkx>=3.2",
 ]
 
 [project.optional-dependencies]
@@ -49,6 +51,11 @@ files = ["sentinel_core"]
 # voicevox_core は任意(scripts/setup_voicevox_core.py で入れる)。CI には無いので型を探さない
 [[tool.mypy.overrides]]
 module = ["voicevox_core", "voicevox_core.*"]
+ignore_missing_imports = true
+
+# networkx は型情報を持たない(話題のまとまりでしか使わない)
+[[tool.mypy.overrides]]
+module = ["networkx", "networkx.*"]
 ignore_missing_imports = true
 
 # sqlite_vec は型情報(py.typed)を持たない

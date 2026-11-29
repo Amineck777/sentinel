@@ -1,13 +1,14 @@
 """記憶の窓(一覧・編集・忘れる・完全に削除・元に戻す・不具合の記録)の API。
 
 記憶のグラフ化 設計書 v0.1 の段階1。書き込みはすべて memory/graph.py(グラフの係)を通す。
-- GET    /v1/memory/items?type=fact|episode|entity&status=active|forgotten|superseded|all
+- GET    /v1/memory/items?type=fact|episode|entity&status=active|archived|forgotten|superseded|all
   (entity = 人物・組織・場所・概念・目標。段階3)
 - GET    /v1/memory/items/{type}/{id}            詳細(中身・つながり・変更の記録)
 - PATCH  /v1/memory/items/{type}/{id}            直す(文・分類・重要度・期限・固定。
                                                  ものは名前・種類・別名)
 - POST   /v1/memory/items/{type}/{id}/forget     忘れる(思い出さないだけ。行も原文も残る)
-- POST   /v1/memory/items/{type}/{id}/restore    思い出す(忘れたものを戻す)
+- POST   /v1/memory/items/{type}/{id}/restore    思い出す(忘れた・しまったものを戻す)
+- POST   /v1/memory/items/{type}/{id}/archive    しまう(事実・出来事。段階5)
 - POST   /v1/memory/items/{type}/{id}/confirm    「合っている」と確かめる
 - GET    /v1/memory/items/{type}/{id}/purge      完全に削除すると何が消えるか
 - DELETE /v1/memory/items/{type}/{id}?confirm=yes 完全に削除(取り消せない)
@@ -16,11 +17,12 @@
 - GET    /v1/memory/changes                      最近の変更(操作ごと)
 - POST   /v1/memory/changes/{batch_id}/undo      その操作を取り消す
 - GET    /v1/problems                            不具合の記録(エラーの返答・失敗した記憶づくり)
-- GET    /v1/graph?status=active|all&limit=2000  グラフの点と線(段階2)
+- GET    /v1/graph?status=active|all&limit=2000  グラフの点と線(段階2)と話題のまとまり(段階5)
 - GET    /v1/memory/turns?limit=50               参照履歴: 最近の返答と、思い出した記憶の数(段階4)
 - GET    /v1/memory/turns/{turn_id}              返答1回で思い出した記憶と、その道すじ
 - GET    /v1/memory/proposals?which=open|decided|all  整理係の提案(段階5)
 - POST   /v1/memory/proposals/{id}/decide        提案を決める {action: keep_a|keep_b|reject|hold}
+                                                 (関係の見直しは confirm|remove|reject|hold)
 - POST   /v1/memory/proposals/{id}/reopen        決めた提案を未決に戻す(承認なら変更も取り消す)
 - GET    /v1/memory/organize                     整理係の最近の記録と、動いているか
 - POST   /v1/memory/organize                     今すぐ整理する(終わるまで待つ。数分かかることも)
@@ -136,8 +138,8 @@ def _reindex(request: Request) -> None:
 async def list_items(
     request: Request, type: str = "fact", status: str = "active", limit: int = 500
 ) -> dict[str, Any]:
-    if status not in ("active", "forgotten", "superseded", "all"):
-        raise HTTPException(400, "status は active / forgotten / superseded / all です")
+    if status not in ("active", "archived", "forgotten", "superseded", "all"):
+        raise HTTPException(400, "status は active / archived / forgotten / superseded / all です")
     items = _call(_graph(request).list_items, type, status, max(1, min(limit, 2000)))
     return {"items": items, "categories": list(FACT_CATEGORIES)}
 
@@ -174,6 +176,12 @@ async def forget_item(request: Request, item_type: str, item_id: str) -> dict[st
 async def restore_item(request: Request, item_type: str, item_id: str) -> dict[str, Any]:
     result: dict[str, Any] = _call(_graph(request).set_status, item_type, item_id, "active")
     _reindex(request)
+    return result
+
+
+@router.post("/memory/items/{item_type}/{item_id}/archive")
+async def archive_item(request: Request, item_type: str, item_id: str) -> dict[str, Any]:
+    result: dict[str, Any] = _call(_graph(request).set_status, item_type, item_id, "archived")
     return result
 
 

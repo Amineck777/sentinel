@@ -11,10 +11,12 @@ import {
   INFERRED_COLOR,
   KIND_COLOR,
   KIND_NAME,
+  NO_TOPIC_COLOR,
   RELATION_COLOR,
   RELATION_NAME,
   buildGraph,
   neighborhood,
+  topicColor,
   type EdgeAttrs,
   type NodeAttrs,
 } from "./graphModel";
@@ -30,6 +32,7 @@ import { call, itemTypeOf, type GraphData, type ItemType } from "./memoryApi";
  * - 点の上にマウスを置くとまわりだけ濃くなり、選ぶと右に詳細が出る(一覧と同じ詳細)
  * - 段階4: highlight を渡すと、その点と線だけを光らせる(参照履歴で、返答に使った記憶と
  *   たどった道すじを見せる)
+ * - 段階5: 色を「話題のまとまり」に切り替えられる。話題の名前を押すと、その話題の記憶を光らせる
  */
 
 type Mode = "global" | "local";
@@ -66,6 +69,9 @@ export function GraphView(props: {
   const [mode, setMode] = useState<Mode>("global");
   const [depth, setDepth] = useState(1);
   const [layoutRunning, setLayoutRunning] = useState(false);
+  // 点の色: 種類ごと / 話題のまとまりごと(段階5)。topicFocus は光らせている話題
+  const [colorBy, setColorBy] = useState<"kind" | "topic">("kind");
+  const [topicFocus, setTopicFocus] = useState<string | null>(null);
   // WebGL が使えるか(使えない PC ではグラフを描かず、一覧を使ってもらう)
   const [webgl] = useState(() => {
     const canvas = document.createElement("canvas");
@@ -89,7 +95,14 @@ export function GraphView(props: {
     matches: null as Set<string> | null, // 検索に合う点
     trailEdges: null as Set<string> | null, // 光らせる線(参照履歴の道すじ。null なら線は点で決める)
     selected: null as string | null,
+    topicColors: null as Map<string, string> | null, // 話題の色(話題で色分けするときだけ)
   });
+
+  // 話題 ID → 色。話題で色分けしないときは null
+  const topicColors = useMemo(() => {
+    if (colorBy !== "topic" || !data?.topics) return null;
+    return new Map(data.topics.map((t) => [t.id, topicColor(t.color)]));
+  }, [colorBy, data]);
 
   useEffect(() => {
     let alive = true;
@@ -142,6 +155,9 @@ export function GraphView(props: {
       // 参照履歴: マウスを置いていない間は、返答に使った記憶と道すじだけを濃くする
       v.focus = highlight.nodes;
       v.trailEdges = highlight.edges;
+    } else if (topicFocus && !hoveredRef.current) {
+      // 話題の名前を押した: その話題の記憶を濃くする
+      v.focus = new Set(g.filterNodes((_id, a) => a.topic === topicFocus));
     } else if (focusId && g.hasNode(focusId)) {
       const f = new Set([focusId]);
       g.forEachEdge(focusId, (e, _a, src, dst) => {
@@ -156,7 +172,7 @@ export function GraphView(props: {
     const q = query.trim().toLowerCase();
     v.matches = q ? new Set(g.filterNodes((_id, a) => a.text.toLowerCase().includes(q))) : null;
     sigmaRef.current?.refresh();
-  }, [mode, selected, depth, query, highlight]);
+  }, [mode, selected, depth, query, highlight, topicFocus]);
 
   // グラフと描画を作る(データが変わったときだけ)
   useEffect(() => {
@@ -200,7 +216,18 @@ export function GraphView(props: {
           const dimmed = (v.focus && !v.focus.has(node)) || (v.matches && !v.matches.has(node));
           if (dimmed) return { ...attrs, color: DIM_NODE, label: "", zIndex: 0 };
           const lit = v.focus?.has(node) || v.matches?.has(node);
-          return { ...attrs, zIndex: 1, forceLabel: !!lit, highlighted: node === v.selected };
+          // 話題で色分け: 使っている記憶だけ話題の色にする(忘れた・古い版は灰色のまま)
+          const color =
+            v.topicColors && attrs.status === "active"
+              ? ((attrs.topic && v.topicColors.get(attrs.topic)) ?? NO_TOPIC_COLOR)
+              : attrs.color;
+          return {
+            ...attrs,
+            color,
+            zIndex: 1,
+            forceLabel: !!lit,
+            highlighted: node === v.selected,
+          };
         },
         edgeReducer: (edge, attrs) => {
           const v = viewRef.current;
@@ -290,8 +317,9 @@ export function GraphView(props: {
   useEffect(() => {
     viewRef.current.kinds = kinds;
     viewRef.current.relations = relations;
+    viewRef.current.topicColors = topicColors;
     applyView();
-  }, [kinds, relations, applyView]);
+  }, [kinds, relations, topicColors, applyView]);
 
   // 局所グラフでは選んだ点へ寄り、全体に戻したら全体が見える視点に戻す
   useEffect(() => {
@@ -360,6 +388,17 @@ export function GraphView(props: {
           </select>
         )}
         <select
+          value={colorBy}
+          onChange={(e) => {
+            setColorBy(e.target.value as "kind" | "topic");
+            setTopicFocus(null);
+          }}
+          aria-label="点の色"
+        >
+          <option value="kind">色: 種類</option>
+          <option value="topic">色: 話題のまとまり</option>
+        </select>
+        <select
           value={status}
           onChange={(e) => setStatus(e.target.value as "active" | "all")}
           aria-label="状態"
@@ -413,6 +452,38 @@ export function GraphView(props: {
           </label>
         ))}
       </div>
+      {colorBy === "topic" && (
+        <div className="mem-filters mem-filters--legend" aria-label="話題のまとまり">
+          {(data?.topics ?? []).length === 0 ? (
+            <span className="mem-legend mem-dim">
+              まだ話題のまとまりがありません。「提案」タブの「今すぐ整理する」で作れます
+            </span>
+          ) : (
+            (data?.topics ?? []).map((t) => (
+              <button
+                key={t.id}
+                className={`mem-legend mem-topic${topicFocus === t.id ? " on" : ""}`}
+                onClick={() => setTopicFocus(topicFocus === t.id ? null : t.id)}
+                title={
+                  t.named_by === "fallback"
+                    ? "AI が名前を付けられなかったので、中心の記憶から付けた名前"
+                    : "AI が付けた名前"
+                }
+              >
+                <i className="mem-dot" style={{ background: topicColor(t.color) }} />
+                {t.label}
+                <span className="mem-dim">{t.size}</span>
+              </button>
+            ))
+          )}
+          {(data?.topics ?? []).length > 0 && (
+            <span className="mem-legend mem-dim">
+              <i className="mem-dot" style={{ background: NO_TOPIC_COLOR }} />
+              どの話題にも入らない
+            </span>
+          )}
+        </div>
+      )}
       <div className="mem-canvas-wrap">
         <div ref={containerRef} className="mem-canvas" />
         {error && <p className="mem-canvas__note mem-error">{error}</p>}

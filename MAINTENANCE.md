@@ -49,7 +49,7 @@ $r.debug.vector_hits | Format-Table text, distance
 
 ---
 
-## 記憶のグラフ・記憶の窓(ADR 0117、学習ノート 10〜15)
+## 記憶のグラフ・記憶の窓(ADR 0117、学習ノート 10〜16)
 
 | 設定(`memory.`) | 今の値 | 何が変わるか | 見直す目安 |
 |---|---|---|---|
@@ -112,6 +112,25 @@ $r.debug.vector_hits | Format-Table text, distance
 - **聞き直したいとき**: 聞いた組は `mem_proposals` に残り(何もなしは status = clear)、二度と聞かない。モデルを替えたあと(PC 買い替え後など)に聞き直すなら、`DELETE FROM mem_proposals WHERE status='clear'` で「何もなし」の組だけ消す(決めた提案は残す)
 - **sqlite-vec が無い PC**: 候補探し(`close_pairs`)が Python で全部の組の距離を測るので、記憶が千件を超えると遅い。コアの窓(ログ)に「sqlite-vec を読み込めません」が出ていたら入れ直す
 
+### しまい込み・弱い推測の見直し・話題のまとまり(段階5の後半、学習ノート 16)
+
+| 設定(`memory.`) | 今の値 | 何が変わるか | 見直す目安 |
+|---|---|---|---|
+| `organize_archive_enabled` | true | 古い記憶を自動でしまうか | しまわれて困る記憶が多い → false にして、手で「しまう」だけにする |
+| `organize_archive_unused_days` | 365 | これだけ話にも思い出しにも出てこない記憶をしまう | 記憶が数千件を超えて思い出しが散る → 180 へ |
+| `organize_archive_max_importance` | 0.3 | 重要度がこれより低い記憶だけ、使っていなければしまう | 雑談の出来事がいつまでも残る → 0.4 へ |
+| `recall_archived_weight` | 0.5 | しまった記憶の検索の点に掛ける数 | しまった記憶が返答に出すぎる → 0.3 へ。0 で検索にも出さない |
+| `organize_weak_edge_confidence` | 0.5 | 推測の関係で、確かさがこれより低いものを見直しに出す | 見直しが多すぎる → 0.4 へ |
+| `organize_weak_edge_days` | 30 | 推測してからこれだけたっても一度も使われていない関係だけ | 見直しが早すぎる → 60 へ |
+| `organize_weak_edge_max` | 10 | 1回の整理で出す見直しの数 | 一度に出すぎる → 5 へ |
+| `organize_topics_enabled` | true | 話題のまとまりを作るか | 名前がおかしい・GPU を使わせたくない → false(前回の話題はそのまま残る) |
+| `organize_topic_min_size` | 4 | この数以上の記憶が集まったまとまりだけを話題にする | 小さな話題ばかり → 6 へ |
+| `organize_topic_max` | 12 | 名前を付ける話題の数(色は12色) | 色が足りない・見分けにくい → 8 へ |
+
+- **しまい込みの当たり具合**: 「変更の記録」で だれ = 整理係 の操作を見る。しまわれて困った記憶は「しまうのをやめる」で戻す(マスターが触った記憶は、その後1年しまわない)
+- **話題の名前を付け直したいとき**: 前回とメンバーが半分以上重なる話題は名前を使い続ける。全部付け直すなら `DELETE FROM mem_topics; DELETE FROM mem_topic_members;` のあと「今すぐ整理する」(話題は作り直せる二次記録)
+- **話題の分け方**: `topics.py` の `TOPIC_EDGE_WEIGHT`(線の種類ごとの重み)と Louvain 法の `SEED`。出来事 1つに話題が寄りすぎるなら、mentions の重みを 0.3 へ下げる
+
 ## 人格(エヴァ)
 
 - 人格の正は Pack の `persona/system.md`(私的。git に入れない)。直したら `scripts/build_modelfile.py` で Modelfile を作り直し、`scripts/install_pack.py` で Pack を入れ直す
@@ -131,4 +150,5 @@ $r.debug.vector_hits | Format-Table text, distance
 ## 依存
 
 - `sqlite-vec`(記憶の意味の検索)。配布ビルドでは `scripts/build_sidecar.py` が同梱する。上げたら配布ビルドで記憶の検索が動くか確かめる
+- `networkx`(話題のまとまり。段階5)。純 Python。入っていないとき、話題づくりだけを飛ばす(コアは動く)。上げたら配布ビルドで「今すぐ整理する」を押し、グラフの「色: 話題のまとまり」が出るか確かめる
 - Ollama は embeddinggemma が動く版が必要(`ollama pull embeddinggemma` が通れば OK)

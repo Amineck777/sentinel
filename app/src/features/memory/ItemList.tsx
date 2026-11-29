@@ -5,6 +5,7 @@ import {
   ENTITY_KIND_LABEL,
   ORIGIN_LABEL,
   STATUS_LABEL,
+  isArchived,
   itemText,
   localTime,
   type Item,
@@ -62,6 +63,7 @@ export function ItemList(props: {
           aria-label="状態"
         >
           <option value="active">使っている</option>
+          {itemType !== "entity" && <option value="archived">しまった</option>}
           <option value="forgotten">忘れた</option>
           {itemType === "fact" && <option value="superseded">古い版</option>}
           <option value="all">すべて</option>
@@ -119,6 +121,9 @@ export function ItemList(props: {
                   )}
                   {item.status !== "active" && (
                     <span className="mem-badge mem-badge--dim">{STATUS_LABEL[item.status]}</span>
+                  )}
+                  {"archived_at" in item && isArchived(item) && (
+                    <span className="mem-badge mem-badge--dim">しまった</span>
                   )}
                   <span className="mem-imp" title={`重要度 ${item.importance}`}>
                     <i style={{ width: `${Math.round(item.importance * 100)}%` }} />
