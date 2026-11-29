@@ -66,6 +66,8 @@ export type Edge = {
   dst: string;
   type: string;
   origin: Origin;
+  confidence: number;
+  status: string;
   rationale: string | null;
   src_label: string | null;
   dst_label: string | null;
@@ -203,6 +205,7 @@ export const ACTOR_LABEL: Record<string, string> = {
   master: "マスター",
   extractor: "記憶づくり",
   dedup: "重複のまとめ",
+  inferrer: "関係の推測",
   system: "システム",
 };
 
@@ -220,6 +223,8 @@ export const ACTION_LABEL: Record<string, string> = {
   link: "つないだ",
   pin: "固定",
   undo: "取り消し",
+  reject: "却下した",
+  unlink: "線を外した",
 };
 
 export const EDGE_LABEL: Record<string, string> = {
@@ -227,7 +232,21 @@ export const EDGE_LABEL: Record<string, string> = {
   precedes: "時間の順",
   mentions: "触れている(出来事 → 事実・もの、事実 → もの)",
   similar_to: "意味が近い",
+  causes: "原因と結果(推測)",
+  part_of: "所属(推測)",
+  develops_into: "発展(推測)",
+  depends_on: "前提(推測)",
+  related_to: "関連(推測)",
 };
+
+/** AI が推測する関係の種類(段階3。コアの inferrer.RELATION_TYPES と同じ) */
+export const INFERRED_TYPES = new Set([
+  "causes",
+  "part_of",
+  "develops_into",
+  "depends_on",
+  "related_to",
+]);
 
 export const STATUS_LABEL: Record<string, string> = {
   active: "使っている",

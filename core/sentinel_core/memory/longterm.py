@@ -649,7 +649,130 @@ class LongTermStore:
                 "ORDER BY 4 LIMIT ?",
                 (model, model, limit),
             ).fetchall()
-        return [(r[0], r[1], r[2]) for r in rows]
+            out = [(str(r[0]), str(r[1]), str(r[2])) for r in rows]
+            # もの(人物・概念など。段階3)は、関係の推測で近い記憶を探すために埋め込む。
+            # 名前だけだと短すぎるので、種類と別名も入れる(「人物: 田中さん(別名: 田中部長)」)
+            if len(out) < limit:
+                kinds = ",".join(f"'{k}'" for k in graph.ENTITY_KINDS)
+                for r in c.execute(
+                    "SELECT n.id, n.kind, n.label FROM mem_nodes n "
+                    "LEFT JOIN memory_embeddings e ON e.item_type='entity' AND e.item_id=n.id "
+                    f"WHERE n.kind IN ({kinds}) AND n.status='active' "
+                    "AND (e.item_id IS NULL OR e.model<>?) ORDER BY n.created_at LIMIT ?",
+                    (model, limit - len(out)),
+                ).fetchall():
+                    out.append(("entity", str(r[0]), entity_text(c, r[0], r[1], r[2])))
+        return out
+
+    # --- 関係の推測(記憶のグラフ 段階3) ---
+    def nodes_to_infer(self, model: str, limit: int) -> list[tuple[str, str, str, list[float]]]:
+        """まだ関係を推測していない有効な記憶(ID, kind, 文, 埋め込み)。古い順。
+
+        埋め込みが無いものは待つ(近い記憶を探せないため)。
+        """
+        with self._tx() as c:
+            rows = c.execute(
+                "SELECT n.id, n.kind, n.label, e.embedding FROM mem_nodes n "
+                "JOIN memory_embeddings e ON e.item_id=n.id AND e.model=? "
+                "WHERE n.status='active' AND n.inferred_model IS NOT ? "
+                "ORDER BY n.created_at, n.rowid LIMIT ?",
+                (model, model, limit),
+            ).fetchall()
+        return [(r[0], r[1], r[2], unpack_vector(r[3])) for r in rows]
+
+    def infer_candidates(
+        self,
+        node_id: str,
+        vec: Sequence[float],
+        model: str,
+        *,
+        also: Sequence[str] = (),
+        limit: int,
+        max_distance: float,
+    ) -> list[tuple[str, str, str, float]]:
+        """関係を聞く相手の候補(ID, kind, 文, 距離)。近い順に limit 件まで。
+
+        相手は「推測を済ませた記憶」と also(同じ回で先に聞く記憶)だけ。
+        こうすると、どの組も、後から来た方を処理するときに一度だけ聞かれる。
+        何かの線がある組(却下した推測も含む)は聞かない。
+        """
+        params = {
+            "model": model,
+            "dim": len(vec),
+            "also": json.dumps(list(also)),
+            "q": pack_vector(vec),
+        }
+        where = (
+            "FROM memory_embeddings e JOIN mem_nodes n ON n.id=e.item_id "
+            "WHERE e.model=:model AND e.dim=:dim AND n.status='active' "
+            "AND (n.inferred_model IS :model OR n.id IN (SELECT value FROM json_each(:also)))"
+        )
+        with self._vec_tx() as (c, ok):
+            if ok:
+                rows = [
+                    (r[0], r[1], r[2], float(r[3]))
+                    for r in c.execute(
+                        "SELECT n.id, n.kind, n.label, "
+                        f"vec_distance_cosine(e.embedding, :q) AS d {where} ORDER BY d LIMIT :lim",
+                        {**params, "lim": limit * 3 + 1},
+                    )
+                ]
+            else:
+                rows = sorted(
+                    (
+                        (r[0], r[1], r[2], cosine_distance(vec, unpack_vector(r[3])))
+                        for r in c.execute(
+                            f"SELECT n.id, n.kind, n.label, e.embedding {where}", params
+                        )
+                    ),
+                    key=lambda x: x[3],
+                )[: limit * 3 + 1]
+            out: list[tuple[str, str, str, float]] = []
+            for nid, kind, text, d in rows:
+                if len(out) >= limit or d > max_distance:
+                    break
+                if nid == node_id or graph.has_edge(c, node_id, nid):
+                    continue
+                out.append((nid, kind, text, d))
+        return out
+
+    def save_inferred(
+        self,
+        batch: graph.Batch,
+        relations: Sequence[Any],
+        done_ids: Sequence[str],
+        model: str,
+    ) -> int:
+        """推測した関係を線にし、聞き終えた記憶に印を付ける。足した線の数を返す。
+
+        relations は inferrer.Relation の並び。保存の直前にも線の有無を確かめる
+        (聞いている間に、マスターが別の線を張ったり却下したりしているかもしれないため)。
+        """
+        added = 0
+        with self._tx() as c:
+            for r in relations:
+                alive = c.execute(
+                    "SELECT COUNT(*) FROM mem_nodes WHERE id IN (?,?) AND status='active'",
+                    (r.src, r.dst),
+                ).fetchone()[0]
+                if alive < 2 or graph.has_edge(c, r.src, r.dst):
+                    continue
+                graph.add_edge(
+                    c,
+                    batch,
+                    r.src,
+                    r.dst,
+                    r.type,
+                    origin="inferred",
+                    confidence=r.confidence,
+                    rationale=r.reason,
+                )
+                added += 1
+            c.executemany(
+                "UPDATE mem_nodes SET inferred_model=? WHERE id=?",
+                [(model, i) for i in done_ids],
+            )
+        return added
 
     def save_embedding(
         self, item_type: str, item_id: str, model: str, vec: Sequence[float]
@@ -750,6 +873,7 @@ class LongTermStore:
                 "SELECT e.item_type, e.item_id, e.embedding FROM memory_embeddings e "
                 "JOIN mem_nodes n ON n.id=e.item_id "
                 "WHERE e.model=? AND n.status='active' AND n.linked_model IS NOT ? "
+                "AND n.kind IN ('fact','episode') "  # ものは意味の近さの線を張らない(推測で結ぶ)
                 "ORDER BY n.created_at LIMIT ?",
                 (model, model, limit),
             ).fetchall()
@@ -887,6 +1011,22 @@ def is_similar(a: str, b: str) -> bool:
     if not ga or not gb:
         return _FACT_NOISE.sub("", a) == _FACT_NOISE.sub("", b)
     return len(ga & gb) / len(ga | gb) >= SIMILAR_THRESHOLD
+
+
+_ENTITY_KIND_NAME = {
+    "person": "人物",
+    "org": "組織",
+    "place": "場所",
+    "concept": "概念",
+    "goal": "目標",
+}
+
+
+def entity_text(c: sqlite3.Connection, node_id: str, kind: str, label: str) -> str:
+    """ものの埋め込みに使う文。「人物: 田中さん(別名: 田中部長)」の形。"""
+    aliases = graph.aliases_of(c, node_id)
+    text = f"{_ENTITY_KIND_NAME.get(kind, kind)}: {label}"
+    return text + (f"(別名: {'、'.join(aliases)})" if aliases else "")
 
 
 def _load_sqlite_vec(c: sqlite3.Connection) -> bool:

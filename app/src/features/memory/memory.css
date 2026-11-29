@@ -565,3 +565,10 @@
   color: var(--dim);
   pointer-events: none;
 }
+
+/* 推測の関係の「合っている / 違う」(段階3) */
+.mem-judge {
+  display: flex;
+  gap: 12px;
+  margin-top: 2px;
+}

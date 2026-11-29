@@ -429,6 +429,8 @@ def upsert_entity(
                     "INSERT OR IGNORE INTO mem_aliases(node_id,alias,created_at) VALUES(?,?,?)",
                     (found, a, now),
                 )
+        if new_aliases:  # 埋め込みの文(名前と別名)が変わったので作り直す
+            c.execute("DELETE FROM memory_embeddings WHERE item_id=?", (found,))
         node_id, created = found, False
         node_kind = row["kind"]
     else:
@@ -717,7 +719,8 @@ class MemoryGraph:
                     "SELECT e.*, s.label AS src_label, d.label AS dst_label, s.kind AS src_kind, "
                     "d.kind AS dst_kind FROM mem_edges e "
                     "LEFT JOIN mem_nodes s ON s.id=e.src LEFT JOIN mem_nodes d ON d.id=e.dst "
-                    "WHERE e.src=? OR e.dst=? ORDER BY e.rowid",
+                    # 却下した推測は見せない(同じ推測を繰り返さないための印として残っている)
+                    "WHERE (e.src=? OR e.dst=?) AND e.status<>'rejected' ORDER BY e.rowid",
                     (item_id, item_id),
                 )
             ]
@@ -844,6 +847,9 @@ class MemoryGraph:
                 sets["origin"] = "confirmed"
                 sets["confidence"] = 1.0
             sets["updated_at"] = now_iso()
+            if {"label", "kind", "aliases"} & set(changes):
+                # 埋め込みの文(種類・名前・別名)が変わったので作り直す(関係の推測で使う)
+                c.execute("DELETE FROM memory_embeddings WHERE item_id=?", (item_id,))
             with tracked(c, batch, "edit", "entity", item_id):
                 cols = ", ".join(f"{k}=:{k}" for k in sets)
                 c.execute(f"UPDATE mem_nodes SET {cols} WHERE id=:id", {**sets, "id": item_id})
@@ -939,6 +945,36 @@ class MemoryGraph:
                         (now_iso(), item_id),
                     )
         return {"batch_id": batch.id, "item_id": item_id}
+
+    # --- 推測の線を確かめる(段階3) ---
+    def judge_edge(self, edge_id: str, correct: bool) -> dict[str, Any]:
+        """AI が推測した関係(線)を、マスターが「合っている」「違う」と判断する。
+
+        合っている → 確認済み(confirmed)にし、確かさを 1.0 に(画面で実線になる)。
+        違う → 却下(rejected)にする。行は消さずに残し、同じ組を二度と推測しない。
+        どちらも変更の記録に残るので、元に戻せる。
+        """
+        batch = Batch("master", "推測の関係を確かめた" if correct else "推測の関係を却下した")
+        with connect(self._path) as c:
+            row = snapshot(c, "edge", edge_id)
+            if row is None:
+                raise NotFoundError("その関係は見つかりません")
+            if row["status"] != "active":
+                raise GraphError("この関係は、もう使っていません")
+            action = "confirm" if correct else "reject"
+            with tracked(c, batch, action, "edge", edge_id):
+                if correct:
+                    c.execute(
+                        "UPDATE mem_edges SET origin='confirmed', confidence=1.0, updated_at=? "
+                        "WHERE id=?",
+                        (now_iso(), edge_id),
+                    )
+                else:
+                    c.execute(
+                        "UPDATE mem_edges SET status='rejected', updated_at=? WHERE id=?",
+                        (now_iso(), edge_id),
+                    )
+        return {"batch_id": batch.id, "item_id": edge_id}
 
     # --- 元に戻す ---
     def undo(self, batch_id: str) -> dict[str, Any]:

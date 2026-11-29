@@ -7,6 +7,7 @@ import {
   CATEGORY_LABEL,
   ENTITY_KINDS,
   ENTITY_KIND_LABEL,
+  INFERRED_TYPES,
   ORIGIN_LABEL,
   STATUS_LABEL,
   call,
@@ -75,6 +76,11 @@ export function DetailPanel(props: {
   const confidence = fact?.confidence ?? entity?.confidence;
   const path = `/memory/items/${itemType}/${itemId}`;
   const active = item.status === "active";
+  /** 推測の線を確かめる・却下する。選んでいる記憶はそのまま(線の ID を選び直さない) */
+  const judge = async (edgeId: string, verdict: "confirm" | "reject"): Promise<Done> => {
+    const done = await call<Done>(core, `/memory/edges/${edgeId}/${verdict}`, post());
+    return { batch_id: done.batch_id, item_id: itemId };
+  };
 
   return (
     <aside className="mem-detail" aria-label="記憶の詳細">
@@ -204,7 +210,34 @@ export function DetailPanel(props: {
                   <button className="mem-link" onClick={() => props.onSelect(other, kind)}>
                     {label ?? "(削除済み)"}
                   </button>
+                  {INFERRED_TYPES.has(e.type) && (
+                    <span className={`mem-badge mem-origin--${e.origin}`}>
+                      {e.origin === "confirmed"
+                        ? "確認済み"
+                        : `AI の推測 ${Math.round(e.confidence * 100)}%`}
+                    </span>
+                  )}
                   {e.rationale && <div className="mem-dim mem-small">{e.rationale}</div>}
+                  {INFERRED_TYPES.has(e.type) && e.origin === "inferred" && (
+                    <div className="mem-judge">
+                      <button
+                        className="mem-link"
+                        onClick={() => void run("関係を確かめました", () => judge(e.id, "confirm"))}
+                      >
+                        合っている
+                      </button>
+                      <button
+                        className="mem-link"
+                        onClick={() =>
+                          void run("違う関係として外しました(もう推測しません)", () =>
+                            judge(e.id, "reject"),
+                          )
+                        }
+                      >
+                        違う
+                      </button>
+                    </div>
+                  )}
                 </li>
               );
             })}
@@ -268,6 +301,12 @@ function relationText(type: string, out: boolean, self: ItemType, otherKind: str
     supersedes: ["古い版", "新しい版"],
     precedes: ["次の出来事", "前の出来事"],
     similar_to: ["意味が近い", "意味が近い"],
+    // AI の推測(段階3)。A → B の関係を、A から見た B、B から見た A の呼び方で
+    causes: ["これが原因で起きたこと", "原因・きっかけ"],
+    part_of: ["所属先・全体", "含まれるもの"],
+    develops_into: ["発展した先", "発展する前"],
+    depends_on: ["前提にしているもの", "これを前提にするもの"],
+    related_to: ["関連", "関連"],
   };
   const pair = names[type];
   return pair ? pair[out ? 0 : 1] : type;
