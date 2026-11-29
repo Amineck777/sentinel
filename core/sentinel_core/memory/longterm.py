@@ -197,8 +197,24 @@ class LongTermStore:
                 )
                 self._index(c, "episode", eid, result.episode.summary)
                 counts["episodes"] = 1
+            # 似た事実がすでにあれば足さない(会話のまとまりごとに同じ事実が何度も出るため)。
+            # 代わりに既存の方を「再確認した」として、更新日時と確かさを上げる
+            known = [
+                (r["id"], r["content"], float(r["confidence"]))
+                for r in c.execute(
+                    "SELECT id, content, confidence FROM facts WHERE status='active'"
+                )
+            ]
             for fact in result.facts:
-                self._insert_fact(c, fact, character_id, model, now)
+                same = next((k for k in known if is_similar(k[1], fact.content)), None)
+                if same is not None:
+                    c.execute(
+                        "UPDATE facts SET confidence=?, updated_at=? WHERE id=?",
+                        (max(same[2], fact.confidence), now, same[0]),
+                    )
+                    continue
+                fid = self._insert_fact(c, fact, character_id, model, now)
+                known.append((fid, fact.content, fact.confidence))  # 同じ回の中の重複も防ぐ
                 counts["facts"] += 1
             for corr in result.corrections:
                 if self._apply_correction(c, corr, character_id, model, now, messages):
@@ -380,6 +396,20 @@ class LongTermStore:
                 ).fetchall()
         return [dict(r) for r in rows]
 
+    def reset_derived(self) -> dict[str, int]:
+        """長期記憶(出来事・事実・索引・記憶づくりの記録)をすべて消す。原文は残す。
+
+        記憶は原文から作る二次記録なので、記憶づくりの指示文を直したときなどに、
+        これで消してから作り直せる(ADR 0105・0116)。消した件数を返す。
+        注意: 画面で直した事実や固定枠の指定(PR4)も消える。
+        """
+        out: dict[str, int] = {}
+        with self._tx() as c:
+            for table in ("episodes", "facts", "memory_fts", "memory_jobs"):
+                out[table] = int(c.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+                c.execute(f"DELETE FROM {table}")
+        return out
+
     def list_jobs(self, limit: int = 50) -> list[dict[str, Any]]:
         with self._tx() as c:
             rows = c.execute(
@@ -450,6 +480,26 @@ _SPLIT = re.compile(r"[\s、。,.!?！？「」『』()（）\[\]【】・:：;�
 _KANJI_OR_KATAKANA_RUN = re.compile(r"[\u4e00-\u9fff々]+|[\u30a1-\u30fa\u30fc]+")
 # 3文字の窓をいくつまで使うか(長い発言で検索式が巨大にならないように)
 MAX_TRIGRAMS = 64
+
+
+# 似ているとみなす、3文字の窓の重なりの割合(Jaccard 係数)。高めにして「ほぼ同じ文」だけを拾う。
+# 低くすると、短い文で別の事実まで同じと見てしまう(「猫を飼っている」と「犬を飼っている」は 0.67)。
+# 別の事実を捨てるより、重複が残る方がまし(重複は画面で消せる。言い換えの重複は PR3 の意味の検索で)
+SIMILAR_THRESHOLD = 0.8
+# 比べる前に外す、どの事実にも付く言葉と記号
+_FACT_NOISE = re.compile(r"マスターは|マスターが|[\s、。,.!?！？「」]")
+
+
+def is_similar(a: str, b: str) -> bool:
+    """2つの事実がほぼ同じ内容か(3文字の窓がどれだけ重なるかで見る)。"""
+    ga, gb = _grams(_FACT_NOISE.sub("", a)), _grams(_FACT_NOISE.sub("", b))
+    if not ga or not gb:
+        return _FACT_NOISE.sub("", a) == _FACT_NOISE.sub("", b)
+    return len(ga & gb) / len(ga | gb) >= SIMILAR_THRESHOLD
+
+
+def _grams(text: str) -> set[str]:
+    return {text[i : i + 3] for i in range(len(text) - 2)}
 
 
 def query_terms(query: str) -> tuple[list[str], list[str]]:

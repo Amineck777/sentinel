@@ -6,6 +6,7 @@
 - GET  /v1/memory/jobs      記憶づくりの記録(新しい順)
 - GET  /v1/memory/search    キーワード検索(?q=...&character_id=...)
 - POST /v1/memory/extract   区切りを待たずに、今すぐ記憶を作る
+- POST /v1/memory/rebuild?confirm=yes  記憶(出来事・事実)を消して、原文から作り直す
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 
@@ -64,3 +65,17 @@ async def search(request: Request, q: str, character_id: str | None = None) -> d
 async def extract_now(request: Request) -> dict[str, Any]:
     """今すぐ記憶を作る(終わるまで待って件数を返す)。チャットの生成中は何もしない。"""
     return {"result": await request.app.state.memory.run_pending()}
+
+
+@router.post("/memory/rebuild")
+async def rebuild(request: Request, confirm: str = "") -> dict[str, Any]:
+    """記憶を消して、原文から作り直す(記憶づくりの指示を直したとき用)。原文は消さない。
+
+    取り違えて呼ばないよう、confirm=yes が無ければ断る。作り直しは終わるまで待つ。
+    """
+    if confirm != "yes":
+        raise HTTPException(400, "記憶を消して作り直すには ?confirm=yes を付けてください")
+    memory = request.app.state.memory
+    memory.on_user_activity()  # 動いている記憶づくりを止めてから消す
+    deleted = request.app.state.longterm.reset_derived()
+    return {"deleted": deleted, "result": await memory.run_pending()}

@@ -46,6 +46,8 @@ episode(この会話で何があったか):
 facts(マスター本人について、後の会話で役立つこと):
 - 対象は、マスターの好み・苦手、予定、約束、仕事・学業、健康、人間関係、プロフィール、習慣
 - {assistant}自身のこと、一般的な知識、その場限りのこと(「今お茶を飲んでいる」など)は入れない
+- 今の気分・疲れ・眠さ・空腹・体調など「その時だけの状態」は facts に入れない。episode に書く
+  (×「マスターは現在、疲れを感じている」 ○ 何度も話題になるなら「マスターは残業が多い」)
 - content は1文で、主語は「マスターは」
 - category は次のどれか: profile / preference / plan / promise / work / health /
   relationship / habit / other
@@ -201,11 +203,23 @@ def _episode(value: Any, pending: Sequence[PendingMessage]) -> NewEpisode | None
     )
 
 
+# 「その時だけの状態」を見分ける手がかり。時を表す語と、状態を表す語の両方を含む事実は捨てる。
+# 指示文でも禁じているが、小さなモデルは守らないことがある(実機で「マスターは現在、疲れを
+# 感じている」が4件できた)ための安全網。片方だけ(「現在SEとして働いている」)なら残す
+_NOW_WORDS = ("現在", "今日", "今は", "今、", "いま", "さっき", "今朝", "今夜", "今晩")
+_STATE_WORDS = ("疲れ", "疲労", "眠", "空腹", "お腹", "気分", "だる", "しんど", "体調")
+
+
+def is_momentary(content: str) -> bool:
+    """その時だけの状態(長く覚える事実ではないもの)か。"""
+    return any(w in content for w in _NOW_WORDS) and any(w in content for w in _STATE_WORDS)
+
+
 def _fact(value: Any, pending: Sequence[PendingMessage]) -> NewFact | None:
     if not isinstance(value, dict):
         return None
     content = str(value.get("content") or "").strip()
-    if not content:
+    if not content or is_momentary(content):
         return None
     category = str(value.get("category") or "other")
     expires = value.get("expires_at")

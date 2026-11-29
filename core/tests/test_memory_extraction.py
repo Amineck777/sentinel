@@ -390,3 +390,66 @@ def test_complete_json_asks_for_json_and_falls_back():
     assert asyncio.run(run()) == '{"facts": []}'
     assert seen[0]["response_format"] == {"type": "json_object"} and seen[0]["stream"] is False
     assert "response_format" not in seen[1] and seen[1]["model"] == "eva"
+
+
+# --- 実機で見つかった問題への対策 ---
+
+
+def test_momentary_states_are_not_kept_as_facts():
+    pending = [_pm(1, "user", "疲れた。SEの仕事は大変")]
+    text = json.dumps(
+        {
+            "episode": None,
+            "facts": [
+                {"category": "health", "content": "マスターは現在、疲れを感じている。"},
+                {"category": "work", "content": "マスターは現在SEとして働いている。"},
+            ],
+        }
+    )
+    # その時だけの状態は捨て、「現在」が付いていても状態でなければ残す
+    assert [f.content for f in parse(text, pending, {}).facts] == [
+        "マスターは現在SEとして働いている。"
+    ]
+
+
+def test_same_fact_is_not_added_twice_but_reconfirmed(tmp_path: Path):
+    store, lt = _setup(tmp_path)
+    sid = _talk(store, "eva", ("user", "SEをしている"))
+    _save(lt, sid, "eva", Extraction(None, [_fact("マスターの職業はSEである。", confidence=0.6)]))
+    store.add_message(sid, "user", "SEの仕事、今日も大変だった", character_id="eva")
+    counts = _save(
+        lt,
+        sid,
+        "eva",
+        Extraction(
+            None,
+            [
+                _fact("マスターの職業はSEである", confidence=0.9),  # ほぼ同じ文
+                _fact("マスターは猫を飼っている"),
+                _fact("マスターは犬を飼っている"),  # 似た形でも別の事実は残す
+            ],
+        ),
+    )
+    assert counts["facts"] == 2
+    facts = {f["content"]: f for f in lt.list_facts()}
+    assert set(facts) == {
+        "マスターの職業はSEである。",
+        "マスターは猫を飼っている",
+        "マスターは犬を飼っている",
+    }
+    assert facts["マスターの職業はSEである。"]["confidence"] == 0.9  # 再確認で確かさが上がる
+
+
+def test_rebuild_clears_memory_and_recreates_from_raw(tmp_path: Path):
+    settings = Settings.load(data_dir=tmp_path)
+    app = create_app(settings=settings, token=TOKEN, dev=True, llm=JsonLLM())
+    with TestClient(app) as c, c.websocket_connect(f"/v1/stream?token={TOKEN}") as ws:
+        c.post("/v1/chat", headers=H, json={"content": "今日はカレーを作った"})
+        while ws.receive_json()["type"] != "message_done":
+            pass
+        c.post("/v1/memory/extract", headers=H)
+        assert c.post("/v1/memory/rebuild", headers=H).status_code == 400  # 確認なしは断る
+        r = c.post("/v1/memory/rebuild", headers=H, params={"confirm": "yes"}).json()
+        assert r["deleted"]["facts"] == 1 and r["deleted"]["episodes"] == 1
+        assert r["result"]["facts"] == 1  # 原文から作り直した
+        assert len(c.get("/v1/memory/facts", headers=H).json()["facts"]) == 1

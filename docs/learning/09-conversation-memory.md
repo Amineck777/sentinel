@@ -227,6 +227,22 @@ python -c "import sqlite3,os;p=os.path.expandvars(r'%LOCALAPPDATA%\sentinel\sent
 
 OpenAI 互換の `response_format: {"type": "json_object"}` で「JSON だけ返す」ように頼む(`OpenAICompatClient.complete_json`)。受け付けないサーバーなら外してやり直す。
 
+### 実機で見つかった質の問題と対策
+
+初めて実機で作ったとき、事実が「マスターは現在、疲れを感じている。」×4 になった。
+
+| 問題 | 対策 |
+|---|---|
+| その時だけの状態が事実になる | 指示文に×と○の例を足した。さらにコード側でも、時を表す語(現在・今日…)と状態を表す語(疲れ・眠…)の**両方**を含む事実は捨てる(`extractor.is_momentary`)。「現在SEとして働いている」は状態の語が無いので残る |
+| 会話のまとまりごとに同じ事実が出る | 保存のとき、有効な事実とほぼ同じ文(3文字の窓の重なり 0.8 以上)なら足さず、既存の方の更新日時と確かさを上げる(`longterm.is_similar`) |
+| 作ってしまった記憶を直したい | `POST /v1/memory/rebuild?confirm=yes` で、出来事・事実だけを消して原文から作り直す |
+
+**学び:** 似ているかの判定を甘くすると、短い文で別の事実を同じと見てしまう(「猫を飼っている」と「犬を飼っている」は 0.67)。**別の事実を捨てるより、重複が残る方がまし**なので、しきい値は高めにした。言い換えの重複は、PR3 の意味の検索で見つけられるようになる。
+
+```powershell
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8765/v1/memory/rebuild?confirm=yes" -Headers $h
+```
+
 ### キーワード検索(FTS5 の trigram)
 
 **一言で:** 3文字ずつずらした窓を OR で探し、一致が多いものほど上に来る(bm25)。
