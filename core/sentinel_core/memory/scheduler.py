@@ -87,6 +87,9 @@ class MemoryScheduler:
         self._timer: asyncio.Task[None] | None = None  # 区切りを待つタイマー
         self._job: asyncio.Task[dict[str, int]] | None = None  # 動いている記憶づくり
         self._lock = asyncio.Lock()  # 記憶づくりは同時に1つだけ
+        # 埋め込みづくりも同時に1つだけ(記憶づくりの後と、記憶の窓で直した後の両方から呼ばれる)
+        self._index_lock = asyncio.Lock()
+        self._index_task: asyncio.Task[tuple[int, int]] | None = None
 
     # --- 合図(ChatService / app.py から呼ぶ) ---
     def start(self) -> None:
@@ -114,6 +117,10 @@ class MemoryScheduler:
             self._job.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._job
+        if self._index_task and not self._index_task.done():
+            self._index_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._index_task
 
     # --- 本体 ---
     async def run_pending(self) -> dict[str, int]:
@@ -152,6 +159,16 @@ class MemoryScheduler:
         total["embedded"], total["merged"] = await self.index_embeddings()
         return total
 
+    def schedule_index(self) -> None:
+        """埋め込みづくりを裏で始める(記憶の窓で直した・戻した記憶を、すぐ意味の検索で引けるように)。
+
+        埋め込みは CPU で作るので、会話(GPU)とは取り合わない。
+        """
+        if self._embedder is None:
+            return
+        if self._index_task is None or self._index_task.done():
+            self._index_task = asyncio.get_running_loop().create_task(self.index_embeddings())
+
     async def index_embeddings(self) -> tuple[int, int]:
         """埋め込みがまだ無い記憶に埋め込みを作る。(作った数, まとめた重複の数) を返す。
 
@@ -159,21 +176,30 @@ class MemoryScheduler:
         """
         if self._embedder is None:
             return 0, 0
-        model = self._embedder.model
+        async with self._index_lock:
+            return await self._index_embeddings(self._embedder)
+
+    async def _index_embeddings(self, embedder: Embedder) -> tuple[int, int]:
+        model = embedder.model
         made = merged = 0
         while True:
             items = self._lt.missing_embeddings(model, limit=16)
             if not items:
                 break
             try:
-                vectors = await self._embedder.embed(
+                vectors = await embedder.embed(
                     [text for _, _, text in items], timeout=self._embed_timeout
                 )
             except EmbedError as e:
                 log.warning("埋め込みを作れませんでした(キーワード検索だけで続けます): %s", e)
                 break
             for (item_type, item_id, _), vec in zip(items, vectors, strict=True):
-                if item_type == "fact" and self._dedup_max_distance > 0:
+                # マスターが画面で直した・確かめた事実は、自動でまとめない(直した意味が消えるため)
+                if (
+                    item_type == "fact"
+                    and self._dedup_max_distance > 0
+                    and not self._lt.is_confirmed(item_id)
+                ):
                     # 古い順に処理するので、すでに埋め込みのある事実 = 先にあった事実と比べる
                     near = self._lt.search_vector(
                         vec,
@@ -184,7 +210,7 @@ class MemoryScheduler:
                         episodes=False,
                     )
                     if near and near[0].item_id != item_id:
-                        self._lt.merge_duplicate(item_id, near[0].item_id)
+                        self._lt.merge_duplicate(item_id, near[0].item_id, near[0].score)
                         log.info("同じ意味の事実をまとめました: %s → %s", item_id, near[0].item_id)
                         merged += 1
                         continue  # まとめた方は思い出さないので、埋め込みも要らない

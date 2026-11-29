@@ -1,6 +1,6 @@
 """長期記憶の確認用 API(ADR 0116 の PR2)。
 
-画面(歯車 → 記憶)は PR4 で作る。それまでは、ここを直接呼んで中身を確かめる。
+記憶を直す・忘れる・元に戻すのは記憶の窓(api/http/memory_window.py)。ここは中身を確かめる確認用。
 - GET  /v1/memory/facts     有効な事実(?all=true で置き換え済み・忘れたものも)
 - GET  /v1/memory/episodes  出来事(?character_id=eva でそのキャラの分だけ)
 - GET  /v1/memory/jobs      記憶づくりの記録(新しい順)

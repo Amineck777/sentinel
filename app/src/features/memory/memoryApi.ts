@@ -1,0 +1,232 @@
+/**
+ * 記憶の窓が使うコアの API(core/sentinel_core/api/http/memory_window.py)。
+ *
+ * 共通の api()(api/client.ts)は失敗の理由を「404 /path」としか返さない。
+ * 記憶の窓では「新しい方の変更から取り消してください」などコアの説明をそのまま見せたいので、
+ * ここで応答の detail を読んでエラー文にする。
+ */
+
+import type { CoreInfo } from "../../api/client";
+
+export type ItemType = "fact" | "episode";
+export type Origin = "stated" | "extracted" | "inferred" | "confirmed";
+export type Status = "active" | "forgotten" | "superseded";
+
+export type Fact = {
+  id: string;
+  category: string;
+  content: string;
+  kind: "fact" | "inference";
+  confidence: number;
+  importance: number;
+  pinned: number;
+  expires_at: string | null;
+  source_character_id: string | null;
+  status: Status;
+  superseded_by: string | null;
+  created_at: string;
+  updated_at: string;
+  origin: Origin | null;
+};
+
+export type Episode = {
+  id: string;
+  character_id: string | null;
+  started_at: string;
+  ended_at: string;
+  summary: string;
+  importance: number;
+  status: Status;
+  created_at: string;
+  origin: Origin | null;
+};
+
+export type Item = Fact | Episode;
+
+export type Edge = {
+  id: string;
+  src: string;
+  dst: string;
+  type: string;
+  origin: Origin;
+  rationale: string | null;
+  src_label: string | null;
+  dst_label: string | null;
+  created_at: string;
+};
+
+export type Revision = {
+  id: string;
+  batch_id: string;
+  actor: string;
+  action: string;
+  reason: string | null;
+  created_at: string;
+  undone_by: string | null;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+};
+
+export type Detail = { item: Item & { origin: Origin }; edges: Edge[]; history: Revision[] };
+
+export type Change = {
+  batch_id: string;
+  actor: string;
+  reason: string | null;
+  created_at: string;
+  undone_by: string | null;
+  changes: {
+    action: string;
+    item_type: string;
+    item_id: string;
+    before: Brief | null;
+    after: Brief | null;
+  }[];
+};
+
+/** 変更の前後の要点(文・状態・固定・重要度・確かさ) */
+export type Brief = {
+  text: string;
+  status: string;
+  pinned?: boolean;
+  importance?: number;
+  origin?: Origin | null;
+};
+
+export type PurgePreview = {
+  items: { item_type: ItemType; item_id: string; text: string; status: string }[];
+  messages: number;
+  related: { item_type: ItemType; item_id: string; text: string; status: string }[];
+};
+
+export type Problems = {
+  turns: {
+    id: string;
+    character_id: string | null;
+    model: string | null;
+    started_at: string;
+    total_ms: number | null;
+    error: string;
+  }[];
+  memory_jobs: {
+    id: string;
+    character_id: string | null;
+    model: string | null;
+    started_at: string;
+    error: string | null;
+  }[];
+};
+
+/** 変更の結果。batch_id を「元に戻す」に使う */
+export type Done = { batch_id: string; item_id: string };
+
+export async function call<T>(core: CoreInfo, path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${core.baseUrl}/v1${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      "X-Sentinel-Token": core.token,
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (!res.ok) {
+    throw new Error(await errorText(res));
+  }
+  return res.json() as Promise<T>;
+}
+
+/** コアのエラー応答({detail: "..."} か、入力の検査なら {detail: [{msg}]})を1つの文にする */
+async function errorText(res: Response): Promise<string> {
+  try {
+    const body = (await res.json()) as { detail?: unknown };
+    if (typeof body.detail === "string") return body.detail;
+    if (Array.isArray(body.detail)) {
+      return body.detail
+        .map((d: { msg?: string }) => (d.msg ?? "").replace(/^Value error, /, ""))
+        .join(" / ");
+    }
+  } catch {
+    // 本文が JSON でない(コアが落ちている等)
+  }
+  return `コアがエラーを返しました(${res.status})`;
+}
+
+export const post = (body?: unknown): RequestInit => ({
+  method: "POST",
+  body: body === undefined ? undefined : JSON.stringify(body),
+});
+export const patch = (body: unknown): RequestInit => ({
+  method: "PATCH",
+  body: JSON.stringify(body),
+});
+
+// --- 画面に出す言葉 ---
+export const ORIGIN_LABEL: Record<Origin, string> = {
+  stated: "本人が言った",
+  extracted: "会話から",
+  inferred: "推測",
+  confirmed: "確認済み",
+};
+
+export const CATEGORY_LABEL: Record<string, string> = {
+  profile: "プロフィール",
+  preference: "好み",
+  plan: "予定",
+  promise: "約束",
+  work: "仕事・学業",
+  health: "体調",
+  relationship: "人間関係",
+  habit: "習慣",
+  other: "その他",
+};
+
+export const ACTOR_LABEL: Record<string, string> = {
+  master: "マスター",
+  extractor: "記憶づくり",
+  dedup: "重複のまとめ",
+  system: "システム",
+};
+
+export const ACTION_LABEL: Record<string, string> = {
+  create: "作った",
+  revise: "直した(新しい版)",
+  reconfirm: "再確認",
+  correct: "会話で訂正",
+  supersede: "古い版にした",
+  forget: "忘れた",
+  restore: "思い出した",
+  edit: "直した",
+  confirm: "確かめた",
+  merge: "まとめた",
+  link: "つないだ",
+  pin: "固定",
+  undo: "取り消し",
+};
+
+export const EDGE_LABEL: Record<string, string> = {
+  supersedes: "新しい版と古い版のつながり",
+};
+
+export const STATUS_LABEL: Record<string, string> = {
+  active: "使っている",
+  forgotten: "忘れた",
+  superseded: "古い版",
+};
+
+/** DB の UTC 時刻(2026-11-29T01:00:00Z)を、この PC の時刻で短く */
+export function localTime(stamp: string | null | undefined): string {
+  if (!stamp) return "";
+  const d = new Date(stamp);
+  if (Number.isNaN(d.getTime())) return stamp;
+  return d.toLocaleString("ja-JP", {
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function itemText(item: Item): string {
+  return "content" in item ? item.content : item.summary;
+}

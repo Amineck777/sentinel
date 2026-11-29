@@ -34,6 +34,16 @@
         "skipTaskbar": true,
         "visible": false,
         "dragDropEnabled": false
+      },
+      {
+        "label": "memory",
+        "title": "SENTINEL 記憶",
+        "url": "memory.html",
+        "width": 1000,
+        "height": 700,
+        "minWidth": 420,
+        "minHeight": 360,
+        "visible": false
       }
     ],
     "security": {

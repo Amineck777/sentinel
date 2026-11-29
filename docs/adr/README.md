@@ -20,5 +20,6 @@
 | [0114](0114-avatar-desktop-ui.md) | アバターは透明な別窓に常駐させ、状態はチャット窓が決めて送る | Accepted |
 | [0115](0115-bundle-voicevox-core.md) | VOICEVOX CORE をコアに同梱し、アプリ無しで声を出す(ENGINE は選択肢として残す) | Accepted |
 | [0116](0116-conversation-memory-v1.md) | 会話の記憶 v1:原文から「出来事」と「マスターの事実」を会話の区切りで作り、固定枠＋ハイブリッド検索で思い出す | Accepted |
+| [0117](0117-memory-graph-on-sqlite.md) | 記憶のグラフは SQLite の表(ノード・エッジ・変更の記録)で作り、書き込みを1か所に集めて取り消せるようにする | Accepted |
 
 Proposed はロードマップで決めた方針で、作者の確認後に Accepted に変える。
