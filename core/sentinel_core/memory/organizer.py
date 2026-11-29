@@ -10,6 +10,15 @@
 
 GPU を使うので、記憶づくりと同じく、話しかけられたら止まる。LLM に聞いた組は、答えが
 「何もなし」でも記録し、同じ組を二度と聞かない(記憶ごとに一度だけ、の考えは段階3の推測と同じ)。
+
+段階5の後半で足した仕事(1回の整理で、この順に行う):
+1. しまい込み(LLM なし・自動): 期限を過ぎた予定・約束と、重要度が低く長く使っていない記憶を
+   「しまう」。しまった記憶を返答に使ったら戻す。軽い変更なので提案にしない(設計書 §6。
+   変更の記録に「整理係」として残り、まとめて取り消せる)
+2. 弱い推測の見直し(LLM なし・提案): 確かさが低く、長く一度も思い出しに使われていない
+   AI の推測の関係を「合っている / 違う / そのまま」の提案にする
+3. 話題のまとまり(NetworkX + LLM の名前): topics.py。グラフの色分けに使う
+4. 重複・食い違いの組を LLM に確かめる(前半)
 """
 
 from __future__ import annotations
@@ -25,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from sentinel_core.llm.client import LLMClient, LLMUnavailableError
-from sentinel_core.memory import graph
+from sentinel_core.memory import graph, topics
 from sentinel_core.memory.inferrer import KIND_NAME
 from sentinel_core.memory.longterm import LongTermStore
 from sentinel_core.memory.store import now_iso
@@ -165,6 +174,15 @@ class Organizer:
         max_pairs: int = 40,
         fact_max_distance: float = 0.3,
         entity_max_distance: float = 0.25,
+        archive_enabled: bool = True,
+        archive_unused_days: float = 365,
+        archive_max_importance: float = 0.3,
+        weak_edge_confidence: float = 0.5,
+        weak_edge_days: float = 30,
+        weak_edge_max: int = 10,
+        topics_enabled: bool = True,
+        topic_min_size: int = 4,
+        topic_max: int = 12,
     ) -> None:
         self._path = db_path
         self._lt = longterm
@@ -187,6 +205,21 @@ class Organizer:
         # 候補にする組の、埋め込みの距離の上限(事実どうし・ものどうし)
         self._fact_max_distance = fact_max_distance
         self._entity_max_distance = entity_max_distance
+        # しまい込み: 重要度が archive_max_importance より低く、archive_unused_days 日のあいだ
+        # 話にも思い出しにも出てこない記憶(と、期限を過ぎた予定・約束)
+        self._archive_enabled = archive_enabled
+        self._archive_unused = timedelta(days=archive_unused_days)
+        self._archive_max_importance = archive_max_importance
+        # 弱い推測の見直し: 確かさが weak_edge_confidence より低く、weak_edge_days 日たっても
+        # 一度も思い出しに使われていない推測の関係。1回で weak_edge_max 件まで
+        self._weak_confidence = weak_edge_confidence
+        self._weak_age = timedelta(days=weak_edge_days)
+        self._weak_max = weak_edge_max
+        # 話題のまとまり: topic_min_size 個以上の点のまとまりを、大きい順に topic_max 個まで
+        self._topics_enabled = topics_enabled
+        self._topic_min_size = topic_min_size
+        self._topic_max = topic_max
+        self._graph = graph.MemoryGraph(db_path)
         self._timer: asyncio.Task[None] | None = None
         self._job: asyncio.Task[dict[str, int]] | None = None
         self._counts: dict[str, int] = _zero()
@@ -262,6 +295,11 @@ class Organizer:
                 self._job = None
 
     async def _organize(self, run_id: str, model: str | None) -> dict[str, int]:
+        if self._archive_enabled:
+            self._archive()
+        self._weak_edges(run_id)
+        if self._topics_enabled:
+            await self._topics(run_id, model)
         cands = self.candidates()
         for i in range(0, len(cands), PAIRS_PER_CALL):
             if self._is_busy():
@@ -274,13 +312,161 @@ class Organizer:
                 log.warning("記憶の整理の答えを読めませんでした: %s", e)
                 verdicts = {}
             self._save(run_id, model or self._default_model, chunk, verdicts)
-        if self._counts["merge"] or self._counts["conflict"]:
+        n = self._counts
+        if n["merge"] or n["conflict"] or n["archived"] or n["weak_edges"] or n["topics"]:
             log.info(
-                "記憶を整理しました(重複の提案 %d・食い違いの提案 %d)",
-                self._counts["merge"],
-                self._counts["conflict"],
+                "記憶を整理しました(重複 %d・食い違い %d・見直し %d の提案、しまった %d、"
+                "戻した %d、話題 %d)",
+                n["merge"],
+                n["conflict"],
+                n["weak_edges"],
+                n["archived"],
+                n["restored"],
+                n["topics"],
             )
         return dict(self._counts)
+
+    # --- 1. しまい込み ---
+    def _archive(self) -> None:
+        """使ったしまった記憶を戻し、古い記憶をしまう(どちらも変更の記録に残り、取り消せる)。"""
+        _, restored = self._graph.restore_used("整理係: しまっていた記憶を返答に使ったので戻した")
+        self._counts["restored"] = restored
+        items = self.archive_candidates()
+        if items:
+            expired = sum(1 for _, _, why in items if why == "expired")
+            self._graph.archive(
+                [(t, i) for t, i, _ in items],
+                f"整理係: 古い記憶をしまった(期限切れ {expired}・長く使っていない "
+                f"{len(items) - expired})",
+            )
+        self._counts["archived"] = len(items)
+
+    def archive_candidates(self, now: datetime | None = None) -> list[tuple[str, str, str]]:
+        """しまう記憶 (種類, ID, 理由 expired|unused)。
+
+        - expired: 期限(expires_at)が今日より前の予定・約束(思い出しでもすでに使っていない)
+        - unused: 重要度が低く、作った・再確認した日から archive_unused_days 日たち、その間に
+          一度も返答に使われていない(参照履歴に無い)事実・出来事
+        固定した事実と、マスターが確かめた記憶はしまわない(大事だと分かっているため)。
+        その期間にマスターが画面で触った記憶(直した・戻した・しまうのを取り消した)もしまわない
+        (取り消した次の回に、またしまうと、取り消した意味が無くなる)。
+        """
+        now = now or datetime.now(UTC)
+        today = now.astimezone().date().isoformat()
+        cutoff = (now - self._archive_unused).strftime("%Y-%m-%dT%H:%M:%SZ")
+        # その日より後に、返答に使ったか(参照履歴)
+        used = (
+            "EXISTS (SELECT 1 FROM recall_traces r JOIN turn_logs t ON t.id=r.turn_id "
+            "WHERE r.item_id=x.id AND t.started_at >= :cutoff)"
+        )
+        touched = (
+            "EXISTS (SELECT 1 FROM mem_revisions v WHERE v.item_id=x.id AND v.actor='master' "
+            "AND v.created_at >= :cutoff)"
+        )
+        args = {"today": today, "cutoff": cutoff, "imp": self._archive_max_importance}
+        out: list[tuple[str, str, str]] = []
+        with graph.connect(self._path) as c:
+            for r in c.execute(
+                "SELECT x.id, CASE WHEN x.expires_at IS NOT NULL AND x.expires_at < :today "
+                "THEN 'expired' ELSE 'unused' END AS why FROM facts x "
+                "JOIN mem_nodes n ON n.id=x.id "
+                "WHERE x.status='active' AND x.archived_at IS NULL AND x.pinned=0 "
+                f"AND n.origin<>'confirmed' AND NOT {touched} AND ("
+                " (x.expires_at IS NOT NULL AND x.expires_at < :today) OR "
+                f" (x.importance < :imp AND x.updated_at < :cutoff AND NOT {used}))",
+                args,
+            ):
+                out.append(("fact", r["id"], r["why"]))
+            for r in c.execute(
+                "SELECT x.id FROM episodes x JOIN mem_nodes n ON n.id=x.id "
+                "WHERE x.status='active' AND x.archived_at IS NULL AND n.origin<>'confirmed' "
+                f"AND NOT {touched} AND x.importance < :imp AND x.ended_at < :cutoff "
+                f"AND NOT {used}",
+                args,
+            ):
+                out.append(("episode", r["id"], "unused"))
+        return out
+
+    # --- 2. 弱い推測の見直し ---
+    def _weak_edges(self, run_id: str, now: datetime | None = None) -> None:
+        """弱く、使われていない推測の関係を、見直しの提案にする(一度提案した線は二度と出さない)。"""
+        if self._weak_max <= 0:
+            return
+        now = now or datetime.now(UTC)
+        cutoff = (now - self._weak_age).strftime("%Y-%m-%dT%H:%M:%SZ")
+        stamp = now_iso()
+        with graph.connect(self._path) as c:
+            used: set[str] = set()
+            for r in c.execute("SELECT edge_ids FROM recall_traces WHERE edge_ids<>'[]'"):
+                used.update(_json_list(r[0]))
+            rows = c.execute(
+                "SELECT e.id, e.confidence, e.created_at FROM mem_edges e "
+                "JOIN mem_nodes s ON s.id=e.src JOIN mem_nodes d ON d.id=e.dst "
+                "WHERE e.origin='inferred' AND e.status='active' AND e.confidence < ? "
+                "AND e.created_at < ? AND s.status='active' AND d.status='active' "
+                "AND NOT EXISTS (SELECT 1 FROM mem_proposals p "
+                "                WHERE p.item_type='edge' AND p.a_id=e.id) "
+                "ORDER BY e.confidence, e.created_at",
+                (self._weak_confidence, cutoff),
+            ).fetchall()
+            for r in rows:
+                if r["id"] in used:
+                    continue  # 一度でも思い出しに使った関係は、役に立っている
+                if self._counts["weak_edges"] >= self._weak_max:
+                    break
+                days = int(
+                    (
+                        now
+                        - datetime.strptime(r["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(
+                            tzinfo=UTC
+                        )
+                    ).days
+                )
+                c.execute(
+                    "INSERT OR IGNORE INTO mem_proposals(id,kind,item_type,a_id,b_id,status,"
+                    "reason,run_id,created_at) VALUES(?,'weak_edge','edge',?,'','pending',?,?,?)",
+                    (
+                        graph.new_id(),
+                        r["id"],
+                        f"AI の推測(確かさ {float(r['confidence']):.2f})のまま、{days}日のあいだ"
+                        "一度も思い出しに使われていません",
+                        run_id,
+                        stamp,
+                    ),
+                )
+                self._counts["weak_edges"] += 1
+
+    # --- 3. 話題のまとまり ---
+    async def _topics(self, run_id: str, model: str | None) -> None:
+        """まとまりを見つけ、新しいまとまりにだけ LLM が名前を付けて、全部入れ替える。
+
+        話しかけられて止まったときは保存しない(前回のまとまりのまま。次の回で作り直す)。
+        """
+        try:
+            with graph.connect(self._path) as c:
+                groups = topics.find_groups(c, self._topic_min_size, self._topic_max)
+                topics.match_previous(c, groups)
+        except ImportError:
+            log.warning("NetworkX が無いので、話題のまとまりは作りません")
+            return
+        new = [g for g in groups if g.reuse is None]
+        for i in range(0, len(new), topics.TOPICS_PER_CALL):
+            if self._is_busy():
+                raise asyncio.CancelledError
+            chunk = new[i : i + topics.TOPICS_PER_CALL]
+            try:
+                names = await topics.name_groups(self._llm, chunk, model)
+            except topics.TopicError as e:
+                log.warning("話題の名前の答えを読めませんでした: %s", e)
+                names = {}
+            for j, g in enumerate(chunk):
+                if j in names:
+                    g.name = names[j]
+        with graph.connect(self._path) as c:
+            for g in new:
+                if g.name is None:
+                    g.name, g.named_by = topics.fallback_name(c, g), "fallback"
+            self._counts["topics"] = topics.save(c, groups, run_id, model or self._default_model)
 
     def candidates(self) -> list[Candidate]:
         """LLM に見せる組。まだ聞いていない組を、近い順に max_pairs 件まで。
@@ -442,8 +628,26 @@ class Organizer:
 
 
 def _zero() -> dict[str, int]:
-    """1回の整理の件数。pairs = LLM に聞いた組、merge = 重複の提案、conflict = 食い違いの提案。"""
-    return {"pairs": 0, "merge": 0, "conflict": 0}
+    """1回の整理の件数。pairs = LLM に聞いた組、merge = 重複の提案、conflict = 食い違いの提案、
+    archived = しまった記憶、restored = 戻した記憶、weak_edges = 見直しの提案、topics = 話題の数。
+    """
+    return {
+        "pairs": 0,
+        "merge": 0,
+        "conflict": 0,
+        "archived": 0,
+        "restored": 0,
+        "weak_edges": 0,
+        "topics": 0,
+    }
+
+
+def _json_list(value: Any) -> list[str]:
+    try:
+        data = json.loads(value or "[]")
+    except (TypeError, ValueError):
+        return []
+    return [str(x) for x in data] if isinstance(data, list) else []
 
 
 def _describe(c: Any, item_type: str, item_id: str) -> tuple[str, str]:

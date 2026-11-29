@@ -335,7 +335,37 @@ CREATE TABLE IF NOT EXISTS mem_organize_runs (
 )
 """
 
-MIGRATIONS: list[str] = [_V1, _V2, _V3, _V4, _V5, _V6, _V7, _V8, _V9, _V10, _V11]
+# 版12: 記憶のグラフの段階5(後半)。古い記憶の「しまい込み」と、話題のまとまり。
+# - facts / episodes の archived_at: しまった日時(NULL = しまっていない)。しまった記憶は
+#   status は active のまま(話題がはっきり合えば検索で思い出す)。ノードの status は archived にし、
+#   固定枠・関係をたどる思い出し・グラフ・整理の候補からは外す。
+#   status の CHECK を変えずに済む(SQLite は CHECK を後から変えられず、表の作り直しになる)
+# - mem_topics: 話題のまとまり(NetworkX で見つけ、LLM が名前を付ける)。整理のたびに作り直す
+#   二次記録。color は画面の色の番号(前回と同じまとまりなら同じ色のまま)
+# - mem_topic_members: どの点がどの話題か(1つの点は1つの話題だけ)。rank は話題の中の中心さの順
+_V12 = """
+ALTER TABLE facts ADD COLUMN archived_at TEXT;
+ALTER TABLE episodes ADD COLUMN archived_at TEXT;
+CREATE TABLE IF NOT EXISTS mem_topics (
+  id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  color INTEGER,
+  named_by TEXT NOT NULL DEFAULT 'llm',
+  model TEXT,
+  run_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mem_topic_members (
+  node_id TEXT PRIMARY KEY,
+  topic_id TEXT NOT NULL,
+  rank INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_mem_topic_members_topic ON mem_topic_members(topic_id, rank)
+"""
+
+MIGRATIONS: list[str] = [_V1, _V2, _V3, _V4, _V5, _V6, _V7, _V8, _V9, _V10, _V11, _V12]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

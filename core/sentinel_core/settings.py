@@ -88,6 +88,8 @@ DEFAULTS: dict[str, Any] = {
         "recall_related_max": 3,
         "recall_related_min_score": 0.25,
         "recall_inferred_weight": 0.5,
+        # しまった記憶(段階5)の検索の点に掛ける数。0 なら、しまった記憶は思い出さない
+        "recall_archived_weight": 0.5,
         # 新しい事実と既存の事実の距離がこれ以下なら、同じ事実の言い換えとして1つにまとめる。
         # 0 ならまとめない
         "dedup_max_distance": 0.08,
@@ -108,6 +110,23 @@ DEFAULTS: dict[str, Any] = {
         "organize_max_pairs": 40,
         "organize_fact_max_distance": 0.3,
         "organize_entity_max_distance": 0.25,
+        # 段階5(後半)。古い記憶のしまい込み(自動。変更の記録から取り消せる):
+        # 期限を過ぎた予定・約束と、重要度が organize_archive_max_importance より低く、
+        # organize_archive_unused_days 日のあいだ話にも思い出しにも出てこない記憶をしまう
+        "organize_archive_enabled": True,
+        "organize_archive_unused_days": 365,
+        "organize_archive_max_importance": 0.3,
+        # 弱い推測の見直し(提案にする): AI の推測の関係で、確かさが organize_weak_edge_confidence
+        # より低く、organize_weak_edge_days 日たっても一度も思い出しに使われていないもの。
+        # 1回の整理で organize_weak_edge_max 件まで
+        "organize_weak_edge_confidence": 0.5,
+        "organize_weak_edge_days": 30,
+        "organize_weak_edge_max": 10,
+        # 話題のまとまり(NetworkX)。organize_topic_min_size 個以上の点のまとまりだけを話題にし、
+        # 大きい順に organize_topic_max 個まで LLM が名前を付ける
+        "organize_topics_enabled": True,
+        "organize_topic_min_size": 4,
+        "organize_topic_max": 12,
     },
     "app": {"language": "ja"},
 }

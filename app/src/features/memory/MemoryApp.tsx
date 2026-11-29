@@ -18,7 +18,7 @@ import { TraceView } from "./TraceView";
  * 段階5: 提案(整理係が見つけた重複・食い違いを、マスターが決める)。
  */
 type Tab = "list" | "graph" | "traces" | "proposals" | "changes" | "problems";
-export type StatusFilter = "active" | "forgotten" | "superseded" | "all";
+export type StatusFilter = "active" | "archived" | "forgotten" | "superseded" | "all";
 
 /** 直したあとに下に出す知らせ。batch があれば「元に戻す」を押せる */
 type Toast = { text: string; batch?: string; error?: boolean };

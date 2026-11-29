@@ -156,6 +156,7 @@ def sync_node(
     if origin is None:
         node = c.execute("SELECT origin FROM mem_nodes WHERE id=?", (item_id,)).fetchone()
         origin = node["origin"] if node else default_origin(item_type, r)
+    status = node_status(r)
     if item_type == "fact":
         values = (
             item_id,
@@ -164,7 +165,7 @@ def sync_node(
             origin,
             r["confidence"],
             r["importance"],
-            r["status"],
+            status,
             r["source_character_id"],
             None,
             r["expires_at"],  # 予定・約束の期限 = 有効期間の終わり
@@ -179,7 +180,7 @@ def sync_node(
             origin,
             1.0,  # 出来事は「あったこと」そのもの。確かさは事実ほど揺れない
             r["importance"],
-            r["status"],
+            status,
             r["character_id"],
             r["started_at"],  # 出来事の有効期間 = 会話の始まりから終わり
             r["ended_at"],
@@ -196,6 +197,17 @@ def sync_node(
         "updated_at=excluded.updated_at",
         values,
     )
+
+
+def node_status(row: dict[str, Any]) -> str:
+    """事実・出来事の行から、ノードの status を決める。
+
+    しまった記憶(archived_at あり)は、行の status は active のまま(話題が合えば検索で
+    思い出す)で、ノードだけ archived にする(固定枠・関係をたどる思い出し・グラフから外す)。
+    """
+    if row.get("archived_at") and row.get("status") == "active":
+        return "archived"
+    return str(row.get("status"))
 
 
 def index_text(c: sqlite3.Connection, item_type: str, item_id: str, text: str | None) -> None:
@@ -347,6 +359,13 @@ def link_mentions(
 
 # --- もの(人物・組織・場所・概念・目標。段階3) ---
 _ENTITY_IN = ",".join(f"'{k}'" for k in ENTITY_KINDS)
+# node_status と同じ決め方の SQL(突き合わせで使う)
+_NODE_STATUS_F = (
+    "(CASE WHEN f.archived_at IS NOT NULL AND f.status='active' THEN 'archived' ELSE f.status END)"
+)
+_NODE_STATUS_E = (
+    "(CASE WHEN e.archived_at IS NOT NULL AND e.status='active' THEN 'archived' ELSE e.status END)"
+)
 # 人の名前の後ろに付く敬称。「田中さん」と「田中」を同じ人と見るために外す(人物のときだけ)
 _HONORIFICS = ("さん", "くん", "君", "ちゃん", "様", "さま", "氏", "殿", "先輩")
 _SPACES = re.compile(r"\s+")
@@ -584,11 +603,13 @@ class MemoryGraph:
         with connect(self._path) as c:
             stale = c.execute(
                 "SELECT 'fact' AS t, f.id FROM facts f LEFT JOIN mem_nodes n ON n.id=f.id "
-                "WHERE n.id IS NULL OR n.label IS NOT f.content OR n.status IS NOT f.status "
+                "WHERE n.id IS NULL OR n.label IS NOT f.content "
+                f"  OR n.status IS NOT {_NODE_STATUS_F} "
                 "  OR n.importance IS NOT f.importance OR n.confidence IS NOT f.confidence "
                 "UNION ALL "
                 "SELECT 'episode', e.id FROM episodes e LEFT JOIN mem_nodes n ON n.id=e.id "
-                "WHERE n.id IS NULL OR n.label IS NOT e.summary OR n.status IS NOT e.status "
+                "WHERE n.id IS NULL OR n.label IS NOT e.summary "
+                f"  OR n.status IS NOT {_NODE_STATUS_E} "
                 "  OR n.importance IS NOT e.importance"
             ).fetchall()
             for r in stale:
@@ -664,23 +685,38 @@ class MemoryGraph:
         for e in edges:
             degree[e["src"]] = degree.get(e["src"], 0) + 1
             degree[e["dst"]] = degree.get(e["dst"], 0) + 1
+        with connect(self._path) as c:
+            # 話題のまとまり(段階5)。整理係が作る。まだ無ければ空
+            member = {
+                r["node_id"]: r["topic_id"]
+                for r in c.execute("SELECT node_id, topic_id FROM mem_topic_members")
+            }
+            topics = [
+                dict(r)
+                for r in c.execute(
+                    "SELECT id, label, size, color, named_by, updated_at FROM mem_topics "
+                    "ORDER BY size DESC, label"
+                )
+            ]
         for n in nodes:
             n["degree"] = degree.get(n["id"], 0)
             n["aliases"] = aliases.get(n["id"], [])
-        return {"nodes": nodes, "edges": edges, "total": total}
+            n["topic_id"] = member.get(n["id"])
+        return {"nodes": nodes, "edges": edges, "total": total, "topics": topics}
 
     # --- 読む ---
     def list_items(
         self, item_type: str, status: str = "active", limit: int = 500
     ) -> list[dict[str, Any]]:
-        """一覧(新しい順)。status は active / forgotten / superseded / all。
+        """一覧(新しい順)。status は active / archived(しまった)/ forgotten / superseded / all。
 
         entity(もの)は、話に出た回数が多い順(重要度)に、別名とつながりの数を付けて返す。
         """
         if _check_type(item_type) == "entity":
             return self._list_entities(status, limit)
         table = _table(item_type)
-        where = "" if status == "all" else "WHERE x.status=:status"
+        # しまった記憶は行の status が active のままなので、ノードの status で絞る
+        where = "" if status == "all" else "WHERE COALESCE(n.status, x.status)=:status"
         order = "x.rowid DESC" if item_type == "fact" else "x.ended_at DESC, x.rowid DESC"
         with connect(self._path) as c:
             rows = c.execute(
@@ -904,26 +940,85 @@ class MemoryGraph:
         return nid
 
     def set_status(self, item_type: str, item_id: str, status: str) -> dict[str, Any]:
-        """忘れる(forgotten)/ 思い出す(active に戻す)。忘れても行も原文も残る。"""
+        """忘れる(forgotten)/ しまう(archived)/ 思い出す(active に戻す)。
+
+        忘れても、しまっても、行も原文も残る。しまうのは事実と出来事だけ(段階5)。
+        active に戻すと、しまった印も外す。
+        """
         _check_type(item_type)
-        if status not in ("active", "forgotten"):
-            raise GraphError("状態は active か forgotten です")
-        action = "forget" if status == "forgotten" else "restore"
-        batch = Batch(
-            "master", "画面で忘れさせた" if status == "forgotten" else "画面で思い出させた"
-        )
+        if status not in ("active", "forgotten", "archived"):
+            raise GraphError("状態は active / forgotten / archived のどれかです")
+        if status == "archived" and item_type not in TEXT_COLUMN:
+            raise GraphError("しまえるのは事実と出来事だけです")
+        action = {"forgotten": "forget", "archived": "archive", "active": "restore"}[status]
+        reason = {
+            "forgotten": "画面で忘れさせた",
+            "archived": "画面でしまった",
+            "active": "画面で思い出させた",
+        }[status]
+        batch = Batch("master", reason)
         with connect(self._path) as c:
             row = snapshot(c, item_type, item_id)
             if row is None:
                 raise NotFoundError("その記憶は見つかりません")
             if row["status"] == "superseded" and status == "active":
                 raise GraphError("置き換え済みの古い版は戻せません。新しい版を直してください")
+            if status == "archived" and row["status"] != "active":
+                raise GraphError("しまえるのは、使っている記憶だけです")
             with tracked(c, batch, action, item_type, item_id):
-                stamped = item_type in ("fact", "entity")  # 出来事の表には更新日時が無い
-                sets = "status=?" + (", updated_at=?" if stamped else "")
-                args: list[Any] = [status] + ([now_iso()] if stamped else [])
-                c.execute(f"UPDATE {TABLES[item_type]} SET {sets} WHERE id=?", (*args, item_id))
+                if status == "archived":
+                    c.execute(
+                        f"UPDATE {TABLES[item_type]} SET archived_at=? WHERE id=?",
+                        (now_iso(), item_id),
+                    )
+                else:
+                    stamped = item_type in ("fact", "entity")  # 出来事の表には更新日時が無い
+                    sets = "status=?" + (", updated_at=?" if stamped else "")
+                    if item_type in TEXT_COLUMN and status == "active":
+                        sets += ", archived_at=NULL"
+                    args: list[Any] = [status] + ([now_iso()] if stamped else [])
+                    c.execute(f"UPDATE {TABLES[item_type]} SET {sets} WHERE id=?", (*args, item_id))
         return {"batch_id": batch.id, "item_id": item_id}
+
+    def archive(self, items: Sequence[tuple[str, str]], reason: str) -> str | None:
+        """整理係が記憶をしまう(段階5)。1回の整理で1つの操作にまとめる(まとめて取り消せる)。
+
+        しまうのは「軽い変更」なので提案にせず自動で行う(設計書 §6。マスターの決定 2026-11-29)。
+        しまった記憶を返答に使ったら、次の整理で戻す(restore_used)。戻り値は操作の ID。
+        """
+        return self._set_archived(items, reason, archived=True)
+
+    def restore_used(self, reason: str) -> tuple[str | None, int]:
+        """しまったあとで、返答に使った(参照履歴にある)記憶を戻す。(操作の ID, 件数)。"""
+        with connect(self._path) as c:
+            rows = c.execute(
+                "SELECT DISTINCT r.item_type, r.item_id FROM recall_traces r "
+                "JOIN turn_logs t ON t.id=r.turn_id "
+                "LEFT JOIN facts f ON r.item_type='fact' AND f.id=r.item_id "
+                "LEFT JOIN episodes e ON r.item_type='episode' AND e.id=r.item_id "
+                "WHERE COALESCE(f.archived_at, e.archived_at) IS NOT NULL "
+                "AND t.started_at >= COALESCE(f.archived_at, e.archived_at)"
+            ).fetchall()
+        items = [(r[0], r[1]) for r in rows]
+        return self._set_archived(items, reason, archived=False), len(items)
+
+    def _set_archived(
+        self, items: Sequence[tuple[str, str]], reason: str, *, archived: bool
+    ) -> str | None:
+        if not items:
+            return None
+        batch = Batch("organizer", reason)
+        now = now_iso()
+        with connect(self._path) as c:
+            for item_type, item_id in items:
+                if item_type not in TEXT_COLUMN:
+                    continue
+                with tracked(c, batch, "archive" if archived else "unarchive", item_type, item_id):
+                    c.execute(
+                        f"UPDATE {TABLES[item_type]} SET archived_at=? WHERE id=?",
+                        (now if archived else None, item_id),
+                    )
+        return batch.id
 
     def confirm(self, item_type: str, item_id: str) -> dict[str, Any]:
         """「合っている」と確かめる。推測(inference)は事実になり、確かさは 1.0 になる。"""
@@ -956,24 +1051,7 @@ class MemoryGraph:
         """
         batch = Batch("master", "推測の関係を確かめた" if correct else "推測の関係を却下した")
         with connect(self._path) as c:
-            row = snapshot(c, "edge", edge_id)
-            if row is None:
-                raise NotFoundError("その関係は見つかりません")
-            if row["status"] != "active":
-                raise GraphError("この関係は、もう使っていません")
-            action = "confirm" if correct else "reject"
-            with tracked(c, batch, action, "edge", edge_id):
-                if correct:
-                    c.execute(
-                        "UPDATE mem_edges SET origin='confirmed', confidence=1.0, updated_at=? "
-                        "WHERE id=?",
-                        (now_iso(), edge_id),
-                    )
-                else:
-                    c.execute(
-                        "UPDATE mem_edges SET status='rejected', updated_at=? WHERE id=?",
-                        (now_iso(), edge_id),
-                    )
+            _judge_edge(c, batch, edge_id, correct)
         return {"batch_id": batch.id, "item_id": edge_id}
 
     # --- 元に戻す ---
@@ -1121,6 +1199,17 @@ class MemoryGraph:
                 )
             ]
             for r in rows:
+                if r["item_type"] == "edge":
+                    # 弱い推測の見直し: a_id が線の ID。組の両方には、線の両端の記憶を入れる
+                    edge = _proposal_edge(c, r["a_id"])
+                    r["edge"] = edge
+                    for side, end in (("a", "src"), ("b", "dst")):
+                        r[side] = (
+                            _proposal_item(c, _item_type_of(edge[f"{end}_kind"]), edge[end])
+                            if edge
+                            else {"id": "", "text": None, "status": "deleted"}
+                        )
+                    continue
                 r["a"] = _proposal_item(c, r["item_type"], r["a_id"])
                 r["b"] = _proposal_item(c, r["item_type"], r["b_id"])
         return rows
@@ -1129,12 +1218,16 @@ class MemoryGraph:
         """提案を決める。action:
         - keep_a / keep_b: その方を残し、もう片方を「古い版」にする(重複はまとめる、
           食い違いは片方を正しいとする)。ものは、別名とつながりを残す方へ移す
-        - reject: 違う(別のこと・両方正しい)。同じ組はもう提案しない
+        - confirm / remove: 弱い推測の関係の見直し(item_type = edge)。合っている → 確認済み、
+          違う → 却下(思い出しで通らなくなる)
+        - reject: 違う(別のこと・両方正しい。関係の見直しなら「そのまま残す」)。もう提案しない
         - hold: 保留(あとで決める)
         承認(keep_*)の変更は変更の記録に残り、取り消すと提案は未決に戻る。
         """
-        if action not in ("keep_a", "keep_b", "reject", "hold"):
-            raise GraphError("action は keep_a / keep_b / reject / hold のどれかです")
+        if action not in ("keep_a", "keep_b", "confirm", "remove", "reject", "hold"):
+            raise GraphError(
+                "action は keep_a / keep_b / confirm / remove / reject / hold のどれかです"
+            )
         with connect(self._path) as c:
             p = c.execute("SELECT * FROM mem_proposals WHERE id=?", (proposal_id,)).fetchone()
             if p is None or p["status"] == "clear":
@@ -1143,7 +1236,34 @@ class MemoryGraph:
                 raise GraphError(
                     "この提案は、もう決めてあります。先に「戻す」で未決に戻してください"
                 )
+            edge = p["item_type"] == "edge"
+            pair_action = action in ("keep_a", "keep_b")
+            edge_action = action in ("confirm", "remove")
+            if (edge and pair_action) or (not edge and edge_action):
+                raise GraphError(
+                    "関係の見直しは confirm / remove、組の提案は keep_a / keep_b で決めます"
+                )
             now = now_iso()
+            if action in ("confirm", "remove"):
+                # 弱い推測の見直し(段階5): 合っている → 確認済み / 違う → 却下(線を外す)
+                why = (
+                    "見直しの提案: 推測の関係を確かめた"
+                    if action == "confirm"
+                    else "見直しの提案: 推測の関係を外した"
+                )
+                batch = Batch("master", why)
+                _judge_edge(c, batch, p["a_id"], action == "confirm")
+                c.execute(
+                    "UPDATE mem_proposals SET status='approved', decided_at=?, batch_id=? "
+                    "WHERE id=?",
+                    (now, batch.id, proposal_id),
+                )
+                return {
+                    "proposal_id": proposal_id,
+                    "status": "approved",
+                    "batch_id": batch.id,
+                    "item_id": p["a_id"],
+                }
             if action in ("reject", "hold"):
                 status = "rejected" if action == "reject" else "held"
                 c.execute(
@@ -1242,8 +1362,11 @@ class MemoryGraph:
                 c.execute("DELETE FROM mem_edges WHERE id=?", (e,))
                 c.execute("DELETE FROM mem_revisions WHERE item_id=?", (e,))
             _forget_traces(c, {i for _, i in items}, edges)
-            for _, i in items:  # 消した記憶についての提案も消す(段階5)
+            for _, i in items:  # 消した記憶についての提案と、話題の印も消す(段階5)
                 c.execute("DELETE FROM mem_proposals WHERE a_id=? OR b_id=?", (i, i))
+                c.execute("DELETE FROM mem_topic_members WHERE node_id=?", (i,))
+            for e in edges:  # 消した線の見直しの提案
+                c.execute("DELETE FROM mem_proposals WHERE item_type='edge' AND a_id=?", (e,))
             for m in messages:
                 c.execute("DELETE FROM messages WHERE id=?", (m,))
             # キーワード検索の索引(FTS5)の中にも、消した文の断片が残らないようにする
@@ -1352,6 +1475,38 @@ def _merge_entity(c: sqlite3.Connection, batch: Batch, keep: str, drop: str, why
     # 名前が変わったので、埋め込みを作り直す(関係の推測の候補探しで使う)
     c.execute("DELETE FROM memory_embeddings WHERE item_id=?", (keep,))
     add_edge(c, batch, keep, drop, "supersedes", origin="confirmed", rationale=why)
+
+
+def _judge_edge(c: sqlite3.Connection, batch: Batch, edge_id: str, correct: bool) -> None:
+    """推測の線を確認済みにする / 却下する(変更の記録に残る)。"""
+    row = snapshot(c, "edge", edge_id)
+    if row is None:
+        raise NotFoundError("その関係は見つかりません")
+    if row["status"] != "active":
+        raise GraphError("この関係は、もう使っていません")
+    action = "confirm" if correct else "reject"
+    with tracked(c, batch, action, "edge", edge_id):
+        if correct:
+            c.execute(
+                "UPDATE mem_edges SET origin='confirmed', confidence=1.0, updated_at=? WHERE id=?",
+                (now_iso(), edge_id),
+            )
+        else:
+            c.execute(
+                "UPDATE mem_edges SET status='rejected', updated_at=? WHERE id=?",
+                (now_iso(), edge_id),
+            )
+
+
+def _proposal_edge(c: sqlite3.Connection, edge_id: str) -> dict[str, Any] | None:
+    """見直しの提案の線の要点(両端の記憶の文も)。完全に削除した線は None。"""
+    row = c.execute(
+        "SELECT e.id, e.type, e.origin, e.confidence, e.status, e.rationale, e.created_at, "
+        "e.src, e.dst, s.kind AS src_kind, d.kind AS dst_kind FROM mem_edges e "
+        "LEFT JOIN mem_nodes s ON s.id=e.src LEFT JOIN mem_nodes d ON d.id=e.dst WHERE e.id=?",
+        (edge_id,),
+    ).fetchone()
+    return None if row is None else dict(row)
 
 
 def _forget_traces(c: sqlite3.Connection, ids: set[str], edges: set[str]) -> None:

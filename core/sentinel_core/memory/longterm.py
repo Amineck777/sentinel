@@ -284,8 +284,10 @@ class LongTermStore:
                 same = next((k for k in known if is_similar(k[1], fact.content)), None)
                 if same is not None:
                     with graph.tracked(c, batch, "reconfirm", "fact", same[0]):
+                        # しまっていた事実なら、また話に出たので戻す(段階5)
                         c.execute(
-                            "UPDATE facts SET confidence=?, updated_at=? WHERE id=?",
+                            "UPDATE facts SET confidence=?, updated_at=?, archived_at=NULL "
+                            "WHERE id=?",
                             (max(same[2], fact.confidence), now, same[0]),
                         )
                     mentioned.append((same[0], same[1], fact.about))
@@ -615,6 +617,8 @@ class LongTermStore:
             "mem_revisions",
             "recall_traces",  # 参照履歴(消した記憶の ID しか指さなくなるため)
             "mem_proposals",  # 整理の提案(指す記憶が無くなる。作り直したら聞き直す)
+            "mem_topics",  # 話題のまとまり(次の整理で作り直す)
+            "mem_topic_members",
         )
         with self._tx() as c:
             for table in tables:

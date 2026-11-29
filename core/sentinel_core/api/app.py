@@ -158,6 +158,7 @@ def create_app(
         related_max=int(mem_cfg["recall_related_max"]),
         related_min_score=float(mem_cfg["recall_related_min_score"]),
         inferred_weight=float(mem_cfg["recall_inferred_weight"]),
+        archived_weight=float(mem_cfg["recall_archived_weight"]),
     )
     app.state.memory = MemoryScheduler(
         app.state.longterm,
@@ -193,6 +194,15 @@ def create_app(
         max_pairs=int(mem_cfg["organize_max_pairs"]),
         fact_max_distance=float(mem_cfg["organize_fact_max_distance"]),
         entity_max_distance=float(mem_cfg["organize_entity_max_distance"]),
+        archive_enabled=bool(mem_cfg["organize_archive_enabled"]),
+        archive_unused_days=float(mem_cfg["organize_archive_unused_days"]),
+        archive_max_importance=float(mem_cfg["organize_archive_max_importance"]),
+        weak_edge_confidence=float(mem_cfg["organize_weak_edge_confidence"]),
+        weak_edge_days=float(mem_cfg["organize_weak_edge_days"]),
+        weak_edge_max=int(mem_cfg["organize_weak_edge_max"]),
+        topics_enabled=bool(mem_cfg["organize_topics_enabled"]),
+        topic_min_size=int(mem_cfg["organize_topic_min_size"]),
+        topic_max=int(mem_cfg["organize_topic_max"]),
     )
     app.state.memory.attach_organizer(app.state.organizer)
     # recall_enabled が false なら思い出さない(記憶づくりは続ける)

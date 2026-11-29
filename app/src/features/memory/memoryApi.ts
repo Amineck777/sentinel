@@ -15,6 +15,11 @@ export type EntityKind = (typeof ENTITY_KINDS)[number];
 export type Origin = "stated" | "extracted" | "inferred" | "confirmed";
 export type Status = "active" | "forgotten" | "superseded";
 
+/** しまった記憶か(段階5)。行の status は active のまま、しまった日時だけが入る */
+export function isArchived(item: { status: string; archived_at?: string | null }): boolean {
+  return item.status === "active" && !!item.archived_at;
+}
+
 export type Fact = {
   id: string;
   category: string;
@@ -26,6 +31,7 @@ export type Fact = {
   expires_at: string | null;
   source_character_id: string | null;
   status: Status;
+  archived_at?: string | null; // しまった日時(段階5)
   superseded_by: string | null;
   created_at: string;
   updated_at: string;
@@ -40,6 +46,7 @@ export type Episode = {
   summary: string;
   importance: number;
   status: Status;
+  archived_at?: string | null;
   created_at: string;
   origin: Origin | null;
 };
@@ -206,6 +213,7 @@ export const ACTOR_LABEL: Record<string, string> = {
   extractor: "記憶づくり",
   dedup: "重複のまとめ",
   inferrer: "関係の推測",
+  organizer: "整理係",
   system: "システム",
 };
 
@@ -225,6 +233,8 @@ export const ACTION_LABEL: Record<string, string> = {
   undo: "取り消し",
   reject: "却下した",
   unlink: "線を外した",
+  archive: "しまった",
+  unarchive: "しまうのをやめた",
 };
 
 export const EDGE_LABEL: Record<string, string> = {
@@ -252,6 +262,7 @@ export const STATUS_LABEL: Record<string, string> = {
   active: "使っている",
   forgotten: "忘れた",
   superseded: "古い版",
+  archived: "しまった",
 };
 
 /** DB の UTC 時刻(2026-11-29T01:00:00Z)を、この PC の時刻で短く */
@@ -306,6 +317,7 @@ export type GraphNode = {
   pinned: number | null;
   degree: number;
   aliases: string[];
+  topic_id?: string | null; // 話題のまとまり(段階5)。まだ整理していなければ無い
 };
 
 export type GraphEdge = {
@@ -320,7 +332,22 @@ export type GraphEdge = {
   rationale: string | null;
 };
 
-export type GraphData = { nodes: GraphNode[]; edges: GraphEdge[]; total: number };
+/** 話題のまとまり(段階5)。整理係が NetworkX で見つけ、LLM が名前を付ける */
+export type Topic = {
+  id: string;
+  label: string;
+  size: number;
+  color: number | null; // 色の番号(0〜11)。多すぎる話題は null(灰色)
+  named_by: "llm" | "fallback" | string;
+  updated_at: string;
+};
+
+export type GraphData = {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  total: number;
+  topics?: Topic[];
+};
 
 // --- 参照履歴(段階4) ---
 /** 返答1回分。query はマスターの発言(思い出す手がかり)、reply はエヴァの返答(短くしたもの) */
@@ -413,10 +440,25 @@ export type ProposalItem = {
   aliases?: string[];
 };
 
+/** 見直しの提案の線(段階5の後半。弱く、使われていない AI の推測) */
+export type ProposalEdge = {
+  id: string;
+  type: string;
+  origin: Origin;
+  confidence: number;
+  status: string;
+  rationale: string | null;
+  created_at: string;
+  src: string;
+  dst: string;
+  src_kind: string | null;
+  dst_kind: string | null;
+};
+
 export type Proposal = {
   id: string;
-  kind: "merge" | "conflict";
-  item_type: "fact" | "entity";
+  kind: "merge" | "conflict" | "weak_edge";
+  item_type: "fact" | "entity" | "edge";
   a_id: string;
   b_id: string;
   status: "pending" | "held" | "approved" | "rejected";
@@ -427,8 +469,9 @@ export type Proposal = {
   batch_id: string | null;
   created_at: string;
   decided_at: string | null;
-  a: ProposalItem;
-  b: ProposalItem;
+  a: ProposalItem; // 関係の見直しでは、線の元(src)の記憶
+  b: ProposalItem; // 線の先(dst)の記憶
+  edge?: ProposalEdge | null; // 関係の見直しのときだけ(完全に削除した線は null)
 };
 
 export type OrganizeRun = {
@@ -438,7 +481,15 @@ export type OrganizeRun = {
   status: "running" | "done" | "cancelled" | "failed";
   trigger: string | null;
   model: string | null;
-  counts: { pairs?: number; merge?: number; conflict?: number };
+  counts: {
+    pairs?: number;
+    merge?: number;
+    conflict?: number;
+    archived?: number;
+    restored?: number;
+    weak_edges?: number;
+    topics?: number;
+  };
   error: string | null;
 };
 

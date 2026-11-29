@@ -37,6 +37,7 @@ memory:                               # 会話の記憶(docs/adr/0116)
   recall_related_max: 3               # 関係をたどって足す記憶の数の上限。0 でたどらない
   recall_related_min_score: 0.25      # たどった先の点(いちばん良い検索結果 = 1)がこれ未満なら足さない
   recall_inferred_weight: 0.5         # AI の推測の線(まだ確かめていない)の効き。確かめた線は 1
+  recall_archived_weight: 0.5         # しまった記憶(長く使っていない・期限切れ)の検索の点に掛ける数。0 なら思い出さない
   dedup_max_distance: 0.08            # 事実どうしの距離がこれ以下なら、同じ事実の言い換えとしてまとめる。0 でまとめない
   similar_max_distance: 0.4           # 記憶のグラフで「意味が近い」線を張る距離の上限。0 で張らない
   similar_max_links: 3                # 1つの記憶から張る「意味が近い」線の数の上限
@@ -49,5 +50,14 @@ memory:                               # 会話の記憶(docs/adr/0116)
   organize_max_pairs: 40              # 1回の整理で LLM に確かめる組の数の上限(残りは次の回)
   organize_fact_max_distance: 0.3     # 重複・食い違いの候補にする事実どうしの距離の上限
   organize_entity_max_distance: 0.25  # 同じ人・ものの候補にする、ものどうしの距離の上限(名前が含まれる組は距離によらず候補)
+  organize_archive_enabled: true      # 古い記憶をしまうか(期限切れ・長く使っていない低い重要度。自動で、変更の記録から取り消せる)
+  organize_archive_unused_days: 365   # この日数のあいだ話にも思い出しにも出てこない記憶をしまう
+  organize_archive_max_importance: 0.3  # 重要度がこれより低い記憶だけ、使っていなければしまう(固定・確かめた記憶はしまわない)
+  organize_weak_edge_confidence: 0.5  # AI の推測の関係で、確かさがこれより低いものを見直しの提案にする
+  organize_weak_edge_days: 30         # 推測してからこの日数たっても、一度も思い出しに使われていない関係だけ
+  organize_weak_edge_max: 10          # 1回の整理で出す、見直しの提案の数の上限
+  organize_topics_enabled: true       # 話題のまとまりを見つけて名前を付けるか(グラフの色分けに使う)
+  organize_topic_min_size: 4          # この数以上の記憶が集まったまとまりだけを話題にする
+  organize_topic_max: 12              # 名前を付ける話題の数の上限(大きい順)
 app:
   language: "ja"

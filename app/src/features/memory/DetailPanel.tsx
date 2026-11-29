@@ -11,6 +11,7 @@ import {
   ORIGIN_LABEL,
   STATUS_LABEL,
   call,
+  isArchived,
   itemText,
   itemTypeOf,
   localTime,
@@ -76,6 +77,8 @@ export function DetailPanel(props: {
   const confidence = fact?.confidence ?? entity?.confidence;
   const path = `/memory/items/${itemType}/${itemId}`;
   const active = item.status === "active";
+  // しまった記憶(段階5)。直す・忘れるはそのままでき、「しまうのをやめる」で戻す
+  const archived = "archived_at" in item && isArchived(item);
   /** 推測の線を確かめる・却下する。選んでいる記憶はそのまま(線の ID を選び直さない) */
   const judge = async (edgeId: string, verdict: "confirm" | "reject"): Promise<Done> => {
     const done = await call<Done>(core, `/memory/edges/${edgeId}/${verdict}`, post());
@@ -110,7 +113,17 @@ export function DetailPanel(props: {
           )}
         </dd>
         <dt>状態</dt>
-        <dd>{STATUS_LABEL[item.status] ?? item.status}</dd>
+        <dd>
+          {archived
+            ? `しまった(${localTime((item as Fact).archived_at)})`
+            : (STATUS_LABEL[item.status] ?? item.status)}
+          {archived && (
+            <span className="mem-dim mem-small">
+              {" "}
+              ふだんは思い出さず、話題がはっきり合ったときだけ思い出します
+            </span>
+          )}
+        </dd>
         {fact && (
           <>
             <dt>分類</dt>
@@ -163,6 +176,22 @@ export function DetailPanel(props: {
               }
             >
               合っている
+            </button>
+          )}
+          {active && itemType !== "entity" && (
+            <button
+              title={
+                archived
+                  ? "ふだんどおり思い出すようにする"
+                  : "ふだんは思い出さず、話題がはっきり合ったときだけ思い出す"
+              }
+              onClick={() =>
+                void run(archived ? "しまうのをやめました" : "しまいました", () =>
+                  call<Done>(core, `${path}/${archived ? "restore" : "archive"}`, post()),
+                )
+              }
+            >
+              {archived ? "しまうのをやめる" : "しまう"}
             </button>
           )}
           {active ? (

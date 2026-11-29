@@ -21,6 +21,7 @@ export type NodeAttrs = {
   kind: string;
   status: string;
   origin: string;
+  topic: string | null; // 話題のまとまり(段階5)
   highlighted?: boolean; // つかんで動かしている点
 };
 export type EdgeAttrs = { size: number; color: string; type: string; relation: string };
@@ -36,6 +37,32 @@ export const KIND_COLOR: Record<string, string> = {
   goal: "#fff176",
 };
 export const INFERRED_COLOR = "#d9a03f";
+
+/**
+ * 話題のまとまりの色(段階5)。コアが話題ごとに番号(0〜11)を決め、前回と同じ話題は同じ番号のまま。
+ * 暗い背景で互いに見分けやすい12色。番号の無い話題・どの話題にも入らない点は灰色
+ */
+export const TOPIC_COLORS = [
+  "#4cc2cf",
+  "#f48fb1",
+  "#81c784",
+  "#ffb74d",
+  "#9fa8ff",
+  "#e57373",
+  "#fff176",
+  "#4db6ac",
+  "#ce93d8",
+  "#a1887f",
+  "#90caf9",
+  "#c5e1a5",
+];
+export const NO_TOPIC_COLOR = "#5b6b7a";
+
+export function topicColor(color: number | null | undefined): string {
+  return color === null || color === undefined
+    ? NO_TOPIC_COLOR
+    : (TOPIC_COLORS[color % TOPIC_COLORS.length] ?? NO_TOPIC_COLOR);
+}
 export const INACTIVE_COLOR = "#4a5866";
 
 export const RELATION_COLOR: Record<string, string> = {
@@ -101,6 +128,7 @@ export function buildGraph(data: GraphData): Graph<NodeAttrs, EdgeAttrs> {
       kind: node.kind,
       status: node.status,
       origin: node.origin,
+      topic: node.topic_id ?? null,
     });
   });
   for (const e of data.edges) {
