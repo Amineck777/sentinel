@@ -160,6 +160,12 @@ class MemoryScheduler:
                 # キャラの挨拶だけ、などマスターの発言が無いまとまりは記憶にしない
                 record("skipped", "マスターの発言なし")
                 continue
+            if not any(m.role == "assistant" for m in chunk):
+                # 返事が1つも無いまとまり = 推論サーバーの停止などで答えられなかった会話。
+                # 「エラーで応答が得られなかった」という出来事は記憶にしない。
+                # エラーそのものは観測ログ(turn_logs.error)に残っている
+                record("skipped", "返事なし(エラーのみ)")
+                continue
             if self._lt.failure_count(session_id, chunk[0].rowid) >= MAX_FAILURES:
                 record("skipped", f"{MAX_FAILURES}回失敗したため飛ばした")
                 continue

@@ -275,16 +275,17 @@ def test_run_pending_creates_memory_and_skips_greeting_only(tmp_path: Path):
 
 def test_long_conversation_is_split_into_chunks(tmp_path: Path):
     store, lt = _setup(tmp_path)
-    _talk(store, None, *[("user", "あ" * 40) for _ in range(5)])  # 1件 44トークン
+    # 1件 44トークン。マスターとキャラが交互に3往復
+    _talk(store, None, *[(r, "あ" * 40) for _ in range(3) for r in ("user", "assistant")])
     llm = JsonLLM()
     asyncio.run(_scheduler(store, llm, tmp_path, chunk_tokens=100).run_pending())
-    assert llm.extract_calls == 3  # 2件 + 2件 + 1件
+    assert llm.extract_calls == 3  # 2件ずつ3回
     assert len(lt.list_episodes()) == 3
 
 
 def test_broken_output_is_retried_then_skipped(tmp_path: Path):
     store, lt = _setup(tmp_path)
-    _talk(store, None, ("user", "やあ"))
+    _talk(store, None, ("user", "やあ"), ("assistant", "はい"))
     llm = JsonLLM("JSON ではない返事")
     sched = _scheduler(store, llm, tmp_path)
     for _ in range(3):
@@ -297,8 +298,8 @@ def test_broken_output_is_retried_then_skipped(tmp_path: Path):
 
 def test_offline_llm_stops_the_run(tmp_path: Path):
     store, lt = _setup(tmp_path)
-    _talk(store, None, ("user", "一つ目"))
-    _talk(store, None, ("user", "二つ目"))
+    _talk(store, None, ("user", "一つ目"), ("assistant", "はい"))
+    _talk(store, None, ("user", "二つ目"), ("assistant", "はい"))
     llm = JsonLLM()
     llm.payload = LLMUnavailableError("オフライン")  # type: ignore[assignment]
     result = asyncio.run(_scheduler(store, llm, tmp_path).run_pending())
@@ -308,7 +309,7 @@ def test_offline_llm_stops_the_run(tmp_path: Path):
 
 def test_user_activity_cancels_running_extraction(tmp_path: Path):
     store, lt = _setup(tmp_path)
-    _talk(store, None, ("user", "やあ"))
+    _talk(store, None, ("user", "やあ"), ("assistant", "はい"))
     llm = JsonLLM()
     llm.gate = asyncio.Event()  # 記憶係の返事を止めておく
 
@@ -329,7 +330,7 @@ def test_old_generic_session_uses_current_chat_model(tmp_path: Path):
     # 昔の汎用モードのセッション(キャラ無し)でも、そのころの llm.chat_model(もう入って
     # いないかもしれない)ではなく、今チャットで使っているモデルで記憶を作る
     store, lt = _setup(tmp_path)
-    _talk(store, None, ("user", "昔の話"))
+    _talk(store, None, ("user", "昔の話"), ("assistant", "はい"))
     llm = JsonLLM()
     asyncio.run(_scheduler(store, llm, tmp_path, chat_model=lambda: "eva").run_pending())
     assert llm.models == ["eva"]
@@ -338,7 +339,7 @@ def test_old_generic_session_uses_current_chat_model(tmp_path: Path):
 
 def test_busy_chat_skips_run(tmp_path: Path):
     store, lt = _setup(tmp_path)
-    _talk(store, None, ("user", "やあ"))
+    _talk(store, None, ("user", "やあ"), ("assistant", "はい"))
     llm = JsonLLM()
     asyncio.run(_scheduler(store, llm, tmp_path, is_busy=lambda: True).run_pending())
     assert llm.extract_calls == 0
@@ -453,3 +454,13 @@ def test_rebuild_clears_memory_and_recreates_from_raw(tmp_path: Path):
         assert r["deleted"]["facts"] == 1 and r["deleted"]["episodes"] == 1
         assert r["result"]["facts"] == 1  # 原文から作り直した
         assert len(c.get("/v1/memory/facts", headers=H).json()["facts"]) == 1
+
+
+def test_turns_without_any_reply_are_not_remembered(tmp_path: Path):
+    # 推論サーバーが止まっていて答えられなかった会話は、出来事にしない(エラーは turn_logs にある)
+    store, lt = _setup(tmp_path)
+    _talk(store, None, ("user", "やあ"), ("user", "聞こえてる?"))
+    llm = JsonLLM()
+    asyncio.run(_scheduler(store, llm, tmp_path).run_pending())
+    assert llm.extract_calls == 0
+    assert lt.list_jobs()[0]["status"] == "skipped" and lt.list_episodes() == []
