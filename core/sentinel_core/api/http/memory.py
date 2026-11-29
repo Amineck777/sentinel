@@ -5,6 +5,7 @@
 - GET  /v1/memory/episodes  出来事(?character_id=eva でそのキャラの分だけ)
 - GET  /v1/memory/jobs      記憶づくりの記録(新しい順)
 - GET  /v1/memory/search    キーワード検索(?q=...&character_id=...)
+- GET  /v1/memory/recall    チャットで思い出す中身(?q=今の一言)。system に足す文と、検索の内訳
 - POST /v1/memory/extract   区切りを待たずに、今すぐ記憶を作る
 - POST /v1/memory/rebuild?confirm=yes  記憶(出来事・事実)を消して、原文から作り直す
 """
@@ -59,6 +60,22 @@ async def search(request: Request, q: str, character_id: str | None = None) -> d
     cid = None if cid == "none" else cid
     hits = request.app.state.longterm.search_keyword(q, cid)
     return {"hits": [asdict(h) for h in hits]}
+
+
+@router.get("/memory/recall")
+async def recall(request: Request, q: str = "", character_id: str | None = None) -> dict[str, Any]:
+    """q と話しかけたら、何を思い出して system に足すか(返答はしない)。q が空なら挨拶のとき。
+
+    固定枠・想起枠の中身と、キーワード検索・意味の検索それぞれの当たり(距離つき)を返す。
+    recall_max_distance などを調整するときに使う。
+    """
+    state = request.app.state
+    cid = state.characters.active_id if character_id is None else character_id
+    cid = None if cid == "none" else cid
+    # 汎用モード(キャラなし)では事実だけ(チャットと同じ条件)
+    has_pack = state.characters.get(cid) is not None if cid else False
+    result = await state.recall.recall(q or None, cid, include_episodes=has_pack)
+    return {"block": result.block, "ids": result.ids, "debug": result.debug}
 
 
 @router.post("/memory/extract")

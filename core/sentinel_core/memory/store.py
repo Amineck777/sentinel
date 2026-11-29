@@ -152,7 +152,22 @@ CREATE TABLE IF NOT EXISTS memory_jobs (
 CREATE INDEX IF NOT EXISTS idx_memory_jobs_session ON memory_jobs(session_id, to_rowid)
 """
 
-MIGRATIONS: list[str] = [_V1, _V2, _V3, _V4, _V5]
+# 版6: 意味の検索用の埋め込み(ADR 0116 の PR3)。出来事・事実の文を数字の並び(ベクトル)にしたもの。
+# 埋め込みモデルごとに数字の並びが違うので model も残す(モデルを替えたら作り直す)。
+# embedding は float32 を詰めた BLOB(sqlite-vec の形式)。これも作り直せる二次記録
+_V6 = """
+CREATE TABLE IF NOT EXISTS memory_embeddings (
+  item_type TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  model TEXT NOT NULL,
+  dim INTEGER NOT NULL,
+  embedding BLOB NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (item_type, item_id)
+)
+"""
+
+MIGRATIONS: list[str] = [_V1, _V2, _V3, _V4, _V5, _V6]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 
@@ -327,7 +342,17 @@ class Store:
     def recent_history(
         self, session_id: str, max_tokens: int, max_messages: int = 200
     ) -> list[dict[str, str]]:
-        """短期記憶: 新しい発言から順に、合計が max_tokens に収まるところまで(OpenAI形式)。
+        """短期記憶: 新しい発言から順に、合計が max_tokens に収まるところまで(OpenAI形式)。"""
+        rows = self.recent_history_rows(session_id, max_tokens, max_messages)
+        return [{"role": r["role"], "content": r["content"]} for r in rows]
+
+    def recent_history_rows(
+        self, session_id: str, max_tokens: int, max_messages: int = 200
+    ) -> list[dict[str, str]]:
+        """recent_history と同じ範囲を、発言 ID つき({"id","role","content"})で返す。
+
+        ID は「短期記憶にまだ入っている会話から作った出来事」を、長期記憶として
+        重ねて入れないために使う(memory/recall.py)。
 
         発言数ではなくトークン数で切るのは、長い発言が続いても文脈(num_ctx)から
         あふれないようにするため。最新の1発言だけは、長すぎても必ず入れる
@@ -336,7 +361,7 @@ class Store:
         """
         with closing(self._connect()) as c:
             rows = c.execute(
-                "SELECT role, content FROM messages "
+                "SELECT id, role, content FROM messages "
                 "WHERE session_id=? AND role IN ('user','assistant') "
                 "ORDER BY rowid DESC LIMIT ?",
                 (session_id, max_messages),
@@ -347,7 +372,7 @@ class Store:
             cost = estimate_message_tokens(r["content"])
             if picked and used + cost > max_tokens:
                 break
-            picked.append({"role": r["role"], "content": r["content"]})
+            picked.append({"id": r["id"], "role": r["role"], "content": r["content"]})
             used += cost
         return list(reversed(picked))  # LLM には古い順で渡す
 

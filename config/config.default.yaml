@@ -25,5 +25,14 @@ memory:                               # 会話の記憶(docs/adr/0116)
   extract_startup_delay_sec: 30       # 起動してこの秒数のあとに、前回の積み残しを処理する。負の数で処理しない
   extract_on_exit_timeout_sec: 20     # 終了時に記憶づくりを待つ最長の秒数。0 で処理しない
   extract_chunk_tokens: 2500          # 1回の記憶づくりで読ませる会話の量。長い会話はこの大きさで区切る
+  recall_enabled: true                # 長期記憶を思い出して、返答の前に system へ入れるか
+  fixed_tokens: 300                   # 固定枠(いつも入れる大事な事実)の上限
+  recall_tokens: 700                  # 想起枠(今の話題に近い記憶)の上限
+  embed_model: "embeddinggemma"       # 意味の検索の埋め込みモデル(ollama pull が必要)。空ならキーワード検索だけ
+  embed_endpoint: null                # 埋め込みを作る Ollama の場所。null なら llm.endpoint から /v1 を外したもの
+  embed_timeout_sec: 3                # 会話中の検索で埋め込みを待つ最長の秒数。超えたらキーワード検索だけ
+  embed_keep_alive: "1h"              # 埋め込みモデルを読み込んだままにする時間(CPU とメモリだけを使う)
+  recall_max_distance: 0.55           # 意味の検索で拾う距離の上限(0 = 同じ意味。大きいほど遠い記憶まで)
+  dedup_max_distance: 0.08            # 事実どうしの距離がこれ以下なら、同じ事実の言い換えとしてまとめる。0 でまとめない
 app:
   language: "ja"

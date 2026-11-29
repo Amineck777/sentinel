@@ -21,7 +21,9 @@ from sentinel_core.character.registry import CharacterRegistry
 from sentinel_core.events import EventHub
 from sentinel_core.llm.client import LLMClient
 from sentinel_core.llm.openai_compat import OpenAICompatClient
+from sentinel_core.memory.embedder import Embedder, OllamaEmbedder, ollama_base
 from sentinel_core.memory.longterm import LongTermStore
+from sentinel_core.memory.recall import Recaller
 from sentinel_core.memory.scheduler import MemoryScheduler
 from sentinel_core.memory.store import Store
 from sentinel_core.settings import Settings
@@ -48,6 +50,7 @@ def create_app(
     dev: bool = False,
     llm: LLMClient | None = None,
     tts: TTSEngine | None = None,
+    embedder: Embedder | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -58,6 +61,9 @@ def create_app(
             flush_timeout=float(settings.data["memory"]["extract_on_exit_timeout_sec"])
         )
         await app.state.speech.aclose()
+        emb_close = getattr(app.state.embedder, "aclose", None)  # テスト用の偽物は持たなくてよい
+        if emb_close:
+            await emb_close()
         aclose = getattr(app.state.llm, "aclose", None)  # モックLLMはacloseを持たなくてよい
         if aclose:
             await aclose()
@@ -115,6 +121,27 @@ def create_app(
     # 長期記憶(出来事と事実)。作るタイミングは memory/scheduler.py(ADR 0116 論点2)
     mem_cfg = settings.data["memory"]
     app.state.longterm = LongTermStore(store.path)
+    # 意味の検索用の埋め込み(CPU で動かす。memory/embedder.py)。embed_model が空なら使わない
+    app.state.embedder = (
+        embedder
+        if embedder is not None
+        else OllamaEmbedder(
+            mem_cfg.get("embed_endpoint") or ollama_base(settings.llm_endpoint),
+            str(mem_cfg["embed_model"]),
+            timeout_sec=float(mem_cfg["embed_timeout_sec"]),
+            keep_alive=str(mem_cfg["embed_keep_alive"]),
+        )
+        if mem_cfg.get("embed_model")
+        else None
+    )
+    app.state.recall = Recaller(
+        app.state.longterm,
+        app.state.embedder,
+        fixed_tokens=int(mem_cfg["fixed_tokens"]),
+        recall_tokens=int(mem_cfg["recall_tokens"]),
+        max_distance=float(mem_cfg["recall_max_distance"]),
+        timeout_sec=float(mem_cfg["embed_timeout_sec"]),
+    )
     app.state.memory = MemoryScheduler(
         app.state.longterm,
         app.state.llm,
@@ -125,8 +152,13 @@ def create_app(
         chunk_tokens=int(mem_cfg["extract_chunk_tokens"]),
         is_busy=app.state.chat.is_generating,
         chat_model=app.state.chat.active_model,
+        embedder=app.state.embedder,
+        dedup_max_distance=float(mem_cfg["dedup_max_distance"]),
     )
-    app.state.chat.attach_memory(app.state.memory)
+    # recall_enabled が false なら思い出さない(記憶づくりは続ける)
+    app.state.chat.attach_memory(
+        app.state.memory, app.state.recall if mem_cfg.get("recall_enabled", True) else None
+    )
 
     guard = make_http_guard(token)
     app.include_router(system.router, prefix="/v1", dependencies=[Depends(guard)])

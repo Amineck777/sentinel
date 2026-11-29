@@ -40,9 +40,11 @@ def main() -> None:
     # importlib で行う(無くても起動できるように)ため、PyInstaller が自動では拾えない。
     # 中のネイティブ拡張(_rust)ごと集めるよう --collect-all を付ける。
     # 音声モデル・ONNX Runtime・辞書は実行ファイルに入れず、{APP_DATA} 側のものを読む
-    extra: list[str] = []
+    # sqlite-vec(記憶の意味の検索・ADR 0116)は、拡張の本体(vec0.dll など)をデータとして
+    # 持っている。PyInstaller は .py しか自動で拾わないので、まとめて同梱する
+    extra: list[str] = ["--collect-all", "sqlite_vec"]
     if importlib.util.find_spec("voicevox_core") is not None:
-        extra = ["--collect-all", "voicevox_core"]
+        extra += ["--collect-all", "voicevox_core"]
         print("voicevox_core を同梱します")
 
     subprocess.run(

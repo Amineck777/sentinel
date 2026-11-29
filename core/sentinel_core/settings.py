@@ -65,6 +65,24 @@ DEFAULTS: dict[str, Any] = {
         "extract_on_exit_timeout_sec": 20,
         # 1回の記憶づくりで読ませる会話の量(トークン)。長い会話はこの大きさで区切る
         "extract_chunk_tokens": 2500,
+        # 長期記憶を思い出して、返答の前に system へ入れるか
+        "recall_enabled": True,
+        # 固定枠(いつも入れる大事な事実)と想起枠(今の話題に近い記憶)のトークン数の上限
+        "fixed_tokens": 300,
+        "recall_tokens": 700,
+        # 意味の検索に使う埋め込みモデル(Ollama)。空なら意味の検索はせず、キーワードだけ
+        "embed_model": "embeddinggemma",
+        # 埋め込みを作る Ollama の場所。None なら llm.endpoint から /v1 を外したもの
+        "embed_endpoint": None,
+        # 会話中に1回の検索で、埋め込みを待つ最長の秒数。超えたらキーワード検索だけで返答する
+        "embed_timeout_sec": 3,
+        # 埋め込みモデルを読み込んだままにする時間(Ollama の keep_alive)。CPU とメモリだけを使う
+        "embed_keep_alive": "1h",
+        # 意味の検索で拾う、コサイン距離の上限(0 = 同じ意味。大きいほど遠い記憶まで拾う)
+        "recall_max_distance": 0.55,
+        # 新しい事実と既存の事実の距離がこれ以下なら、同じ事実の言い換えとして1つにまとめる。
+        # 0 ならまとめない
+        "dedup_max_distance": 0.08,
     },
     "app": {"language": "ja"},
 }

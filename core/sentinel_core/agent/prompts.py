@@ -12,7 +12,8 @@ from sentinel_core.character.pack import CharacterPack
 
 # プロンプトの組み立て方の版。組み立ての規則(順番・見出し・記憶の入れ方など)を
 # 変えたら上げる。自己観測ログ(turn_logs)に残し、変更の前後で応答を比べられるようにする
-PROMPT_VERSION = "2026-11-24.1"
+# 2026-11-29.1: 長期記憶(固定枠・想起枠・使い方)を人格の文の後ろに足すようにした(ADR 0116 PR3)
+PROMPT_VERSION = "2026-11-29.1"
 
 BASE_SYSTEM_PROMPT = (
     "あなたはSENTINEL、ユーザーのPC上で動作するローカルアシスタントです。"
@@ -35,7 +36,7 @@ def build_system(pack: CharacterPack | None, fragment: str | None) -> str | None
       SENTINEL の土台プロンプトは足さない(足すと「あなたはSENTINEL」と人格がぶつかる)
     - Pack が model モード: 送らない(送ると Ollama が Modelfile の SYSTEM を捨てるため)
     - それ以外(pack モード・汎用モード): 土台プロンプト + 口調フラグメント
-    記憶(ADR 0116)は、ここで組み立てた文の後ろに足す予定(PR3)。
+    思い出した記憶(ADR 0116)は、ChatService がこの文の後ろに足す(memory/recall.py)。
     """
     if pack and pack.system_text:
         return pack.system_text
