@@ -42,6 +42,7 @@ class MemoryScheduler:
         startup_delay_seconds: float = 30,
         chunk_tokens: int = 2500,
         is_busy: Callable[[], bool] = lambda: False,
+        chat_model: Callable[[], str | None] = lambda: None,
     ) -> None:
         self._lt = longterm
         self._llm = llm
@@ -53,6 +54,12 @@ class MemoryScheduler:
         self._chunk_tokens = chunk_tokens
         # チャットが生成中かどうか(ChatService が教える)。生成中は記憶づくりを始めない
         self._is_busy = is_busy
+        # 記憶づくりに使うモデル名(ChatService.active_model)。今チャットで使っているモデルを使う。
+        # - そのモデルは確実に入っていて、GPU にも載っている(読み込み直しが起きない)
+        # - 昔のセッションのキャラのモデル(汎用モードの llm.chat_model など)は、
+        #   もう入っていないことがある(入っていないと 404 で全部止まる)
+        # None なら設定の llm.chat_model
+        self._chat_model = chat_model
         self._timer: asyncio.Task[None] | None = None  # 区切りを待つタイマー
         self._job: asyncio.Task[dict[str, int]] | None = None  # 動いている記憶づくり
         self._lock = asyncio.Lock()  # 記憶づくりは同時に1つだけ
@@ -122,7 +129,7 @@ class MemoryScheduler:
     async def _run_session(self, session_id: str, character_id: str | None) -> dict[str, int]:
         total = {"episodes": 0, "facts": 0, "corrections": 0, "failed": 0}
         pack = self._characters.get(character_id)
-        model = pack.model if pack and pack.model else None  # None = 設定の llm.chat_model
+        model = self._chat_model()  # 今チャットで使っているモデル(上の説明を参照)
         model_name = model or self._default_model
         name = pack.display_name if pack else "アシスタント"
         for chunk in self._chunks(self._lt.pending_messages(session_id)):

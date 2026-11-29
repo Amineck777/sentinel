@@ -124,6 +124,7 @@ def create_app(
         startup_delay_seconds=float(mem_cfg["extract_startup_delay_sec"]),
         chunk_tokens=int(mem_cfg["extract_chunk_tokens"]),
         is_busy=app.state.chat.is_generating,
+        chat_model=app.state.chat.active_model,
     )
     app.state.chat.attach_memory(app.state.memory)
 

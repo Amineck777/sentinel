@@ -14,8 +14,21 @@ from dataclasses import asdict
 from typing import Any
 
 from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
 
-router = APIRouter()
+
+class UTF8JSONResponse(JSONResponse):
+    """文字コード(utf-8)を明記した JSON 応答。
+
+    Windows PowerShell 5.1 の Invoke-RestMethod は、charset が書かれていない応答を
+    ISO-8859-1 として読むため、日本語が文字化けする。確認用 API は PowerShell から
+    読む前提なので、ここだけ明記する。
+    """
+
+    media_type = "application/json; charset=utf-8"
+
+
+router = APIRouter(default_response_class=UTF8JSONResponse)
 
 
 @router.get("/memory/facts")

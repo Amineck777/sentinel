@@ -235,11 +235,13 @@ class JsonLLM:
             }
         )
         self.extract_calls = 0
+        self.models: list[str | None] = []  # 記憶係を呼んだときのモデル名
         self.gate: asyncio.Event | None = None  # セットされるまで記憶係の返事を待たせる
 
     async def stream_chat(self, messages, *, model=None) -> AsyncIterator[str]:
         if "記録係" in messages[0]["content"]:
             self.extract_calls += 1
+            self.models.append(model)
             if self.gate is not None:
                 await self.gate.wait()
             if isinstance(self.payload, Exception):
@@ -323,6 +325,17 @@ def test_user_activity_cancels_running_extraction(tmp_path: Path):
     assert lt.sessions_with_pending()  # あとでやり直す
 
 
+def test_old_generic_session_uses_current_chat_model(tmp_path: Path):
+    # 昔の汎用モードのセッション(キャラ無し)でも、そのころの llm.chat_model(もう入って
+    # いないかもしれない)ではなく、今チャットで使っているモデルで記憶を作る
+    store, lt = _setup(tmp_path)
+    _talk(store, None, ("user", "昔の話"))
+    llm = JsonLLM()
+    asyncio.run(_scheduler(store, llm, tmp_path, chat_model=lambda: "eva").run_pending())
+    assert llm.models == ["eva"]
+    assert lt.list_jobs()[0]["model"] == "eva"
+
+
 def test_busy_chat_skips_run(tmp_path: Path):
     store, lt = _setup(tmp_path)
     _talk(store, None, ("user", "やあ"))
@@ -348,7 +361,10 @@ def test_extract_api_then_list_and_search(tmp_path: Path):
         assert len(c.get("/v1/memory/episodes", headers=H).json()["episodes"]) == 1
         hits = c.get("/v1/memory/search", headers=H, params={"q": "料理をする?"}).json()["hits"]
         assert hits[0]["item_type"] == "fact"
-        assert c.get("/v1/memory/jobs", headers=H).json()["jobs"][0]["status"] == "done"
+        jobs = c.get("/v1/memory/jobs", headers=H)
+        assert jobs.json()["jobs"][0]["status"] == "done"
+        # PowerShell 5.1 で文字化けしないよう、文字コードを明記している
+        assert jobs.headers["content-type"] == "application/json; charset=utf-8"
 
 
 # --- JSON で答えさせる呼び出し(OpenAI 互換)---
