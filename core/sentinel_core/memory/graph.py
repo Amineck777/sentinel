@@ -1004,6 +1004,93 @@ class MemoryGraph:
             "kept": [k for k in kept if k not in removed],
         }
 
+    # --- 参照履歴(段階4): 返答ごとに、何を思い出したか ---
+    def recall_turns(self, limit: int = 50) -> list[dict[str, Any]]:
+        """最近の返答(新しい順)と、思い出した記憶の数。参照履歴の一覧に使う。
+
+        マスターの発言と返答の文は、短くして付ける(会話の原文を完全に削除したものは None)。
+        """
+        with connect(self._path) as c:
+            rows = [
+                dict(r)
+                for r in c.execute(
+                    f"{_TURN_SELECT} ORDER BY t.rowid DESC LIMIT ?",
+                    (limit,),
+                )
+            ]
+            for r in rows:
+                counts = dict(
+                    c.execute(
+                        "SELECT slot, COUNT(*) FROM recall_traces WHERE turn_id=? GROUP BY slot",
+                        (r["id"],),
+                    ).fetchall()
+                )
+                _turn_texts(r, _PREVIEW_CHARS)
+                traced = sum(counts.values())
+                # 段階4より前の返答は、なぜ入れたかの記録が無い(入れた記憶の ID だけある)
+                r["traced"] = traced > 0
+                r["n_items"] = traced or len(_json_list(r.pop("recalled")))
+                r["n_related"] = counts.get("related", 0)
+        return rows
+
+    def recall_trace(self, turn_id: str) -> dict[str, Any]:
+        """返答1回で思い出した記憶と、その道すじ(どの種から、どの線を通ったか)。
+
+        グラフで光らせる点(nodes)と線(edges)も返す。後から忘れた記憶は status で分かり、
+        完全に削除した記憶は status = deleted(文は無い)になる。
+        """
+        with connect(self._path) as c:
+            row = c.execute(f"{_TURN_SELECT} WHERE t.id=?", (turn_id,)).fetchone()
+            if row is None:
+                raise NotFoundError("その返答の記録は見つかりません")
+            turn = dict(row)
+            recalled = _json_list(turn.pop("recalled"))
+            _turn_texts(turn, 400)
+            items = [
+                dict(r)
+                for r in c.execute(
+                    "SELECT position, item_type, item_id, slot, score, seed_id, via_id, edge_type, "
+                    "edge_ids FROM recall_traces WHERE turn_id=? ORDER BY position",
+                    (turn_id,),
+                )
+            ]
+            turn["traced"] = bool(items)
+            if not items:
+                # 段階4より前の返答: 入れた記憶の ID だけから作る(枠と道すじは分からない)
+                items = [
+                    {"position": i, "item_id": x, "slot": "unknown", "edge_ids": "[]"}
+                    for i, x in enumerate(recalled)
+                ]
+            edge_ids: list[str] = []
+            for it in items:
+                it["edge_ids"] = _json_list(it["edge_ids"])
+                edge_ids += [e for e in it["edge_ids"] if e not in edge_ids]
+                node = _node_brief(c, it["item_id"])
+                it.update(label=node["label"], kind=node["kind"], status=node["status"])
+                it.setdefault("item_type", _item_type_of(node["kind"]))
+                for side in ("seed", "via"):
+                    nid = it.get(f"{side}_id")
+                    it[f"{side}_label"] = _node_brief(c, nid)["label"] if nid else None
+            edges = [
+                dict(r)
+                for e in edge_ids
+                for r in c.execute(
+                    "SELECT id, src, dst, type, origin, confidence, status FROM mem_edges "
+                    "WHERE id=?",
+                    (e,),
+                )
+            ]
+        nodes = {it["item_id"] for it in items}
+        seeds = {it["seed_id"] for it in items if it.get("seed_id")}
+        vias = {it["via_id"] for it in items if it.get("via_id")}
+        return {
+            "turn": turn,
+            "items": items,
+            "edges": edges,
+            "nodes": sorted(nodes | seeds | vias),
+            "seeds": sorted(seeds),
+        }
+
     # --- 完全に削除 ---
     def purge_preview(
         self, item_type: str, item_id: str, with_related: bool = False
@@ -1049,6 +1136,7 @@ class MemoryGraph:
             for e in edges:
                 c.execute("DELETE FROM mem_edges WHERE id=?", (e,))
                 c.execute("DELETE FROM mem_revisions WHERE item_id=?", (e,))
+            _forget_traces(c, {i for _, i in items}, edges)
             for m in messages:
                 c.execute("DELETE FROM messages WHERE id=?", (m,))
             # キーワード検索の索引(FTS5)の中にも、消した文の断片が残らないようにする
@@ -1081,6 +1169,58 @@ def _purge_plan(
         r[0] for m in messages for r in c.execute("SELECT id FROM messages WHERE id=?", (m,))
     }
     return items, existing, related
+
+
+def _forget_traces(c: sqlite3.Connection, ids: set[str], edges: set[str]) -> None:
+    """完全に削除した記憶・線を、参照履歴からも外す。
+
+    その記憶を入れた行は消す。種・経由した「もの」・通った線として出てくるだけの行は、
+    記憶自体は使われたので残し、消したものへの参照だけを外す。
+    """
+    for i in ids:
+        c.execute("DELETE FROM recall_traces WHERE item_id=?", (i,))
+        c.execute("UPDATE recall_traces SET seed_id=NULL WHERE seed_id=?", (i,))
+        c.execute("UPDATE recall_traces SET via_id=NULL WHERE via_id=?", (i,))
+    for e in edges:
+        for r in c.execute(
+            "SELECT turn_id, position, edge_ids FROM recall_traces WHERE edge_ids LIKE ?",
+            (f'%"{e}"%',),
+        ).fetchall():
+            kept = [x for x in _json_list(r["edge_ids"]) if x != e]
+            c.execute(
+                "UPDATE recall_traces SET edge_ids=? WHERE turn_id=? AND position=?",
+                (json.dumps(kept), r["turn_id"], r["position"]),
+            )
+
+
+# 参照履歴の返答1件。マスターの発言(手がかり)と返答の文は messages から引く
+_TURN_SELECT = (
+    "SELECT t.id, t.session_id, t.character_id, t.model, t.started_at, t.total_ms, t.error, "
+    "t.prompt_version, t.recalled_ids AS recalled, t.query_message_id, t.message_id, "
+    "q.content AS query, m.content AS reply FROM turn_logs t "
+    "LEFT JOIN messages q ON q.id=t.query_message_id LEFT JOIN messages m ON m.id=t.message_id"
+)
+
+
+def _turn_texts(turn: dict[str, Any], limit: int) -> None:
+    """発言と返答の文を短くする。"""
+    for key in ("query", "reply"):
+        text = turn.get(key)
+        if text and len(text) > limit:
+            turn[key] = text[: limit - 1] + "…"
+
+
+def _node_brief(c: sqlite3.Connection, node_id: str) -> dict[str, Any]:
+    row = c.execute("SELECT kind, label, status FROM mem_nodes WHERE id=?", (node_id,)).fetchone()
+    if row is None:
+        return {"kind": None, "label": None, "status": "deleted"}
+    return dict(row)
+
+
+def _item_type_of(kind: str | None) -> str:
+    if kind in ("fact", "episode"):
+        return str(kind)
+    return "entity" if kind else "fact"
 
 
 def _orphans(c: sqlite3.Connection, items: set[tuple[str, str]]) -> set[tuple[str, str]]:

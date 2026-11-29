@@ -321,3 +321,81 @@ export type GraphEdge = {
 };
 
 export type GraphData = { nodes: GraphNode[]; edges: GraphEdge[]; total: number };
+
+// --- 参照履歴(段階4) ---
+/** 返答1回分。query はマスターの発言(思い出す手がかり)、reply はエヴァの返答(短くしたもの) */
+export type RecallTurn = {
+  id: string;
+  session_id: string;
+  character_id: string | null;
+  model: string | null;
+  started_at: string;
+  total_ms: number | null;
+  error: string | null;
+  prompt_version: string | null;
+  query_message_id: string | null;
+  message_id: string | null;
+  query: string | null;
+  reply: string | null;
+  traced: boolean; // false = 参照履歴を記録する前の返答(入れた記憶の ID だけがある)
+  n_items?: number;
+  n_related?: number;
+};
+
+/** 入れた枠。fixed = 固定枠 / search = 話題の検索 / related = 関係をたどって / unknown = 記録なし */
+export type TraceSlot = "fixed" | "search" | "related" | "unknown";
+
+export type TraceItem = {
+  position: number;
+  item_type: ItemType;
+  item_id: string;
+  slot: TraceSlot;
+  score: number | null;
+  seed_id: string | null;
+  via_id: string | null;
+  edge_type: string | null;
+  edge_ids: string[];
+  label: string | null; // 完全に削除した記憶は null
+  kind: string | null;
+  status: string; // active / forgotten / superseded / deleted
+  seed_label: string | null;
+  via_label: string | null;
+};
+
+export type TraceEdge = {
+  id: string;
+  src: string;
+  dst: string;
+  type: string;
+  origin: Origin;
+  confidence: number;
+  status: string;
+};
+
+export type Trace = {
+  turn: RecallTurn;
+  items: TraceItem[];
+  edges: TraceEdge[];
+  nodes: string[]; // グラフで光らせる点(入れた記憶・種・経由した「もの」)
+  seeds: string[];
+};
+
+export const SLOT_LABEL: Record<TraceSlot, string> = {
+  search: "話題から思い出した",
+  related: "関係をたどって思い出した",
+  fixed: "いつも覚えている(固定枠)",
+  unknown: "入れた記憶(理由の記録なし)",
+};
+
+/** 関係の短い名前(参照履歴の「どの線を通ったか」) */
+export const EDGE_SHORT: Record<string, string> = {
+  causes: "原因",
+  part_of: "所属",
+  develops_into: "発展",
+  depends_on: "前提",
+  related_to: "関連",
+  mentions: "触れている",
+  similar_to: "意味が近い",
+  precedes: "時間の順",
+  supersedes: "版の置き換え",
+};

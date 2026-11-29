@@ -17,6 +17,8 @@
 - POST   /v1/memory/changes/{batch_id}/undo      その操作を取り消す
 - GET    /v1/problems                            不具合の記録(エラーの返答・失敗した記憶づくり)
 - GET    /v1/graph?status=active|all&limit=2000  グラフの点と線(段階2)
+- GET    /v1/memory/turns?limit=50               参照履歴: 最近の返答と、思い出した記憶の数(段階4)
+- GET    /v1/memory/turns/{turn_id}              返答1回で思い出した記憶と、その道すじ
 """
 
 from __future__ import annotations
@@ -233,6 +235,19 @@ async def graph(request: Request, status: str = "active", limit: int = 2000) -> 
     if status not in ("active", "all"):
         raise HTTPException(400, "status は active か all です")
     result: dict[str, Any] = _graph(request).graph(status, max(1, min(limit, 10000)))
+    return result
+
+
+@router.get("/memory/turns")
+async def recall_turns(request: Request, limit: int = 50) -> dict[str, Any]:
+    """参照履歴の一覧(新しい順)。"""
+    return {"turns": _call(_graph(request).recall_turns, max(1, min(limit, 500)))}
+
+
+@router.get("/memory/turns/{turn_id}")
+async def recall_trace(request: Request, turn_id: str) -> dict[str, Any]:
+    """返答1回で、何を・なぜ思い出したか。グラフで光らせる点と線も返す。"""
+    result: dict[str, Any] = _call(_graph(request).recall_trace, turn_id)
     return result
 
 

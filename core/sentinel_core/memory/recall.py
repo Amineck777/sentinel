@@ -11,6 +11,13 @@
 - 期限(expires_at)を過ぎた予定・約束は入れない
 - 短期記憶(そのまま渡す直近の会話)の中の発言から作った出来事は入れない(同じ話が二重になる)
 - 意味の検索に失敗しても(埋め込みモデルが無い・時間切れ)、キーワード検索だけで続ける
+
+記憶のグラフの段階4: 3. 関係をたどる
+   検索で見つかった記憶(種)から、関係の線を1段たどった先の記憶も候補にする。
+   例: 「機械学習の本を買った」→(発展)→「AI エンジニアを目指す」。
+   点 = 種の点 × 線の種類の効き × 線の確かさ。AI の推測の線(まだ確かめていない)は弱く効かせる。
+   同じ人・もの(「田中さん」など)に触れている、ほかの記憶へも渡る(その「もの」を経由した1段)
+   入れた記憶ごとに、どの枠で・どの種から・どの線を通ったかを trace に残す(参照履歴)
 """
 
 from __future__ import annotations
@@ -25,7 +32,9 @@ from typing import Any
 
 from sentinel_core.memory.budget import estimate_tokens
 from sentinel_core.memory.embedder import Embedder, EmbedError
-from sentinel_core.memory.longterm import LongTermStore
+from sentinel_core.memory.graph import ENTITY_KINDS
+from sentinel_core.memory.inferrer import KIND_NAME
+from sentinel_core.memory.longterm import Link, LongTermStore
 
 log = logging.getLogger("sentinel.memory")
 
@@ -40,6 +49,26 @@ FIXED_IMPORTANCE = 0.8
 # 挨拶のように探す言葉が無いときに入れる、最近の出来事の数
 GREETING_EPISODES = 2
 
+# --- 関係をたどる(段階4) ---
+# 線の種類ごとの効き(0〜1)。たどった先の点 = 種の点 × 効き × 線の確かさ。
+# ここに無い線(版の置き換え supersedes など)は通らない
+EDGE_FACTOR = {
+    "causes": 1.0,
+    "part_of": 1.0,
+    "develops_into": 1.0,
+    "depends_on": 1.0,
+    "related_to": 0.8,  # 「同じ話題」は、ほかの関係よりはっきりしない
+    "mentions": 0.5,  # 出来事 → その会話で出た事実(逆向きの「事実 → 出来事」は通らない)
+    "similar_to": 0.5,  # 意味が近い(意味の検索の結果とほぼ重なるので控えめ)
+    # 時間の順(precedes)は通らない。隣の出来事は話題が違うことが多く、関係ない記憶が混ざるため
+    # (試しのデータで、たどった先がほぼ全部「時間の順」の隣の出来事になった)
+}
+# 種にする記憶の数(検索の上位から)。下の方の種からたどると、関係の薄い記憶が混ざりやすい
+RELATED_SEEDS = 5
+# 同じ人・ものに触れている、ほかの記憶へ渡るときの効き。多くの記憶とつながっている
+# 「もの」ほど、1件あたりの効きを弱める(何にでも出てくる名前から、全部を拾わないように)
+HUB_FACTOR = 0.5
+
 # 記憶の使い方。人格の文の後ろに、記憶と一緒に付ける
 USAGE_RULES = """## 記憶の使い方
 - 会話に関係があるときだけ、自然に触れてください。無理に全部の話題に出さないでください
@@ -53,6 +82,21 @@ class RecallResult:
     block: str | None  # system に足す文(思い出すものが無ければ None)
     ids: list[str] = field(default_factory=list)  # 入れた記憶の ID(観測ログ用)
     debug: dict[str, Any] = field(default_factory=dict)  # 確認用 API で見せる中身
+    # 入れた記憶ごとの「なぜ入れたか」(ids と同じ順)。参照履歴(recall_traces)に残す。
+    # {item_type, item_id, slot: fixed|search|related, score, seed_id, via_id, edge_type, edge_ids}
+    trace: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass
+class RelatedPath:
+    """関係をたどって見つけた記憶1件と、そこへの道すじ。"""
+
+    key: tuple[str, str]  # (種類, ID)。種類は fact / episode / entity
+    score: float
+    seed_id: str  # どの記憶(種)からたどったか
+    edge_ids: list[str]  # 通った線(「もの」を経由したときは2本)
+    edge_type: str  # 最初に通った線の種類
+    via_id: str | None = None  # 経由した「もの」(人物・概念など)
 
 
 class Recaller:
@@ -65,6 +109,10 @@ class Recaller:
         recall_tokens: int = 700,
         max_distance: float = 0.55,
         timeout_sec: float = 3,
+        follow_relations: bool = True,
+        related_max: int = 3,
+        related_min_score: float = 0.25,
+        inferred_weight: float = 0.5,
     ) -> None:
         self._lt = longterm
         self._embedder = embedder  # None なら意味の検索はしない(キーワードだけ)
@@ -74,6 +122,13 @@ class Recaller:
         # 小さくすると関係の薄い記憶が混ざりにくく、大きくすると言い換えにも届く
         self._max_distance = max_distance
         self._timeout = timeout_sec
+        # 関係をたどる(段階4)。たどって足す記憶は related_max 件まで。
+        # 点(いちばん良い検索結果を 1 とした値)が related_min_score より低いものは足さない。
+        # inferred_weight は、AI の推測の線(まだ確かめていない)の効き。確かめた線は 1
+        self._follow = follow_relations and related_max > 0
+        self._related_max = related_max
+        self._related_min = related_min_score
+        self._inferred_weight = inferred_weight
 
     async def recall(
         self,
@@ -103,32 +158,51 @@ class Recaller:
             used += cost
         fixed_ids = {f["id"] for f in fixed}
 
-        # 2. 想起枠
+        # 2. 想起枠(3. 関係をたどった先も、点の順に混ぜる)
+        scored: list[tuple[tuple[str, str], float]] = []
+        related: list[RelatedPath] = []
         if query and query.strip():
-            ranked = await self._search(query, character_id, include_episodes, debug)
+            scored = await self._search(query, character_id, include_episodes, debug)
+            if self._follow:
+                related = self._related(scored, character_id, include_episodes, fixed_ids)
         elif include_episodes:
-            # 探す言葉が無い(起動時の挨拶): そのキャラとの最近の出来事を少しだけ
-            ranked = [
-                ("episode", e["id"])
+            # 探す言葉が無い(起動時の挨拶): そのキャラとの最近の出来事を少しだけ。関係はたどらない
+            scored = [
+                (("episode", e["id"]), 1.0)
                 for e in self._lt.recent_episodes(character_id, GREETING_EPISODES)
             ]
-        else:
-            ranked = []
-        rows = self._lt.get_items(ranked)
+        paths = {p.key: p for p in related}
+        # 点の高い順(同じ点なら検索の結果が先)。検索の順位は _search で決めた順のまま
+        candidates = sorted(
+            [*scored, *((p.key, p.score) for p in related)], key=lambda x: x[1], reverse=True
+        )
+        rows = self._lt.get_items([k for k, _ in candidates])
         facts: list[dict[str, Any]] = []
         episodes: list[dict[str, Any]] = []
+        why: dict[str, dict[str, Any]] = {}
         used = 0
+        n_related = 0
         exclude = set(exclude_message_ids)
-        for key in ranked:
+        for key, score in candidates:
             row = rows.get(key)
             if row is None or row["status"] != "active":
                 continue
+            path = paths.get(key)
+            if path is not None and n_related >= self._related_max:
+                continue
+            entry: dict[str, Any] = row
             if key[0] == "fact":
                 if row["id"] in fixed_ids or _expired(row, today):
                     continue
                 if len(facts) >= MAX_RECALLED_FACTS:
                     continue
                 text = row["content"]
+            elif key[0] == "entity":
+                # 関係の先の人物・目標など。名前だけを、覚えていることの1行として入れる
+                if len(facts) >= MAX_RECALLED_FACTS:
+                    continue
+                text = f"{KIND_NAME.get(row['kind'], row['kind'])}「{row['label']}」"
+                entry = {"id": row["id"], "content": text, "kind": "fact"}
             else:
                 if not include_episodes or len(episodes) >= MAX_RECALLED_EPISODES:
                     continue
@@ -138,20 +212,142 @@ class Recaller:
             cost = estimate_tokens(text) + 8  # 日付などの分を少し足す
             if used + cost > self._recall_tokens:
                 continue  # 長すぎる1件は飛ばし、短いものが入る余地を残す
-            (facts if key[0] == "fact" else episodes).append(row)
+            (episodes if key[0] == "episode" else facts).append(entry)
             used += cost
+            trace: dict[str, Any] = {
+                "item_type": key[0],
+                "item_id": key[1],
+                "slot": "search",
+                "score": round(score, 3),
+            }
+            if path is not None:
+                n_related += 1
+                trace.update(
+                    slot="related",
+                    seed_id=path.seed_id,
+                    via_id=path.via_id,
+                    edge_type=path.edge_type,
+                    edge_ids=path.edge_ids,
+                )
+                debug.setdefault("related", []).append(
+                    {
+                        "text": text,
+                        "score": round(score, 3),
+                        "edge_type": path.edge_type,
+                        "via": path.via_id is not None,
+                    }
+                )
+            why[row["id"]] = trace
 
         debug["fixed"] = [f["content"] for f in fixed]
         debug["facts"] = [f["content"] for f in facts]
         debug["episodes"] = [e["summary"] for e in episodes]
         block = format_block(fixed + facts, episodes, today)
         ids = [r["id"] for r in fixed + facts + episodes]
-        return RecallResult(block=block, ids=ids, debug=debug)
+        traces = [
+            why.get(i) or {"item_type": "fact", "item_id": i, "slot": "fixed", "score": None}
+            for i in ids
+        ]
+        return RecallResult(block=block, ids=ids, debug=debug, trace=traces)
+
+    def _related(
+        self,
+        scored: list[tuple[tuple[str, str], float]],
+        character_id: str | None,
+        include_episodes: bool,
+        skip: set[str],
+    ) -> list[RelatedPath]:
+        """検索の上位(種)から関係を1段たどった先の記憶。点の高い順。
+
+        - 検索ですでに見つかった記憶・固定枠の記憶は足さない(二重にしない)
+        - 出来事は今のキャラとのものだけ(検索と同じ決まり)
+        - 同じ記憶へ何本も道があるときは、いちばん点の高い道を残す
+        """
+        seeds = scored[:RELATED_SEEDS]
+        known = {k[1] for k, _ in scored} | skip
+        links = self._lt.links([k[1] for k, _ in seeds])
+        best: dict[tuple[str, str], RelatedPath] = {}
+        # 種が触れている「もの」。あとで、そのものに触れているほかの記憶へ渡る
+        hubs: dict[str, list[tuple[str, float, Link]]] = {}
+
+        def keep(p: RelatedPath) -> None:
+            if p.key[1] in known or p.score < self._related_min:
+                return
+            if p.key not in best or p.score > best[p.key].score:
+                best[p.key] = p
+
+        for (_, seed_id), seed_score in seeds:
+            for link in links.get(seed_id, []):
+                strength = self._strength(link)
+                if strength <= 0:
+                    continue
+                if link.type == "mentions" and link.other_kind == "episode":
+                    # 事実から、それが出た会話(出来事)へは戻らない。会話はほかの話題も含むので、
+                    # 事実1つから会話全体を入れると、関係ない話が混ざる(試しのデータで確かめた)
+                    continue
+                if link.other_kind in ENTITY_KINDS:
+                    if link.type == "mentions":
+                        hubs.setdefault(link.other_id, []).append((seed_id, seed_score, link))
+                        continue
+                    key = ("entity", link.other_id)
+                elif self._visible(link, character_id, include_episodes):
+                    key = (link.other_kind, link.other_id)
+                else:
+                    continue
+                keep(RelatedPath(key, seed_score * strength, seed_id, [link.edge_id], link.type))
+
+        if hubs:
+            hub_links = self._lt.links(list(hubs))
+            for hub_id, arrivals in hubs.items():
+                outs = [
+                    x
+                    for x in hub_links.get(hub_id, [])
+                    if x.type == "mentions" and x.other_kind in ("fact", "episode")
+                ]
+                # つながりが多い「もの」ほど弱める(種の分の1本は数えない)
+                spread = math.sqrt(max(1, len(outs) - 1))
+                for seed_id, seed_score, first in arrivals:
+                    for out in outs:
+                        if out.other_id == seed_id or not self._visible(
+                            out, character_id, include_episodes
+                        ):
+                            continue
+                        conf = min(first.confidence, out.confidence)
+                        keep(
+                            RelatedPath(
+                                (out.other_kind, out.other_id),
+                                seed_score * HUB_FACTOR * conf / spread,
+                                seed_id,
+                                [first.edge_id, out.edge_id],
+                                "mentions",
+                                via_id=hub_id,
+                            )
+                        )
+        return sorted(best.values(), key=lambda p: p.score, reverse=True)
+
+    def _strength(self, link: Link) -> float:
+        """線の効き。種類の効き × 確かさ。AI の推測で、まだ確かめていない線はさらに弱める。"""
+        factor = EDGE_FACTOR.get(link.type, 0.0)
+        if link.origin == "inferred":
+            factor *= self._inferred_weight
+        return factor * max(0.0, min(1.0, link.confidence))
+
+    @staticmethod
+    def _visible(link: Link, character_id: str | None, include_episodes: bool) -> bool:
+        """たどった先が、今のキャラが思い出してよい事実・出来事か。"""
+        if link.other_kind == "fact":
+            return True
+        if link.other_kind == "episode":
+            return include_episodes and link.other_character_id == character_id
+        return False
 
     async def _search(
         self, query: str, character_id: str | None, include_episodes: bool, debug: dict[str, Any]
-    ) -> list[tuple[str, str]]:
-        """キーワードと意味の検索を混ぜた順位(良い順の (種類, ID))。"""
+    ) -> list[tuple[tuple[str, str], float]]:
+        """キーワードと意味の検索を混ぜた順位(良い順の ((種類, ID), 点))。
+
+        点は、いちばん良い記憶を 1 とした割合(関係をたどった先の点と比べられるように)。
+        """
         keyword = self._lt.search_keyword(query, character_id, limit=20)
         if not include_episodes:
             keyword = [h for h in keyword if h.item_type == "fact"]
@@ -190,7 +386,9 @@ class Recaller:
             scores[key] *= (1.0 + 0.5 * float(row.get("importance") or 0)) * (
                 1.0 + 0.3 * math.exp(-days / 30)
             )
-        return sorted(scores, key=lambda k: scores[k], reverse=True)
+        ranked = sorted(scores, key=lambda k: scores[k], reverse=True)
+        top = scores[ranked[0]] if ranked else 1.0
+        return [(k, scores[k] / top) for k in ranked]
 
 
 def format_block(
