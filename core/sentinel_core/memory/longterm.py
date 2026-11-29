@@ -135,7 +135,7 @@ _VEC_ROWS = (
     "WHERE e.model=:model AND e.dim=:dim AND ("
     " (e.item_type='fact' AND f.status='active') OR "
     " (:episodes=1 AND e.item_type='episode' AND ep.status='active' "
-    "  AND ep.character_id IS :character_id))"
+    "  AND (:any_character=1 OR ep.character_id IS :character_id)))"
 )
 
 
@@ -235,7 +235,10 @@ class LongTermStore:
         counts = {"episodes": 0, "facts": 0, "corrections": 0}
         # 1回の記憶づくりで変えたものは、まとめて取り消せる1つの操作にする
         batch = graph.Batch("extractor", f"記憶づくり({model or '不明なモデル'})")
+        # この会話に出てきた事実(新しく覚えた・再確認した・訂正した)。出来事とつなぐ
+        mentioned: list[str] = []
         with self._tx() as c:
+            eid: str | None = None
             if result.episode is not None:
                 eid = _new_id()
                 with graph.tracked(c, batch, "create", "episode", eid):
@@ -259,13 +262,22 @@ class LongTermStore:
                             "UPDATE facts SET confidence=?, updated_at=? WHERE id=?",
                             (max(same[2], fact.confidence), now, same[0]),
                         )
+                    mentioned.append(same[0])
                     continue
                 fid = self._insert_fact(c, batch, fact, character_id, model, now)
+                mentioned.append(fid)
                 known.append((fid, fact.content, fact.confidence))  # 同じ回の中の重複も防ぐ
                 counts["facts"] += 1
             for corr in result.corrections:
-                if self._apply_correction(c, batch, corr, character_id, model, now, messages):
+                changed = self._apply_correction(c, batch, corr, character_id, model, now, messages)
+                if changed is not None:
                     counts["corrections"] += 1
+                    mentioned.append(changed)
+            # 記憶のグラフの線(段階2): 出来事の時間の順と、出来事 → 出てきた事実
+            if eid is not None:
+                graph.link_precedes(c, batch, eid)
+                for fid in dict.fromkeys(mentioned):  # 重複を除き、順は保つ
+                    graph.link_mentions(c, batch, eid, fid)
             c.execute(
                 "INSERT INTO memory_jobs(id,session_id,character_id,from_rowid,to_rowid,status,"
                 "model,n_episodes,n_facts,n_corrections,started_at,duration_ms) "
@@ -404,13 +416,17 @@ class LongTermStore:
         model: str | None,
         now: str,
         messages: list[PendingMessage],
-    ) -> bool:
-        """既存の事実を置き換える/忘れる。対象が有効な事実でなければ何もしない(False)。"""
+    ) -> str | None:
+        """既存の事実を置き換える/忘れる。
+
+        変えた事実の ID(置き換えなら新しい版、忘れたならその事実)を返す。
+        対象が有効な事実でなければ何もせず None。
+        """
         old = c.execute(
             "SELECT * FROM facts WHERE id=? AND status='active'", (corr.fact_id,)
         ).fetchone()
         if old is None:
-            return False
+            return None
         if corr.action == "forget":
             # 忘れる = 思い出さないだけ。行も原文も残す(論点6の2。完全削除は画面から)
             with graph.tracked(c, batch, "forget", "fact", old["id"]):
@@ -418,7 +434,7 @@ class LongTermStore:
                     "UPDATE facts SET status='forgotten', updated_at=? WHERE id=?",
                     (now, old["id"]),
                 )
-            return True
+            return str(old["id"])
         if corr.action == "replace" and corr.new_content:
             # 新しい事実を足し、古い方は「置き換え済み」にして新しい方を指す(上書きしない)
             new_id = self._insert_fact(
@@ -460,8 +476,8 @@ class LongTermStore:
                 rationale="会話の中でマスターが訂正した",
                 evidence=[m.id for m in messages],
             )
-            return True
-        return False
+            return new_id
+        return None
 
     # --- 読む ---
     def active_facts(self, limit: int = 40) -> list[dict[str, Any]]:
@@ -592,6 +608,7 @@ class LongTermStore:
         limit: int = 10,
         max_distance: float = 2.0,
         episodes: bool = True,
+        any_character: bool = False,
     ) -> list[MemoryHit]:
         """意味の近い記憶を、近い順に(score = コサイン距離)。max_distance より遠いものは捨てる。
 
@@ -602,6 +619,7 @@ class LongTermStore:
             "dim": len(vec),
             "character_id": character_id,
             "episodes": 1 if episodes else 0,
+            "any_character": 1 if any_character else 0,
             "q": pack_vector(vec),
         }
         text = "COALESCE(f.content, ep.summary)"
@@ -659,6 +677,59 @@ class LongTermStore:
                     (float(new[0]), now, old_id),
                 )
             graph.add_edge(c, batch, old_id, new_id, "supersedes", rationale=why)
+
+    # --- 意味の近い記憶をつなぐ(記憶のグラフ 段階2) ---
+    def unlinked_embeddings(
+        self, model: str, limit: int = 32
+    ) -> list[tuple[str, str, list[float]]]:
+        """埋め込みはあるが、まだ意味の近い記憶を探していない有効な記憶(種類, ID, 埋め込み)。"""
+        with self._tx() as c:
+            rows = c.execute(
+                "SELECT e.item_type, e.item_id, e.embedding FROM memory_embeddings e "
+                "JOIN mem_nodes n ON n.id=e.item_id "
+                "WHERE e.model=? AND n.status='active' AND n.linked_model IS NOT ? "
+                "ORDER BY n.created_at LIMIT ?",
+                (model, model, limit),
+            ).fetchall()
+        return [(r[0], r[1], unpack_vector(r[2])) for r in rows]
+
+    def link_similar(
+        self,
+        batch: graph.Batch,
+        item_id: str,
+        vec: Sequence[float],
+        model: str,
+        *,
+        max_distance: float,
+        max_links: int,
+    ) -> int:
+        """意味の近い記憶(キャラを問わない)と similar_to の線でつなぐ。足した線の数を返す。
+
+        すでに何かの線(置き換え・出来事と事実など)でつながっている組は足さない。
+        探し終えた印(mem_nodes.linked_model)を付け、同じ記憶を何度も探さないようにする。
+        """
+        hits = self.search_vector(
+            vec, model, None, limit=max_links + 1, max_distance=max_distance, any_character=True
+        )
+        added = 0
+        with self._tx() as c:
+            for h in hits:
+                if added >= max_links:
+                    break
+                if h.item_id == item_id or graph.has_edge(c, item_id, h.item_id):
+                    continue
+                graph.add_edge(
+                    c,
+                    batch,
+                    item_id,
+                    h.item_id,
+                    "similar_to",
+                    confidence=round(max(0.0, 1.0 - h.score), 3),
+                    rationale=f"意味が近い(距離 {h.score:.3f})",
+                )
+                added += 1
+            c.execute("UPDATE mem_nodes SET linked_model=? WHERE id=?", (model, item_id))
+        return added
 
     def is_confirmed(self, fact_id: str) -> bool:
         """マスターが画面で確かめた・直した事実か(自動のまとめの対象にしないため)。"""

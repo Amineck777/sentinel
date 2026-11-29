@@ -12,6 +12,7 @@
 - GET    /v1/memory/changes                      最近の変更(操作ごと)
 - POST   /v1/memory/changes/{batch_id}/undo      その操作を取り消す
 - GET    /v1/problems                            不具合の記録(エラーの返答・失敗した記憶づくり)
+- GET    /v1/graph?status=active|all&limit=2000  グラフの点と線(段階2)
 """
 
 from __future__ import annotations
@@ -173,6 +174,15 @@ async def list_changes(
 async def undo_change(request: Request, batch_id: str) -> dict[str, Any]:
     result: dict[str, Any] = _call(_graph(request).undo, batch_id)
     _reindex(request)
+    return result
+
+
+@router.get("/graph")
+async def graph(request: Request, status: str = "active", limit: int = 2000) -> dict[str, Any]:
+    """グラフの画面用。重要度の高い順に limit 件までの点と、その点どうしの線。"""
+    if status not in ("active", "all"):
+        raise HTTPException(400, "status は active か all です")
+    result: dict[str, Any] = _graph(request).graph(status, max(1, min(limit, 10000)))
     return result
 
 

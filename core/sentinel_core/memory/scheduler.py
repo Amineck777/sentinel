@@ -22,6 +22,7 @@ from collections.abc import Callable
 
 from sentinel_core.character.registry import CharacterRegistry
 from sentinel_core.llm.client import LLMClient, LLMUnavailableError
+from sentinel_core.memory import graph
 from sentinel_core.memory.budget import estimate_message_tokens
 from sentinel_core.memory.embedder import Embedder, EmbedError
 from sentinel_core.memory.extractor import ExtractionError, extract
@@ -59,6 +60,8 @@ class MemoryScheduler:
         embedder: Embedder | None = None,
         dedup_max_distance: float = 0.08,
         embed_timeout_sec: float = 30,
+        similar_max_distance: float = 0.4,
+        similar_max_links: int = 3,
     ) -> None:
         self._lt = longterm
         self._llm = llm
@@ -84,6 +87,10 @@ class MemoryScheduler:
         self._dedup_max_distance = dedup_max_distance
         # 埋め込みを作る1回の上限(秒)。最初の1回はモデルを読み込むので長めに待つ
         self._embed_timeout = embed_timeout_sec
+        # 記憶のグラフで「意味が近い」(similar_to)線を張る距離の上限と、1つの記憶から張る数。
+        # まとめる(dedup)ほど近くはないが、話題が同じ記憶どうしをつなぐ。0 なら張らない
+        self._similar_max_distance = similar_max_distance
+        self._similar_max_links = similar_max_links
         self._timer: asyncio.Task[None] | None = None  # 区切りを待つタイマー
         self._job: asyncio.Task[dict[str, int]] | None = None  # 動いている記憶づくり
         self._lock = asyncio.Lock()  # 記憶づくりは同時に1つだけ
@@ -216,7 +223,35 @@ class MemoryScheduler:
                         continue  # まとめた方は思い出さないので、埋め込みも要らない
                 self._lt.save_embedding(item_type, item_id, model, vec)
                 made += 1
+        self._link_similar(model)
         return made, merged
+
+    def _link_similar(self, model: str) -> int:
+        """埋め込みのある記憶を、意味の近い記憶と線でつなぐ(記憶のグラフ 段階2)。
+
+        記憶ごとに一度だけ探す(探し終えた印を付ける)。前の版で作った記憶にも、ここで張る。
+        埋め込みは作ってあるので、モデルは呼ばない(距離を測るだけ)。張った線の数を返す。
+        """
+        if self._similar_max_distance <= 0 or self._similar_max_links <= 0:
+            return 0
+        batch = graph.Batch("system", "意味の近い記憶をつないだ")
+        added = 0
+        while True:
+            items = self._lt.unlinked_embeddings(model)
+            if not items:
+                break
+            for _, item_id, vec in items:
+                added += self._lt.link_similar(
+                    batch,
+                    item_id,
+                    vec,
+                    model,
+                    max_distance=self._similar_max_distance,
+                    max_links=self._similar_max_links,
+                )
+        if added:
+            log.info("意味の近い記憶を %d 本の線でつなぎました", added)
+        return added
 
     async def _run_session(self, session_id: str, character_id: str | None) -> dict[str, int]:
         total = {"episodes": 0, "facts": 0, "corrections": 0, "failed": 0}

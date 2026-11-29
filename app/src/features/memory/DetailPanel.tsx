@@ -34,7 +34,7 @@ export function DetailPanel(props: {
   run: Run;
   onUndo: (batch: string) => void;
   onClose: () => void;
-  onSelect: (id: string) => void;
+  onSelect: (id: string, kind: ItemType) => void;
 }) {
   const { core, itemType, itemId, run } = props;
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -176,12 +176,11 @@ export function DetailPanel(props: {
               const out = e.src === itemId;
               const other = out ? e.dst : e.src;
               const label = out ? e.dst_label : e.src_label;
+              const kind = (out ? e.dst_kind : e.src_kind) ?? itemType;
               return (
                 <li key={e.id}>
-                  <span className="mem-dim">
-                    {e.type === "supersedes" ? (out ? "古い版:" : "新しい版:") : `${e.type}:`}
-                  </span>{" "}
-                  <button className="mem-link" onClick={() => props.onSelect(other)}>
+                  <span className="mem-dim">{relationText(e.type, out)}:</span>{" "}
+                  <button className="mem-link" onClick={() => props.onSelect(other, kind)}>
                     {label ?? "(削除済み)"}
                   </button>
                   {e.rationale && <div className="mem-dim mem-small">{e.rationale}</div>}
@@ -227,6 +226,18 @@ export function DetailPanel(props: {
       )}
     </aside>
   );
+}
+
+/** つながりの名前。向きのある関係は、この記憶から見た相手の呼び方にする */
+function relationText(type: string, out: boolean): string {
+  const names: Record<string, [string, string]> = {
+    supersedes: ["古い版", "新しい版"],
+    precedes: ["次の出来事", "前の出来事"],
+    mentions: ["出てきた事実", "出てきた会話"],
+    similar_to: ["意味が近い", "意味が近い"],
+  };
+  const pair = names[type];
+  return pair ? pair[out ? 0 : 1] : type;
 }
 
 function Head(props: { onClose: () => void }) {

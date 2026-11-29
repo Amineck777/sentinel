@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { resolveCore, type CoreInfo } from "../../api/client";
 import { ChangesView } from "./ChangesView";
 import { DetailPanel } from "./DetailPanel";
+import { GraphView } from "./GraphView";
 import { ItemList } from "./ItemList";
 import { call, post, type Done, type Item, type ItemType } from "./memoryApi";
 import { ProblemsView } from "./ProblemsView";
@@ -9,9 +10,9 @@ import { ProblemsView } from "./ProblemsView";
 /**
  * 記憶の窓(memory.html)。チャット窓の上の帯の「記憶」ボタンで開く別窓。
  * 記憶のグラフ化 設計書 v0.1 の段階1: 一覧・編集・忘れる・完全に削除・元に戻す・不具合の記録。
- * グラフの表示(段階2)はあとでタブを足す。
+ * 段階2: グラフ(記憶を点、関係を線で描く)。一覧とグラフは「選んでいる記憶」を共有する。
  */
-type Tab = "list" | "changes" | "problems";
+type Tab = "list" | "graph" | "changes" | "problems";
 export type StatusFilter = "active" | "forgotten" | "superseded" | "all";
 
 /** 直したあとに下に出す知らせ。batch があれば「元に戻す」を押せる */
@@ -89,6 +90,12 @@ export function MemoryApp() {
     [core, run],
   );
 
+  /** 記憶を選ぶ(一覧・グラフ・詳細のつながりから)。種類が違えば一覧の種類も合わせる */
+  const pick = (id: string | null, kind: ItemType | null) => {
+    if (kind && kind !== itemType) setItemType(kind);
+    setSelected(id);
+  };
+
   if (coreError) return <div className="mem-empty">コアに接続できません: {coreError}</div>;
   if (!core) return <div className="mem-empty">コアに接続しています…</div>;
 
@@ -101,6 +108,9 @@ export function MemoryApp() {
           <TabButton current={tab} value="list" onPick={setTab}>
             一覧
           </TabButton>
+          <TabButton current={tab} value="graph" onPick={setTab}>
+            グラフ
+          </TabButton>
           <TabButton current={tab} value="changes" onPick={setTab}>
             変更の記録
           </TabButton>
@@ -110,20 +120,29 @@ export function MemoryApp() {
         </nav>
       </header>
 
-      {tab === "list" && (
+      {(tab === "list" || tab === "graph") && (
         <div className="mem-body">
-          <ItemList
-            items={items}
-            itemType={itemType}
-            status={status}
-            selected={selected}
-            onType={(t) => {
-              setItemType(t);
-              setSelected(null);
-            }}
-            onStatus={setStatus}
-            onSelect={setSelected}
-          />
+          {tab === "list" ? (
+            <ItemList
+              items={items}
+              itemType={itemType}
+              status={status}
+              selected={selected}
+              onType={(t) => {
+                setItemType(t);
+                setSelected(null);
+              }}
+              onStatus={setStatus}
+              onSelect={setSelected}
+            />
+          ) : (
+            <GraphView
+              core={core}
+              version={version}
+              selected={selected}
+              onSelect={(id, kind) => pick(id, kind)}
+            />
+          )}
           {selected && (
             <DetailPanel
               key={selected}
@@ -135,7 +154,7 @@ export function MemoryApp() {
               run={run}
               onUndo={undo}
               onClose={() => setSelected(null)}
-              onSelect={setSelected}
+              onSelect={(id, kind) => pick(id, kind)}
             />
           )}
         </div>

@@ -130,6 +130,9 @@ def create_app(
     fixed = app.state.graph.reconcile()
     if any(fixed.values()):
         log.info("記憶のグラフを突き合わせて直しました: %s", fixed)
+    linked = app.state.graph.backfill_links()
+    if linked:
+        log.info("前からある記憶に、記憶のグラフの線を %d 本張りました", linked)
     # 意味の検索用の埋め込み(CPU で動かす。memory/embedder.py)。embed_model が空なら使わない
     app.state.embedder = (
         embedder
@@ -163,6 +166,8 @@ def create_app(
         chat_model=app.state.chat.active_model,
         embedder=app.state.embedder,
         dedup_max_distance=float(mem_cfg["dedup_max_distance"]),
+        similar_max_distance=float(mem_cfg["similar_max_distance"]),
+        similar_max_links=int(mem_cfg["similar_max_links"]),
     )
     # recall_enabled が false なら思い出さない(記憶づくりは続ける)
     app.state.chat.attach_memory(
