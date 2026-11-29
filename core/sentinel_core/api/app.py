@@ -25,6 +25,7 @@ from sentinel_core.llm.openai_compat import OpenAICompatClient
 from sentinel_core.memory.embedder import Embedder, OllamaEmbedder, ollama_base
 from sentinel_core.memory.graph import MemoryGraph
 from sentinel_core.memory.longterm import LongTermStore
+from sentinel_core.memory.organizer import Organizer
 from sentinel_core.memory.recall import Recaller
 from sentinel_core.memory.scheduler import MemoryScheduler
 from sentinel_core.memory.store import Store
@@ -176,6 +177,24 @@ def create_app(
         infer_candidates=int(mem_cfg["infer_candidates"]),
         infer_nodes_per_run=int(mem_cfg["infer_nodes_per_run"]),
     )
+    # 記憶の整理係(段階5)。長く話しかけられていないときに、重複・食い違いの提案を作る
+    app.state.organizer = Organizer(
+        store.path,
+        app.state.longterm,
+        app.state.llm,
+        lock=app.state.memory.lock,
+        embed_model=lambda: app.state.embedder.model if app.state.embedder else None,
+        chat_model=app.state.chat.active_model,
+        default_model=settings.chat_model,
+        is_busy=app.state.chat.is_generating,
+        enabled=bool(mem_cfg["organize_enabled"]),
+        idle_seconds=float(mem_cfg["organize_idle_minutes"]) * 60,
+        interval_hours=float(mem_cfg["organize_interval_hours"]),
+        max_pairs=int(mem_cfg["organize_max_pairs"]),
+        fact_max_distance=float(mem_cfg["organize_fact_max_distance"]),
+        entity_max_distance=float(mem_cfg["organize_entity_max_distance"]),
+    )
+    app.state.memory.attach_organizer(app.state.organizer)
     # recall_enabled が false なら思い出さない(記憶づくりは続ける)
     app.state.chat.attach_memory(
         app.state.memory, app.state.recall if mem_cfg.get("recall_enabled", True) else None

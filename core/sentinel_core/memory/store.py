@@ -297,7 +297,45 @@ CREATE TABLE IF NOT EXISTS recall_traces (
 CREATE INDEX IF NOT EXISTS idx_recall_traces_item ON recall_traces(item_id)
 """
 
-MIGRATIONS: list[str] = [_V1, _V2, _V3, _V4, _V5, _V6, _V7, _V8, _V9, _V10]
+# 版11: 記憶のグラフの段階5(自分で整理する)。整理係が出した提案と、整理係を動かした記録。
+# - mem_proposals: 記憶の組1つにつき1行(a_id < b_id にそろえる)。LLM に一度聞いた組は、
+#   結果が「何もなし」(status = clear)でも行を残し、同じ組を二度と聞かない。
+#   kind: merge(同じこと・同じ人やもの)/ conflict(食い違い。事実だけ)/ none(何もなし)
+#   status: pending(未決)/ held(保留)/ approved(承認)/ rejected(却下)/ clear(提案なし)
+#   keep_id: LLM が「残す方」とした記憶。batch_id: 承認したときの変更(取り消しに使う)
+# - mem_organize_runs: 整理係を1回動かすごとに1行(いつ・どのモデルで・何件・止めた理由)
+_V11 = """
+CREATE TABLE IF NOT EXISTS mem_proposals (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  item_type TEXT NOT NULL,
+  a_id TEXT NOT NULL,
+  b_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  keep_id TEXT,
+  reason TEXT,
+  distance REAL,
+  model TEXT,
+  run_id TEXT,
+  batch_id TEXT,
+  created_at TEXT NOT NULL,
+  decided_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mem_proposals_pair ON mem_proposals(a_id, b_id);
+CREATE INDEX IF NOT EXISTS idx_mem_proposals_status ON mem_proposals(status, created_at);
+CREATE TABLE IF NOT EXISTS mem_organize_runs (
+  id TEXT PRIMARY KEY,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  status TEXT NOT NULL DEFAULT 'running',
+  trigger TEXT,
+  model TEXT,
+  counts TEXT NOT NULL DEFAULT '{}',
+  error TEXT
+)
+"""
+
+MIGRATIONS: list[str] = [_V1, _V2, _V3, _V4, _V5, _V6, _V7, _V8, _V9, _V10, _V11]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

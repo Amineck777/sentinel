@@ -19,6 +19,11 @@
 - GET    /v1/graph?status=active|all&limit=2000  グラフの点と線(段階2)
 - GET    /v1/memory/turns?limit=50               参照履歴: 最近の返答と、思い出した記憶の数(段階4)
 - GET    /v1/memory/turns/{turn_id}              返答1回で思い出した記憶と、その道すじ
+- GET    /v1/memory/proposals?which=open|decided|all  整理係の提案(段階5)
+- POST   /v1/memory/proposals/{id}/decide        提案を決める {action: keep_a|keep_b|reject|hold}
+- POST   /v1/memory/proposals/{id}/reopen        決めた提案を未決に戻す(承認なら変更も取り消す)
+- GET    /v1/memory/organize                     整理係の最近の記録と、動いているか
+- POST   /v1/memory/organize                     今すぐ整理する(終わるまで待つ。数分かかることも)
 """
 
 from __future__ import annotations
@@ -248,6 +253,43 @@ async def recall_turns(request: Request, limit: int = 50) -> dict[str, Any]:
 async def recall_trace(request: Request, turn_id: str) -> dict[str, Any]:
     """返答1回で、何を・なぜ思い出したか。グラフで光らせる点と線も返す。"""
     result: dict[str, Any] = _call(_graph(request).recall_trace, turn_id)
+    return result
+
+
+class DecideBody(BaseModel):
+    action: str
+
+
+@router.get("/memory/proposals")
+async def list_proposals(request: Request, which: str = "open") -> dict[str, Any]:
+    return {"proposals": _call(_graph(request).proposals, which)}
+
+
+@router.post("/memory/proposals/{proposal_id}/decide")
+async def decide_proposal(request: Request, proposal_id: str, body: DecideBody) -> dict[str, Any]:
+    result: dict[str, Any] = _call(_graph(request).decide_proposal, proposal_id, body.action)
+    if result.get("batch_id"):
+        _reindex(request)  # まとめたものの名前が変わった(埋め込みを作り直す)
+    return result
+
+
+@router.post("/memory/proposals/{proposal_id}/reopen")
+async def reopen_proposal(request: Request, proposal_id: str) -> dict[str, Any]:
+    result: dict[str, Any] = _call(_graph(request).reopen_proposal, proposal_id)
+    _reindex(request)
+    return result
+
+
+@router.get("/memory/organize")
+async def organize_status(request: Request) -> dict[str, Any]:
+    org = request.app.state.organizer
+    return {"running": org.running, "runs": org.runs()}
+
+
+@router.post("/memory/organize")
+async def organize_now(request: Request) -> dict[str, Any]:
+    """今すぐ整理する(前回からの時間に関係なく)。チャットの生成中は何もしない。"""
+    result: dict[str, Any] = await request.app.state.organizer.run("manual")
     return result
 
 

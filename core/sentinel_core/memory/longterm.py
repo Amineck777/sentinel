@@ -614,6 +614,7 @@ class LongTermStore:
             "mem_aliases",
             "mem_revisions",
             "recall_traces",  # 参照履歴(消した記憶の ID しか指さなくなるため)
+            "mem_proposals",  # 整理の提案(指す記憶が無くなる。作り直したら聞き直す)
         )
         with self._tx() as c:
             for table in tables:
@@ -800,6 +801,53 @@ class LongTermStore:
                     continue
                 out.append((nid, kind, text, d))
         return out
+
+    def close_pairs(
+        self,
+        model: str,
+        kinds: Sequence[str],
+        *,
+        max_distance: float,
+        same_kind: bool = False,
+        limit: int = 500,
+    ) -> list[tuple[str, str, float]]:
+        """埋め込みの距離が max_distance 以下の、使っている記憶の組 (ID, ID, 距離)。近い順。
+
+        記憶の整理(段階5)で、重複や食い違いの候補を探すのに使う。ID は小さい方を先にそろえる。
+        sqlite-vec があれば SQL の中で全部の組の距離を測る(数千件でも数秒)。
+        無ければ Python で測る(遅いので、記憶が増えたら sqlite-vec を入れる)。
+        """
+        marks = ",".join("?" * len(kinds))
+        base = (
+            "FROM memory_embeddings a JOIN memory_embeddings b "
+            "ON a.item_id < b.item_id AND b.model=a.model AND b.dim=a.dim "
+            "JOIN mem_nodes na ON na.id=a.item_id JOIN mem_nodes nb ON nb.id=b.item_id "
+            f"WHERE a.model=? AND na.status='active' AND nb.status='active' "
+            f"AND na.kind IN ({marks}) AND nb.kind IN ({marks}) "
+            + ("AND na.kind=nb.kind " if same_kind else "")
+        )
+        params: list[Any] = [model, *kinds, *kinds]
+        with self._vec_tx() as (c, ok):
+            if ok:
+                rows = [
+                    (str(r[0]), str(r[1]), float(r[2]))
+                    for r in c.execute(
+                        "SELECT a.item_id, b.item_id, "
+                        f"vec_distance_cosine(a.embedding, b.embedding) AS d {base}"
+                        "AND d <= ? ORDER BY d LIMIT ?",
+                        [*params, max_distance, limit],
+                    )
+                ]
+            else:
+                rows = []
+                for r in c.execute(
+                    f"SELECT a.item_id, b.item_id, a.embedding, b.embedding {base}", params
+                ):
+                    d = cosine_distance(unpack_vector(r[2]), unpack_vector(r[3]))
+                    if d <= max_distance:
+                        rows.append((str(r[0]), str(r[1]), d))
+                rows = sorted(rows, key=lambda x: x[2])[:limit]
+        return rows
 
     def save_inferred(
         self,

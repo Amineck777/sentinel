@@ -650,3 +650,37 @@
     width: auto;
   }
 }
+
+/* --- 提案(段階5) --- */
+.mem-proposals {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.mem-proposal {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: var(--panel);
+}
+.mem-proposal p {
+  margin: 4px 0;
+}
+.mem-proposal__pair {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+}
+.mem-proposal__item {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 6px 8px;
+  border-left: 2px solid var(--line);
+}
+.mem-proposal__item .mem-link {
+  color: var(--text);
+  word-break: break-word;
+}

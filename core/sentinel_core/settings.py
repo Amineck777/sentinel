@@ -98,6 +98,16 @@ DEFAULTS: dict[str, Any] = {
         "infer_max_distance": 0.55,
         "infer_candidates": 10,
         "infer_nodes_per_run": 12,
+        # 記憶の整理係(段階5)。organize_idle_minutes 分話しかけられず、
+        # 前回から organize_interval_hours 時間たっていたら、
+        # 重複・食い違いの候補を LLM に確かめて提案を作る。
+        # 1回で見る組は organize_max_pairs まで。候補は埋め込みの距離がこれ以下の組
+        "organize_enabled": True,
+        "organize_idle_minutes": 60,
+        "organize_interval_hours": 20,
+        "organize_max_pairs": 40,
+        "organize_fact_max_distance": 0.3,
+        "organize_entity_max_distance": 0.25,
     },
     "app": {"language": "ja"},
 }
