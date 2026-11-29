@@ -175,3 +175,115 @@ LLM が取り出す事実は、ときどき間違える(冗談を本気にする
 # 直近の観測ログを見る(DB の場所はノート03)
 python -c "import sqlite3,os;p=os.path.expandvars(r'%LOCALAPPDATA%\sentinel\sentinel\data\sentinel.db');[print(r) for r in sqlite3.connect(p).execute('SELECT started_at,model,persona_hash,first_token_ms,total_ms,prompt_tokens_est,prompt_tokens,error FROM turn_logs ORDER BY rowid DESC LIMIT 5')]"
 ```
+
+---
+
+## 実装メモ PR2:記憶づくりとキーワード検索
+
+### 全体の流れ
+
+```
+返答が終わる ─→ scheduler.on_turn_finished(15分のタイマーを張り直す)
+マスターが話す ─→ scheduler.on_user_activity(タイマーと記憶づくりを止める)
+15分たつ ─────→ run_pending
+                 └ セッションごとに「まだ記憶にしていない発言」を取り出す(longterm.pending_messages)
+                    └ 約2500トークンずつに区切る
+                       └ 記憶係として LLM を呼ぶ(extractor.extract)→ JSON
+                          └ 出来事・事実・訂正・記録を1トランザクションで保存(longterm.save_extraction)
+```
+
+ファイル:`core/sentinel_core/memory/scheduler.py`(いつ)、`extractor.py`(LLM に何を頼み、どう読むか)、`longterm.py`(保存と検索)。表は `store.py` の版5。
+
+### 「どこまで記憶にしたか」の目印
+
+**一言で:** `memory_jobs` に、処理した発言の rowid の範囲を残す。`done` と `skipped` の最大の `to_rowid` が目印(watermark)。
+
+- 失敗(`failed`)は目印にしない。次の機会にやり直す
+- 同じ範囲で3回失敗したら `skipped` を書いて先へ進む。壊れた出力が続くと、毎回 GPU を使い続けるため
+- 挨拶だけ(マスターの発言が無い)のまとまりは、LLM を呼ばずに `skipped`
+
+### 止めても半端な記憶が残らない理由
+
+記憶係の返事を待っている間にマスターが話しかけると、`asyncio` のタスクごと取り消す(`Task.cancel()`)。
+保存は LLM の返事が全部そろってから1回のトランザクションで行うので、取り消された回は何も書かれない。目印も進まないので、次の区切りでやり直される。
+
+**学び:** 「途中で止められる処理」は、副作用(DB への書き込み)を最後の1か所に集めておくと安全になる。
+
+### LLM の出力を寛容に読む
+
+小さなモデルの JSON は崩れることがある。`extractor.parse` は次のように受け止める。
+
+| 崩れ方 | 扱い |
+|---|---|
+| 前置きや ``` の囲み | 最初の `{` から最後の `}` までを読む |
+| 0〜1 の外の数、文字の数 | 0〜1 に丸める。読めなければ既定値 |
+| 知らない分類 | `other` |
+| 日付でない期限(「来週」) | 捨てる |
+| 範囲外の発言番号 | 捨てる。出典が空ならマスターの発言を出典にする |
+| 知らない事実の番号への訂正 | 捨てる |
+| JSON がまったく無い | 失敗として記録し、やり直す |
+
+事実の ID(32桁)は LLM に見せず、`F1` `F2` の短い番号に置き換えて渡す。書き写し間違いを防ぐため。
+
+OpenAI 互換の `response_format: {"type": "json_object"}` で「JSON だけ返す」ように頼む(`OpenAICompatClient.complete_json`)。受け付けないサーバーなら外してやり直す。
+
+### 実機で見つかった質の問題と対策
+
+初めて実機で作ったとき、事実が「マスターは現在、疲れを感じている。」×4 になった。
+
+| 問題 | 対策 |
+|---|---|
+| その時だけの状態が事実になる | 指示文に×と○の例を足した。さらにコード側でも、時を表す語(現在・今日…)と状態を表す語(疲れ・眠…)の**両方**を含む事実は捨てる(`extractor.is_momentary`)。「現在SEとして働いている」は状態の語が無いので残る |
+| 会話のまとまりごとに同じ事実が出る | 保存のとき、有効な事実とほぼ同じ文(3文字の窓の重なり 0.8 以上)なら足さず、既存の方の更新日時と確かさを上げる(`longterm.is_similar`) |
+| 「エラーで応答が得られなかった」が出来事になる | 記憶と不具合の記録を分ける(作者の提案)。返事が1つも無いまとまりは LLM を呼ばずに飛ばし、指示文でも「このアプリ自身の動作確認・不具合の話は記憶にしない(マスターの仕事のエラー対応の話は記憶してよい)」とした。不具合は観測ログ `turn_logs.error` と `memory_jobs.error` に残る |
+| 作ってしまった記憶を直したい | `POST /v1/memory/rebuild?confirm=yes` で、出来事・事実だけを消して原文から作り直す |
+
+**学び:** 似ているかの判定を甘くすると、短い文で別の事実を同じと見てしまう(「猫を飼っている」と「犬を飼っている」は 0.67)。**別の事実を捨てるより、重複が残る方がまし**なので、しきい値は高めにした。言い換えの重複は、PR3 の意味の検索で見つけられるようになる。
+
+```powershell
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8765/v1/memory/rebuild?confirm=yes" -Headers $h
+```
+
+### キーワード検索(FTS5 の trigram)
+
+**一言で:** 3文字ずつずらした窓を OR で探し、一致が多いものほど上に来る(bm25)。
+
+- `query_terms("仕事の話。コーヒーは?")` → 3文字の窓「仕事の」「事の話」「コーヒ」「ーヒー」…と、2文字の語「仕事」
+- trigram は3文字未満を探せないので、2文字の漢字語・カタカナ語は `LIKE '%仕事%'` で別に探す
+- 長音「ー」は語の中に出る(コーヒー)ので、区切り文字にしない
+- 見つかったもののうち、事実は全キャラ分、出来事は今のキャラの分だけを返す(論点5)。忘れたもの・置き換え済みのものは返さない
+
+**ハマりどころ(実機で起きた):** 最初は「そのセッションのキャラのモデル」で記憶を作っていた。すると、エヴァを入れる前の汎用モードの古いセッションでは、設定の既定モデル(`qwen2.5:7b-instruct`、入れていない)を呼んで HTTP 404 になり、記憶づくり全体が止まった。今は**今チャットで使っているモデル**(`ChatService.active_model`)を使う。確実に入っていて、GPU にも載っているので読み込み直しも起きない。
+
+**ハマりどころ:** Windows PowerShell 5.1 の `Invoke-RestMethod` は、応答に `charset` が無いと日本語を文字化けさせる。確認用 API(`/v1/memory/*`)は `application/json; charset=utf-8` を明記して返す。
+
+**ハマりどころ:** FTS5 の検索式で `"` を含む語は `""` と2つ重ねて囲む。そのまま入れると構文エラーになる。
+
+### 起動時と終了時
+
+- 起動して30秒後に、前回の積み残しを処理する。ただし起動時にエヴァが挨拶すると、そこで一度止まり、挨拶のあとの15分の区切りで処理される(会話を優先するため)
+- 開発中に窓1で Ctrl+C したときは、最大20秒だけ残りの記憶づくりを待つ。配布版はアプリがコアを止める(kill)ので待たない。間に合わなかった分は次の起動で作る
+- 初めて PR2 の版で起動すると、これまでの会話すべてが「まだ記憶にしていない」扱いになる。何回かに分けて記憶づくりが走る
+
+### やってみる
+
+開発起動(dev-token)のまま、PowerShell で1行ずつ:
+
+```powershell
+$h = @{ "X-Sentinel-Token" = "dev-token" }
+```
+```powershell
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/v1/memory/extract -Headers $h
+```
+```powershell
+(Invoke-RestMethod -Uri http://127.0.0.1:8765/v1/memory/facts -Headers $h).facts | Format-Table content, category, kind, confidence
+```
+```powershell
+(Invoke-RestMethod -Uri http://127.0.0.1:8765/v1/memory/episodes -Headers $h).episodes | Format-Table ended_at, summary
+```
+```powershell
+(Invoke-RestMethod -Uri "http://127.0.0.1:8765/v1/memory/search?q=コーヒー" -Headers $h).hits
+```
+```powershell
+(Invoke-RestMethod -Uri http://127.0.0.1:8765/v1/memory/jobs -Headers $h).jobs | Format-Table started_at, status, n_facts, duration_ms, error
+```
