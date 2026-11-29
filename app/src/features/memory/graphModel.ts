@@ -5,10 +5,11 @@
  *   忘れた・古い版は灰色
  * - 点の大きさ = 重要度 + つながりの数
  * - 線(エッジ)の色 = 関係の種類。意味が近い線は、近いほど濃い
+ * - AI が推測した関係(原因・発展など)は琥珀色。確かめる前は細く暗く、確かめると太く明るい
  */
 
 import Graph from "graphology";
-import type { GraphData, GraphNode } from "./memoryApi";
+import { INFERRED_TYPES, type GraphData, type GraphNode } from "./memoryApi";
 
 export type NodeAttrs = {
   x: number;
@@ -42,7 +43,10 @@ export const RELATION_COLOR: Record<string, string> = {
   precedes: "#5d6f80",
   mentions: "#3f6275",
   similar_to: "#2f8f9a",
+  reasoned: "#a07a35", // AI の推測(まだ確かめていない)
 };
+/** 推測の関係を「合っている」と確かめたあとの色 */
+export const CONFIRMED_REASONED_COLOR = "#e8b44c";
 
 /** 一覧と同じ名前(凡例と絞り込みに使う) */
 export const KIND_NAME: Record<string, string> = {
@@ -59,10 +63,19 @@ export const RELATION_NAME: Record<string, string> = {
   precedes: "時間の順",
   mentions: "触れている",
   similar_to: "意味が近い",
+  reasoned: "AI の推測",
 };
 
 /** 向きのある関係は矢印で描く(意味が近いは向きが無い) */
-const DIRECTED = new Set(["supersedes", "precedes", "mentions"]);
+const DIRECTED = new Set([
+  "supersedes",
+  "precedes",
+  "mentions",
+  "causes",
+  "part_of",
+  "develops_into",
+  "depends_on",
+]);
 
 export function nodeColor(n: Pick<GraphNode, "kind" | "status" | "origin">): string {
   if (n.status !== "active") return INACTIVE_COLOR;
@@ -92,13 +105,22 @@ export function buildGraph(data: GraphData): Graph<NodeAttrs, EdgeAttrs> {
   });
   for (const e of data.edges) {
     if (!g.hasNode(e.src) || !g.hasNode(e.dst)) continue;
-    const base = RELATION_COLOR[e.type] ?? "#3a4855";
+    // 推測の関係(原因・発展など)は、凡例と絞り込みでは「AI の推測」の1つにまとめる
+    const relation = INFERRED_TYPES.has(e.type) ? "reasoned" : e.type;
+    const confirmed = relation === "reasoned" && e.origin === "confirmed";
     g.addEdgeWithKey(e.id, e.src, e.dst, {
-      // 意味が近い線は、確かさ(1 - 距離)が高いほど太く
-      size: e.type === "similar_to" ? 0.5 + e.confidence * 1.5 : 1,
-      color: base,
+      // 意味が近い線は、確かさ(1 - 距離)が高いほど太く。推測は確かめたら太く
+      size:
+        e.type === "similar_to"
+          ? 0.5 + e.confidence * 1.5
+          : confirmed
+            ? 1.8
+            : relation === "reasoned"
+              ? 0.8
+              : 1,
+      color: confirmed ? CONFIRMED_REASONED_COLOR : (RELATION_COLOR[relation] ?? "#3a4855"),
       type: DIRECTED.has(e.type) ? "arrow" : "line",
-      relation: e.type,
+      relation,
     });
   }
   return g;

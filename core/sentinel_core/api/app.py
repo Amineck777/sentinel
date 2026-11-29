@@ -168,6 +168,9 @@ def create_app(
         dedup_max_distance=float(mem_cfg["dedup_max_distance"]),
         similar_max_distance=float(mem_cfg["similar_max_distance"]),
         similar_max_links=int(mem_cfg["similar_max_links"]),
+        infer_max_distance=float(mem_cfg["infer_max_distance"]),
+        infer_candidates=int(mem_cfg["infer_candidates"]),
+        infer_nodes_per_run=int(mem_cfg["infer_nodes_per_run"]),
     )
     # recall_enabled が false なら思い出さない(記憶づくりは続ける)
     app.state.chat.attach_memory(

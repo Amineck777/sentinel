@@ -85,6 +85,11 @@ DEFAULTS: dict[str, Any] = {
         "dedup_max_distance": 0.08,
         "similar_max_distance": 0.4,
         "similar_max_links": 3,
+        # 関係の推測(段階3)。新しい記憶ごとに、距離がこれ以下の近い記憶を最大 infer_candidates 件
+        # LLM に見せて関係を聞く。1回の区切りで扱う記憶は infer_nodes_per_run 件まで。0 で推測しない
+        "infer_max_distance": 0.55,
+        "infer_candidates": 10,
+        "infer_nodes_per_run": 12,
     },
     "app": {"language": "ja"},
 }

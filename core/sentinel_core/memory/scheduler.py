@@ -10,6 +10,9 @@ GPU(8GB)はチャットの生成と記憶づくりを同時にこなせない。
 
 記憶を作ったあと、意味の検索用の埋め込みも作る(PR3)。埋め込みは CPU で作るので GPU は使わない。
 埋め込みを作るときに、意味がほぼ同じ事実(言い換えの重複)を1つにまとめる。
+
+最後に、新しい記憶と意味の近い記憶の関係を LLM に推測させる(記憶のグラフ 段階3、inferrer.py)。
+これも GPU を使うので、記憶づくりと同じく、話しかけられたら止まる。
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from sentinel_core.memory import graph
 from sentinel_core.memory.budget import estimate_message_tokens
 from sentinel_core.memory.embedder import Embedder, EmbedError
 from sentinel_core.memory.extractor import ExtractionError, extract
+from sentinel_core.memory.inferrer import InferenceError, Pair, infer
 from sentinel_core.memory.longterm import LongTermStore, PendingMessage
 from sentinel_core.memory.store import now_iso
 
@@ -36,7 +40,7 @@ def _zero() -> dict[str, int]:
     """記憶づくり1回分の件数(すべて 0)。
 
     entities は新しく覚えた人物・概念などの数、embedded は埋め込みを作った数、
-    merged は意味が同じとしてまとめた事実の数。
+    merged は意味が同じとしてまとめた事実の数、inferred は推測して張った関係の線の数。
     """
     return {
         "episodes": 0,
@@ -46,8 +50,12 @@ def _zero() -> dict[str, int]:
         "failed": 0,
         "embedded": 0,
         "merged": 0,
+        "inferred": 0,
     }
 
+
+# 関係の推測で、1回の LLM 呼び出しに見せる組の数の上限(多すぎると小さなモデルが取りこぼす)
+PAIRS_PER_CALL = 15
 
 # 同じ範囲で何回失敗したら諦めて先へ進むか(壊れた出力が続くと、毎回やり直して GPU を使い続けるため)
 MAX_FAILURES = 3
@@ -71,6 +79,9 @@ class MemoryScheduler:
         embed_timeout_sec: float = 30,
         similar_max_distance: float = 0.4,
         similar_max_links: int = 3,
+        infer_max_distance: float = 0.55,
+        infer_candidates: int = 10,
+        infer_nodes_per_run: int = 12,
     ) -> None:
         self._lt = longterm
         self._llm = llm
@@ -100,6 +111,12 @@ class MemoryScheduler:
         # まとめる(dedup)ほど近くはないが、話題が同じ記憶どうしをつなぐ。0 なら張らない
         self._similar_max_distance = similar_max_distance
         self._similar_max_links = similar_max_links
+        # 関係の推測(段階3)。新しい記憶1つにつき、距離 infer_max_distance 以下の近い記憶を
+        # infer_candidates 件まで LLM に見せる。1回の区切りで扱う記憶は infer_nodes_per_run 件まで
+        # (前の版から残っている記憶は、区切りのたびに少しずつ進める。GPU を長く占めないため)
+        self._infer_max_distance = infer_max_distance
+        self._infer_candidates = infer_candidates
+        self._infer_nodes_per_run = infer_nodes_per_run
         self._timer: asyncio.Task[None] | None = None  # 区切りを待つタイマー
         self._job: asyncio.Task[dict[str, int]] | None = None  # 動いている記憶づくり
         self._lock = asyncio.Lock()  # 記憶づくりは同時に1つだけ
@@ -173,7 +190,72 @@ class MemoryScheduler:
                 total[k] += v
         # 記憶にし終えたら(何も無くても。前の版で作った記憶にも)、埋め込みを作る
         total["embedded"], total["merged"] = await self.index_embeddings()
+        # 埋め込みができた記憶について、近い記憶との関係を推測する(GPU を使う)
+        try:
+            total["inferred"] = await self.infer_relations()
+        except LLMUnavailableError as e:
+            log.warning("関係の推測を中断しました(推論サーバーに接続できません): %s", e)
         return total
+
+    async def infer_relations(self) -> int:
+        """まだ推測していない記憶について、意味の近い記憶との関係を LLM に推測させる。
+
+        聞いた組の結果は、LLM の1回の呼び出しごとに保存する(途中で止められても、
+        済んだ分は残る)。張った線の数を返す。
+        """
+        if self._embedder is None or self._infer_nodes_per_run <= 0:
+            return 0
+        model_embed = self._embedder.model
+        chat_model = self._chat_model()
+        model_name = chat_model or self._default_model
+        nodes = self._lt.nodes_to_infer(model_embed, self._infer_nodes_per_run)
+        if not nodes:
+            return 0
+        batch = graph.Batch("inferrer", f"関係を推測した({model_name})")
+        added = 0
+        pairs: list[Pair] = []
+        waiting: list[str] = []  # 組を集めたが、まだ LLM に聞いていない記憶
+        for node_id, kind, text, vec in nodes:
+            for cid, ckind, ctext, d in self._lt.infer_candidates(
+                node_id,
+                vec,
+                model_embed,
+                also=waiting,
+                limit=self._infer_candidates,
+                max_distance=self._infer_max_distance,
+            ):
+                pairs.append(Pair(node_id, kind, text, cid, ckind, ctext, d))
+            waiting.append(node_id)
+            if len(pairs) >= PAIRS_PER_CALL:
+                if self._is_busy():  # チャットが始まったら譲る(印は付けないので、次の機会に聞く)
+                    return added
+                added += await self._ask(batch, pairs, waiting, chat_model, model_embed)
+                pairs, waiting = [], []
+        if not self._is_busy():
+            added += await self._ask(batch, pairs, waiting, chat_model, model_embed)
+        if added:
+            log.info("記憶どうしの関係を %d 本推測しました", added)
+        return added
+
+    async def _ask(
+        self,
+        batch: graph.Batch,
+        pairs: list[Pair],
+        done: list[str],
+        chat_model: str | None,
+        model_embed: str,
+    ) -> int:
+        """組を LLM に聞いて保存する。読み取れない答えなら、その組は聞いたことにして先へ進む
+        (壊れた答えが続くと、毎回同じ組で GPU を使い続けるため)。"""
+        if not done:
+            return 0
+        relations = []
+        if pairs:
+            try:
+                relations = await infer(self._llm, pairs, chat_model)
+            except InferenceError as e:
+                log.warning("関係の推測の答えを読めませんでした: %s", e)
+        return self._lt.save_inferred(batch, relations, done, model_embed)
 
     def schedule_index(self) -> None:
         """埋め込みづくりを裏で始める(記憶の窓で直した・戻した記憶を、すぐ意味の検索で引けるように)。

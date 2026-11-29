@@ -264,7 +264,14 @@ _V8 = """
 ALTER TABLE mem_nodes ADD COLUMN linked_model TEXT
 """
 
-MIGRATIONS: list[str] = [_V1, _V2, _V3, _V4, _V5, _V6, _V7, _V8]
+# 版9: 記憶のグラフの段階3。関係の推測(LLM)を済ませた印。値は候補探しに使った埋め込みモデル名
+# (埋め込みモデルを替えると候補が変わるので、推測し直す)。記憶ごとに一度だけ近い記憶との関係を
+# 聞き、同じ組を何度も聞かない
+_V9 = """
+ALTER TABLE mem_nodes ADD COLUMN inferred_model TEXT
+"""
+
+MIGRATIONS: list[str] = [_V1, _V2, _V3, _V4, _V5, _V6, _V7, _V8, _V9]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

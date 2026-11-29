@@ -275,6 +275,7 @@ def test_run_pending_creates_memory_and_skips_greeting_only(tmp_path: Path):
         "failed": 0,
         "embedded": 0,
         "merged": 0,
+        "inferred": 0,
     }
     assert llm.extract_calls == 1  # 挨拶だけのほうは LLM を呼ばない
     assert sorted(j["status"] for j in lt.list_jobs()) == ["done", "skipped"]

@@ -11,6 +11,8 @@
 - POST   /v1/memory/items/{type}/{id}/confirm    「合っている」と確かめる
 - GET    /v1/memory/items/{type}/{id}/purge      完全に削除すると何が消えるか
 - DELETE /v1/memory/items/{type}/{id}?confirm=yes 完全に削除(取り消せない)
+- POST   /v1/memory/edges/{id}/confirm          AI が推測した関係を「合っている」と確かめる(段階3)
+- POST   /v1/memory/edges/{id}/reject           推測した関係を「違う」と却下する(二度と推測しない)
 - GET    /v1/memory/changes                      最近の変更(操作ごと)
 - POST   /v1/memory/changes/{batch_id}/undo      その操作を取り消す
 - GET    /v1/problems                            不具合の記録(エラーの返答・失敗した記憶づくり)
@@ -197,6 +199,18 @@ async def purge_item(
     request.app.state.memory.on_user_activity()
     result: dict[str, Any] = _call(_graph(request).purge, item_type, item_id, with_related)
     return {"deleted": result}
+
+
+@router.post("/memory/edges/{edge_id}/confirm")
+async def confirm_edge(request: Request, edge_id: str) -> dict[str, Any]:
+    result: dict[str, Any] = _call(_graph(request).judge_edge, edge_id, True)
+    return result
+
+
+@router.post("/memory/edges/{edge_id}/reject")
+async def reject_edge(request: Request, edge_id: str) -> dict[str, Any]:
+    result: dict[str, Any] = _call(_graph(request).judge_edge, edge_id, False)
+    return result
 
 
 @router.get("/memory/changes")
