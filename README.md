@@ -2,6 +2,8 @@
 
 ローカルLLMパーソナルアシスタント(仕様書 v3.0 準拠のリファレンス実装・Phase 1相当)。
 
+あとで調整・見直すこと(記憶の検索のしきい値など)は [MAINTENANCE.md](MAINTENANCE.md)(手入れ帳)にまとめている。
+
 ## 何が動くか
 
 - ストリーミングチャット(FastAPI + WS + Ollama/OpenAI互換)
