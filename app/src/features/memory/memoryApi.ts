@@ -399,3 +399,59 @@ export const EDGE_SHORT: Record<string, string> = {
   precedes: "時間の順",
   supersedes: "版の置き換え",
 };
+
+// --- 提案(段階5) ---
+/** 提案の組の片方。完全に削除したものは text = null、status = deleted */
+export type ProposalItem = {
+  id: string;
+  text: string | null;
+  status: string;
+  created_at?: string;
+  importance?: number;
+  category?: string;
+  kind?: string;
+  aliases?: string[];
+};
+
+export type Proposal = {
+  id: string;
+  kind: "merge" | "conflict";
+  item_type: "fact" | "entity";
+  a_id: string;
+  b_id: string;
+  status: "pending" | "held" | "approved" | "rejected";
+  keep_id: string | null; // AI が「残す方」とした記憶
+  reason: string | null;
+  distance: number | null;
+  model: string | null;
+  batch_id: string | null;
+  created_at: string;
+  decided_at: string | null;
+  a: ProposalItem;
+  b: ProposalItem;
+};
+
+export type OrganizeRun = {
+  id: string;
+  started_at: string;
+  finished_at: string | null;
+  status: "running" | "done" | "cancelled" | "failed";
+  trigger: string | null;
+  model: string | null;
+  counts: { pairs?: number; merge?: number; conflict?: number };
+  error: string | null;
+};
+
+export const PROPOSAL_STATUS_LABEL: Record<Proposal["status"], string> = {
+  pending: "未決",
+  held: "保留",
+  approved: "承認した",
+  rejected: "却下した",
+};
+
+export const RUN_STATUS_LABEL: Record<OrganizeRun["status"], string> = {
+  running: "整理中",
+  done: "済み",
+  cancelled: "途中で止めた(話しかけられた)",
+  failed: "失敗",
+};

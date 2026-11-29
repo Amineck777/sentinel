@@ -996,6 +996,12 @@ class MemoryGraph:
                     exists = snapshot(c, rev["item_type"], rev["item_id"]) is not None
                     (kept if exists else removed).append(rev["item_id"])
             c.execute("UPDATE mem_revisions SET undone_by=? WHERE batch_id=?", (batch.id, batch_id))
+            # 提案を承認した変更を取り消したら、その提案は未決に戻す(段階5。もう一度決められる)
+            c.execute(
+                "UPDATE mem_proposals SET status='pending', batch_id=NULL, decided_at=NULL "
+                "WHERE batch_id=?",
+                (batch_id,),
+            )
         # 画面は、選んでいた記憶が消えたら(直した版の取り消しなど)、戻った方を選び直す
         return {
             "batch_id": batch.id,
@@ -1091,6 +1097,105 @@ class MemoryGraph:
             "seeds": sorted(seeds),
         }
 
+    # --- 提案(段階5): 整理係が出した重複・食い違いを、マスターが決める ---
+    def proposals(self, which: str = "open", limit: int = 200) -> list[dict[str, Any]]:
+        """提案の一覧(新しい順)。which: open(未決・保留)/ decided(承認・却下)/ all。
+
+        組の両方の記憶の今の中身を付ける(提案のあとで直した・忘れた記憶は status で分かる)。
+        """
+        statuses = {
+            "open": ("pending", "held"),
+            "decided": ("approved", "rejected"),
+            "all": ("pending", "held", "approved", "rejected"),
+        }.get(which)
+        if statuses is None:
+            raise GraphError("which は open / decided / all のどれかです")
+        marks = ",".join("?" * len(statuses))
+        with connect(self._path) as c:
+            rows = [
+                dict(r)
+                for r in c.execute(
+                    f"SELECT * FROM mem_proposals WHERE status IN ({marks}) "
+                    "ORDER BY COALESCE(decided_at, created_at) DESC, rowid DESC LIMIT ?",
+                    (*statuses, limit),
+                )
+            ]
+            for r in rows:
+                r["a"] = _proposal_item(c, r["item_type"], r["a_id"])
+                r["b"] = _proposal_item(c, r["item_type"], r["b_id"])
+        return rows
+
+    def decide_proposal(self, proposal_id: str, action: str) -> dict[str, Any]:
+        """提案を決める。action:
+        - keep_a / keep_b: その方を残し、もう片方を「古い版」にする(重複はまとめる、
+          食い違いは片方を正しいとする)。ものは、別名とつながりを残す方へ移す
+        - reject: 違う(別のこと・両方正しい)。同じ組はもう提案しない
+        - hold: 保留(あとで決める)
+        承認(keep_*)の変更は変更の記録に残り、取り消すと提案は未決に戻る。
+        """
+        if action not in ("keep_a", "keep_b", "reject", "hold"):
+            raise GraphError("action は keep_a / keep_b / reject / hold のどれかです")
+        with connect(self._path) as c:
+            p = c.execute("SELECT * FROM mem_proposals WHERE id=?", (proposal_id,)).fetchone()
+            if p is None or p["status"] == "clear":
+                raise NotFoundError("その提案は見つかりません")
+            if p["status"] in ("approved", "rejected"):
+                raise GraphError(
+                    "この提案は、もう決めてあります。先に「戻す」で未決に戻してください"
+                )
+            now = now_iso()
+            if action in ("reject", "hold"):
+                status = "rejected" if action == "reject" else "held"
+                c.execute(
+                    "UPDATE mem_proposals SET status=?, decided_at=? WHERE id=?",
+                    (status, now if status == "rejected" else None, proposal_id),
+                )
+                return {"proposal_id": proposal_id, "status": status, "batch_id": None}
+            keep, drop = (p["a_id"], p["b_id"]) if action == "keep_a" else (p["b_id"], p["a_id"])
+            for i in (keep, drop):
+                row = snapshot(c, p["item_type"], i)
+                if row is None or row["status"] != "active":
+                    raise GraphError(
+                        "どちらかの記憶が、提案のあとで変わっています(直した・忘れた)。"
+                        "この提案は「違う」で閉じてください"
+                    )
+            why = (
+                "提案を承認: 同じこととしてまとめた"
+                if p["kind"] == "merge"
+                else "提案を承認: 食い違いの片方を正しいとした"
+            )
+            batch = Batch("master", why)
+            if p["item_type"] == "entity":
+                _merge_entity(c, batch, keep, drop, why)
+            else:
+                _supersede_fact(c, batch, keep, drop, why)
+            c.execute(
+                "UPDATE mem_proposals SET status='approved', decided_at=?, batch_id=? WHERE id=?",
+                (now, batch.id, proposal_id),
+            )
+        return {
+            "proposal_id": proposal_id,
+            "status": "approved",
+            "batch_id": batch.id,
+            "item_id": keep,
+        }
+
+    def reopen_proposal(self, proposal_id: str) -> dict[str, Any]:
+        """決めた・保留した提案を未決に戻す。承認したものは、その変更を取り消してから戻す。"""
+        with connect(self._path) as c:
+            p = c.execute("SELECT * FROM mem_proposals WHERE id=?", (proposal_id,)).fetchone()
+        if p is None or p["status"] == "clear":
+            raise NotFoundError("その提案は見つかりません")
+        if p["status"] == "approved" and p["batch_id"]:
+            done = self.undo(p["batch_id"])  # 取り消すと undo の中で未決に戻る
+            return {"proposal_id": proposal_id, "status": "pending", "batch_id": done["batch_id"]}
+        with connect(self._path) as c:
+            c.execute(
+                "UPDATE mem_proposals SET status='pending', decided_at=NULL WHERE id=?",
+                (proposal_id,),
+            )
+        return {"proposal_id": proposal_id, "status": "pending", "batch_id": None}
+
     # --- 完全に削除 ---
     def purge_preview(
         self, item_type: str, item_id: str, with_related: bool = False
@@ -1137,6 +1242,8 @@ class MemoryGraph:
                 c.execute("DELETE FROM mem_edges WHERE id=?", (e,))
                 c.execute("DELETE FROM mem_revisions WHERE item_id=?", (e,))
             _forget_traces(c, {i for _, i in items}, edges)
+            for _, i in items:  # 消した記憶についての提案も消す(段階5)
+                c.execute("DELETE FROM mem_proposals WHERE a_id=? OR b_id=?", (i, i))
             for m in messages:
                 c.execute("DELETE FROM messages WHERE id=?", (m,))
             # キーワード検索の索引(FTS5)の中にも、消した文の断片が残らないようにする
@@ -1169,6 +1276,82 @@ def _purge_plan(
         r[0] for m in messages for r in c.execute("SELECT id FROM messages WHERE id=?", (m,))
     }
     return items, existing, related
+
+
+def _proposal_item(c: sqlite3.Connection, item_type: str, item_id: str) -> dict[str, Any]:
+    """提案の画面に出す、組の片方の記憶の要点。完全に削除したものは status = deleted。"""
+    row = snapshot(c, item_type, item_id)
+    if row is None:
+        return {"id": item_id, "text": None, "status": "deleted"}
+    out = {
+        "id": item_id,
+        "text": item_text(item_type, row),
+        "status": row["status"],
+        "created_at": row.get("created_at"),
+        "importance": row.get("importance"),
+    }
+    if item_type == "fact":
+        out["category"] = row.get("category")
+    else:
+        out["kind"] = row.get("kind")
+        out["aliases"] = row.get("aliases") or []
+    return out
+
+
+def _supersede_fact(c: sqlite3.Connection, batch: Batch, keep: str, drop: str, why: str) -> None:
+    """事実 drop を keep の古い版にする(行は消さない。取り消せる)。"""
+    now = now_iso()
+    with tracked(c, batch, "merge", "fact", drop):
+        c.execute(
+            "UPDATE facts SET status='superseded', superseded_by=?, updated_at=? WHERE id=?",
+            (keep, now, drop),
+        )
+    with tracked(c, batch, "confirm", "fact", keep, origin="confirmed"):
+        # マスターが「こちらが正しい」と選んだので、確かめた記憶にする
+        c.execute("UPDATE facts SET confidence=1.0, updated_at=? WHERE id=?", (now, keep))
+    add_edge(c, batch, keep, drop, "supersedes", origin="confirmed", rationale=why)
+
+
+def _merge_entity(c: sqlite3.Connection, batch: Batch, keep: str, drop: str, why: str) -> None:
+    """もの drop を keep へまとめる。名前と別名は keep の別名へ、つながりは keep へ移す。
+
+    keep に同じ種類の線がすでにある相手への線は移さない(drop に残る。二重にしない)。
+    drop は「古い版」にして、keep → drop の置き換えの線で結ぶ(取り消せる)。
+    """
+    k = snapshot(c, "entity", keep) or {}
+    d = snapshot(c, "entity", drop) or {}
+    now = now_iso()
+    with tracked(c, batch, "merge", "entity", keep):
+        names = [d.get("label"), *(d.get("aliases") or [])]
+        for a in dict.fromkeys(str(x).strip() for x in names if x):
+            if a and a != k.get("label"):
+                c.execute(
+                    "INSERT OR IGNORE INTO mem_aliases(node_id,alias,created_at) VALUES(?,?,?)",
+                    (keep, a, now),
+                )
+        c.execute(
+            "UPDATE mem_nodes SET importance=MAX(importance, ?), origin='confirmed', "
+            "confidence=1.0, updated_at=? WHERE id=?",
+            (float(d.get("importance") or 0), now, keep),
+        )
+    for e in c.execute(
+        "SELECT id, src, dst, type FROM mem_edges WHERE (src=? OR dst=?) "
+        "AND NOT ((src=? AND dst=?) OR (src=? AND dst=?))",
+        (drop, drop, keep, drop, drop, keep),
+    ).fetchall():
+        other = e["dst"] if e["src"] == drop else e["src"]
+        if has_edge(c, keep, other, e["type"]):
+            continue
+        with tracked(c, batch, "edit", "edge", e["id"]):
+            col = "src" if e["src"] == drop else "dst"
+            c.execute(
+                f"UPDATE mem_edges SET {col}=?, updated_at=? WHERE id=?", (keep, now, e["id"])
+            )
+    with tracked(c, batch, "merge", "entity", drop):
+        c.execute("UPDATE mem_nodes SET status='superseded', updated_at=? WHERE id=?", (now, drop))
+    # 名前が変わったので、埋め込みを作り直す(関係の推測の候補探しで使う)
+    c.execute("DELETE FROM memory_embeddings WHERE item_id=?", (keep,))
+    add_edge(c, batch, keep, drop, "supersedes", origin="confirmed", rationale=why)
 
 
 def _forget_traces(c: sqlite3.Connection, ids: set[str], edges: set[str]) -> None:

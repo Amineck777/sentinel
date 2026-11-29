@@ -13,6 +13,9 @@ GPU(8GB)はチャットの生成と記憶づくりを同時にこなせない。
 
 最後に、新しい記憶と意味の近い記憶の関係を LLM に推測させる(記憶のグラフ 段階3、inferrer.py)。
 これも GPU を使うので、記憶づくりと同じく、話しかけられたら止まる。
+
+記憶の整理係(段階5、organizer.py)をつなぐと、話しかけた・返答が終わった・起動・終了の合図を
+整理係にも渡す。整理係は記憶づくりと同じ鍵(lock)を使い、GPU を使う仕事を同時に1つにする。
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ from sentinel_core.memory.embedder import Embedder, EmbedError
 from sentinel_core.memory.extractor import ExtractionError, extract
 from sentinel_core.memory.inferrer import InferenceError, Pair, infer
 from sentinel_core.memory.longterm import LongTermStore, PendingMessage
+from sentinel_core.memory.organizer import Organizer
 from sentinel_core.memory.store import now_iso
 
 log = logging.getLogger("sentinel.memory")
@@ -123,26 +127,43 @@ class MemoryScheduler:
         # 埋め込みづくりも同時に1つだけ(記憶づくりの後と、記憶の窓で直した後の両方から呼ばれる)
         self._index_lock = asyncio.Lock()
         self._index_task: asyncio.Task[tuple[int, int]] | None = None
+        self._organizer: Organizer | None = None  # 記憶の整理係(段階5)。attach_organizer でつなぐ
+
+    @property
+    def lock(self) -> asyncio.Lock:
+        """GPU を使う記憶の仕事の鍵。整理係にも渡し、記憶づくりと同時に動かないようにする。"""
+        return self._lock
+
+    def attach_organizer(self, organizer: Organizer) -> None:
+        self._organizer = organizer
 
     # --- 合図(ChatService / app.py から呼ぶ) ---
     def start(self) -> None:
         """起動時に呼ぶ。少し待ってから、前回の積み残しを処理する。"""
         if self._startup_delay >= 0:
             self._restart_timer(self._startup_delay)
+        if self._organizer:
+            self._organizer.start()
 
     def on_user_activity(self) -> None:
         """マスターが話しかけた/キャラが話し始める。記憶づくりを止め、タイマーも止める。"""
         self._cancel_timer()
         if self._job and not self._job.done():
             self._job.cancel()  # GPU を会話に譲る。結果は書かれずに捨てられる
+        if self._organizer:
+            self._organizer.on_user_activity()
 
     def on_turn_finished(self) -> None:
         """返答が終わった。ここから idle_seconds 何も無ければ記憶を作る。"""
         self._restart_timer(self._idle_seconds)
+        if self._organizer:
+            self._organizer.on_turn_finished()
 
     async def aclose(self, flush_timeout: float = 0) -> None:
         """終了時に呼ぶ。flush_timeout 秒まで、残りの記憶づくりを試みる。"""
         self._cancel_timer()
+        if self._organizer:
+            await self._organizer.aclose()  # 整理は終了時には待たない(次の機会にまた動く)
         if flush_timeout > 0:
             with contextlib.suppress(asyncio.TimeoutError, asyncio.CancelledError):
                 await asyncio.wait_for(self.run_pending(), timeout=flush_timeout)

@@ -43,5 +43,11 @@ memory:                               # 会話の記憶(docs/adr/0116)
   infer_max_distance: 0.55            # 関係の推測で LLM に見せる、近い記憶の距離の上限
   infer_candidates: 10                # 新しい記憶1つにつき、関係を聞く近い記憶の数の上限
   infer_nodes_per_run: 12             # 1回の区切りで関係を推測する記憶の数の上限。0 で推測しない
+  organize_enabled: true              # 記憶の整理係(重複・食い違いの提案づくり)を自動で動かすか(手動の「今すぐ整理」は動く)
+  organize_idle_minutes: 60           # この分数だけ話しかけられなければ整理する
+  organize_interval_hours: 20         # 前回の整理からこの時間たっていなければ、自動では整理しない(1日1回くらい)
+  organize_max_pairs: 40              # 1回の整理で LLM に確かめる組の数の上限(残りは次の回)
+  organize_fact_max_distance: 0.3     # 重複・食い違いの候補にする事実どうしの距離の上限
+  organize_entity_max_distance: 0.25  # 同じ人・ものの候補にする、ものどうしの距離の上限(名前が含まれる組は距離によらず候補)
 app:
   language: "ja"
