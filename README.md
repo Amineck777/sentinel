@@ -2,7 +2,8 @@
 
 ローカルLLMパーソナルアシスタント(仕様書 v3.0 準拠のリファレンス実装・Phase 1相当)。
 
-あとで調整・見直すこと(記憶の検索のしきい値など)は [MAINTENANCE.md](MAINTENANCE.md)(手入れ帳)にまとめている。
+あとで調整・見直すこと(記憶の検索のしきい値など)は [MAINTENANCE.md](MAINTENANCE.md)(手入れ帳)に、
+まだ作っていない将来の拡張案は機能ごとに [FUTURE_IDEAS.md](FUTURE_IDEAS.md) にまとめている。
 
 ## 何が動くか
 
