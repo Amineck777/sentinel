@@ -5,15 +5,20 @@ import {
   ACTION_LABEL,
   ACTOR_LABEL,
   CATEGORY_LABEL,
+  ENTITY_KINDS,
+  ENTITY_KIND_LABEL,
   ORIGIN_LABEL,
   STATUS_LABEL,
   call,
   itemText,
+  itemTypeOf,
   localTime,
   patch,
   post,
   type Detail,
   type Done,
+  type Entity,
+  type EntityKind,
   type Fact,
   type ItemType,
 } from "./memoryApi";
@@ -24,6 +29,7 @@ type Run = (label: string, action: () => Promise<Done | null>) => Promise<void>;
 /**
  * 選んだ記憶の詳細(右側)。中身・確かさ・出典・つながり・変更の記録を出し、
  * 直す・固定・確かめる・忘れる・完全に削除の操作を置く。
+ * もの(人物・概念など。段階3)は、名前・種類・別名を直せる。
  */
 export function DetailPanel(props: {
   core: CoreInfo;
@@ -65,6 +71,8 @@ export function DetailPanel(props: {
 
   const item = detail.item;
   const fact = itemType === "fact" ? (item as Fact) : null;
+  const entity = itemType === "entity" ? (item as Entity) : null;
+  const confidence = fact?.confidence ?? entity?.confidence;
   const path = `/memory/items/${itemType}/${itemId}`;
   const active = item.status === "active";
 
@@ -91,7 +99,9 @@ export function DetailPanel(props: {
           <span className={`mem-badge mem-origin--${item.origin}`}>
             {ORIGIN_LABEL[item.origin]}
           </span>
-          {fact && <span className="mem-dim"> {Math.round(fact.confidence * 100)}%</span>}
+          {confidence !== undefined && (
+            <span className="mem-dim"> {Math.round(confidence * 100)}%</span>
+          )}
         </dd>
         <dt>状態</dt>
         <dd>{STATUS_LABEL[item.status] ?? item.status}</dd>
@@ -105,12 +115,20 @@ export function DetailPanel(props: {
             <dd>{fact.pinned ? "いつも覚えておく" : "話題に合うときだけ"}</dd>
           </>
         )}
+        {entity && (
+          <>
+            <dt>種類</dt>
+            <dd>{ENTITY_KIND_LABEL[entity.kind] ?? entity.kind}</dd>
+            <dt>別名</dt>
+            <dd>{entity.aliases.length > 0 ? entity.aliases.join("、") : "なし"}</dd>
+          </>
+        )}
         <dt>重要度</dt>
         <dd>{item.importance.toFixed(2)}</dd>
-        <dt>{fact ? "覚えた" : "会話"}</dt>
+        <dt>{fact ? "覚えた" : entity ? "初めて出た" : "会話"}</dt>
         <dd>
-          {fact
-            ? localTime(fact.created_at)
+          {fact || entity
+            ? localTime((fact ?? entity)!.created_at)
             : `${localTime((item as { started_at: string }).started_at)} 〜`}
         </dd>
       </dl>
@@ -176,10 +194,13 @@ export function DetailPanel(props: {
               const out = e.src === itemId;
               const other = out ? e.dst : e.src;
               const label = out ? e.dst_label : e.src_label;
-              const kind = (out ? e.dst_kind : e.src_kind) ?? itemType;
+              const otherKind = out ? e.dst_kind : e.src_kind;
+              const kind = otherKind ? itemTypeOf(otherKind) : itemType;
               return (
                 <li key={e.id}>
-                  <span className="mem-dim">{relationText(e.type, out)}:</span>{" "}
+                  <span className="mem-dim">
+                    {relationText(e.type, out, itemType, otherKind ?? itemType)}:
+                  </span>{" "}
                   <button className="mem-link" onClick={() => props.onSelect(other, kind)}>
                     {label ?? "(削除済み)"}
                   </button>
@@ -228,12 +249,24 @@ export function DetailPanel(props: {
   );
 }
 
-/** つながりの名前。向きのある関係は、この記憶から見た相手の呼び方にする */
-function relationText(type: string, out: boolean): string {
+/**
+ * つながりの名前。向きのある関係は、この記憶から見た相手の呼び方にする。
+ * self は今見ている記憶の種類、otherKind は相手のノードの kind(人物なら person)。
+ */
+function relationText(type: string, out: boolean, self: ItemType, otherKind: string): string {
+  if (type === "mentions") {
+    const other =
+      otherKind === "fact"
+        ? "事実"
+        : otherKind === "episode"
+          ? "会話"
+          : (ENTITY_KIND_LABEL[otherKind as EntityKind] ?? "もの");
+    if (out) return self === "episode" ? `出てきた${other}` : `触れている${other}`;
+    return otherKind === "episode" ? "出てきた会話" : `触れている${other}`;
+  }
   const names: Record<string, [string, string]> = {
     supersedes: ["古い版", "新しい版"],
     precedes: ["次の出来事", "前の出来事"],
-    mentions: ["出てきた事実", "出てきた会話"],
     similar_to: ["意味が近い", "意味が近い"],
   };
   const pair = names[type];
@@ -253,6 +286,19 @@ function Head(props: { onClose: () => void }) {
 
 /** 直す。事実の文を変えると、古い版は残したまま新しい版になる(上書きしない) */
 function EditForm(props: {
+  detail: Detail;
+  categories: string[];
+  onCancel: () => void;
+  onSave: (changes: Record<string, unknown>) => void;
+}) {
+  const item = props.detail.item;
+  if ("aliases" in item) {
+    return <EntityForm entity={item} onCancel={props.onCancel} onSave={props.onSave} />;
+  }
+  return <TextForm {...props} />;
+}
+
+function TextForm(props: {
   detail: Detail;
   categories: string[];
   onCancel: () => void;
@@ -314,6 +360,76 @@ function EditForm(props: {
       )}
       <div className="mem-actions">
         <button className="mem-primary" onClick={save} disabled={!text.trim()}>
+          保存
+        </button>
+        <button onClick={props.onCancel}>やめる</button>
+      </div>
+    </div>
+  );
+}
+
+/** ものを直す。名前・種類・別名を直すと「確認済み」になる(マスターが確かめた) */
+function EntityForm(props: {
+  entity: Entity;
+  onCancel: () => void;
+  onSave: (changes: Record<string, unknown>) => void;
+}) {
+  const { entity } = props;
+  const [label, setLabel] = useState(entity.label);
+  const [kind, setKind] = useState<EntityKind>(entity.kind);
+  const [aliases, setAliases] = useState(entity.aliases.join("、"));
+  const [importance, setImportance] = useState(entity.importance);
+
+  const save = () => {
+    const list = aliases
+      .split(/[、,]/)
+      .map((a) => a.trim())
+      .filter(Boolean);
+    const changes: Record<string, unknown> = {};
+    if (label.trim() !== entity.label) changes.label = label.trim();
+    if (kind !== entity.kind) changes.kind = kind;
+    if (list.join("、") !== entity.aliases.join("、")) changes.aliases = list;
+    if (importance !== entity.importance) changes.importance = importance;
+    if (Object.keys(changes).length === 0) props.onCancel();
+    else props.onSave(changes);
+  };
+
+  return (
+    <div className="mem-edit">
+      <label>
+        名前
+        <input value={label} maxLength={40} onChange={(e) => setLabel(e.target.value)} />
+      </label>
+      <label>
+        種類
+        <select value={kind} onChange={(e) => setKind(e.target.value as EntityKind)}>
+          {ENTITY_KINDS.map((k) => (
+            <option key={k} value={k}>
+              {ENTITY_KIND_LABEL[k]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        別名(「、」で区切る)
+        <input value={aliases} onChange={(e) => setAliases(e.target.value)} />
+      </label>
+      <p className="mem-dim mem-small">
+        別名に入れた呼び方は、次の記憶づくりから同じものとして扱います。
+      </p>
+      <label>
+        重要度 {importance.toFixed(2)}
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={0.05}
+          value={importance}
+          onChange={(e) => setImportance(Number(e.target.value))}
+        />
+      </label>
+      <div className="mem-actions">
+        <button className="mem-primary" onClick={save} disabled={!label.trim()}>
           保存
         </button>
         <button onClick={props.onCancel}>やめる</button>

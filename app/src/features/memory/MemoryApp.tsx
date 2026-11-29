@@ -11,6 +11,7 @@ import { ProblemsView } from "./ProblemsView";
  * 記憶の窓(memory.html)。チャット窓の上の帯の「記憶」ボタンで開く別窓。
  * 記憶のグラフ化 設計書 v0.1 の段階1: 一覧・編集・忘れる・完全に削除・元に戻す・不具合の記録。
  * 段階2: グラフ(記憶を点、関係を線で描く)。一覧とグラフは「選んでいる記憶」を共有する。
+ * 段階3: 人物・組織・場所・概念・目標(もの)。一覧の「人・もの」とグラフに出る。
  */
 type Tab = "list" | "graph" | "changes" | "problems";
 export type StatusFilter = "active" | "forgotten" | "superseded" | "all";

@@ -1,8 +1,10 @@
-"""記憶のグラフの係(記憶のグラフ化 設計書 v0.1 の段階1)。
+"""記憶のグラフの係(記憶のグラフ化 設計書 v0.1 の段階1〜3)。
 
 記憶は次の層に分かれる(設計書 §3)。
 - 原本層: 会話の原文(messages)、出来事(episodes)、事実(facts)
-- グラフ層: ノード(mem_nodes)とエッジ(mem_edges)。事実・出来事と同じ id のノードを作って結ぶ
+- グラフ層: ノード(mem_nodes)とエッジ(mem_edges)。事実・出来事と同じ id のノードを作って結ぶ。
+  人物・組織・場所・概念・目標(段階3。まとめて「もの」entity と呼ぶ)は、ノード表だけで表す
+  (別名は mem_aliases)
 - 履歴層: 変更の記録(mem_revisions)。取り消し(元に戻す)に使う
 
 この係の決まり:
@@ -19,7 +21,9 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
+import unicodedata
 import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager, suppress
@@ -29,20 +33,36 @@ from typing import Any
 
 from sentinel_core.memory.store import now_iso
 
-# 変更を記録する対象と、その表
-TABLES = {"fact": "facts", "episode": "episodes", "edge": "mem_edges"}
+# 変更を記録する対象と、その表。entity(人物・組織・場所・概念・目標)はノード表そのもの
+TABLES = {"fact": "facts", "episode": "episodes", "entity": "mem_nodes", "edge": "mem_edges"}
 # 事実・出来事の「文」の列(キーワード検索の索引と埋め込みは、この文から作る)
 TEXT_COLUMN = {"fact": "content", "episode": "summary"}
+# 記憶の窓で一覧・詳細・操作ができる種類
+ITEM_TYPES = ("fact", "episode", "entity")
+# entity の種類(ノードの kind)。人物・組織(会社・学校)・場所・概念(技術・分野・趣味)・目標
+ENTITY_KINDS = ("person", "org", "place", "concept", "goal")
 ORIGINS = ("stated", "extracted", "inferred", "confirmed")
 # 画面で直せる列
 EDITABLE = {
     "fact": {"content", "category", "importance", "expires_at", "pinned"},
     "episode": {"summary", "importance"},
+    "entity": {"label", "kind", "aliases", "importance"},
 }
 
 # 取り消すときに「後から別の変更が入っていないか」を見る列(作ったものを取り消すとき)。
 # 確かさ(confidence)や更新日時は、記憶づくりが「再確認した」ときにも変わるので見ない
-_KEY_FIELDS = ("content", "summary", "status", "pinned", "superseded_by", "src", "dst", "type")
+_KEY_FIELDS = (
+    "content",
+    "summary",
+    "label",
+    "aliases",
+    "status",
+    "pinned",
+    "superseded_by",
+    "src",
+    "dst",
+    "type",
+)
 # 変更前後の比べ方で無視する列(変更のたびに必ず変わるため)
 _SKIP_FIELDS = {"updated_at"}
 
@@ -97,7 +117,19 @@ def default_origin(item_type: str, row: dict[str, Any]) -> str:
 
 
 def snapshot(c: sqlite3.Connection, item_type: str, item_id: str) -> dict[str, Any] | None:
-    """今の行をまるごと dict で(無ければ None)。事実・出来事にはノードの origin も足す。"""
+    """今の行をまるごと dict で(無ければ None)。事実・出来事にはノードの origin も足す。
+
+    entity は別名(aliases)も一緒に入れる(別名の追加も、取り消せる変更にするため)。
+    """
+    if item_type == "entity":
+        row = c.execute(
+            f"SELECT * FROM mem_nodes WHERE id=? AND kind IN ({_ENTITY_IN})", (item_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        snap = dict(row)
+        snap["aliases"] = aliases_of(c, item_id)
+        return snap
     row = c.execute(f"SELECT * FROM {TABLES[item_type]} WHERE id=?", (item_id,)).fetchone()
     if row is None:
         return None
@@ -294,15 +326,129 @@ def link_precedes(c: sqlite3.Connection, batch: Batch, episode_id: str) -> bool:
     return True
 
 
-def link_mentions(c: sqlite3.Connection, batch: Batch, episode_id: str, fact_id: str) -> bool:
-    """出来事 → 事実 に「出来事が事実に触れる」(mentions)の線を張る。
+def link_mentions(
+    c: sqlite3.Connection,
+    batch: Batch,
+    src: str,
+    dst: str,
+    rationale: str = "同じ会話で出てきた",
+) -> bool:
+    """src → dst に「触れる」(mentions)の線を張る。足したら True。
 
-    事実は、どの会話(出来事)で出てきたかで出来事とつながる。同じ会話で再確認された事実もつなぐ。
+    - 出来事 → 事実: 事実は、どの会話(出来事)で出てきたかで出来事とつながる
+    - 出来事 → もの: その会話に出てきた人物・概念など(段階3)
+    - 事実 → もの: 事実がその人物・概念などについて述べている(段階3)
     """
-    if episode_id == fact_id or has_edge(c, episode_id, fact_id, "mentions"):
+    if src == dst or has_edge(c, src, dst, "mentions"):
         return False
-    add_edge(c, batch, episode_id, fact_id, "mentions", rationale="同じ会話で出てきた")
+    add_edge(c, batch, src, dst, "mentions", rationale=rationale)
     return True
+
+
+# --- もの(人物・組織・場所・概念・目標。段階3) ---
+_ENTITY_IN = ",".join(f"'{k}'" for k in ENTITY_KINDS)
+# 人の名前の後ろに付く敬称。「田中さん」と「田中」を同じ人と見るために外す(人物のときだけ)
+_HONORIFICS = ("さん", "くん", "君", "ちゃん", "様", "さま", "氏", "殿", "先輩")
+_SPACES = re.compile(r"\s+")
+
+
+def aliases_of(c: sqlite3.Connection, node_id: str) -> list[str]:
+    return [
+        r[0]
+        for r in c.execute(
+            "SELECT alias FROM mem_aliases WHERE node_id=? ORDER BY alias", (node_id,)
+        )
+    ]
+
+
+def name_keys(name: str, kind: str) -> set[str]:
+    """名前を比べるための形(名寄せの鍵)。全角半角・大文字小文字・空白の違いを無くす。
+
+    人物は敬称も外した形も足す(「田中さん」「田中」→ どちらも「田中」を含む)。
+    """
+    raw = _SPACES.sub("", unicodedata.normalize("NFKC", name)).lower()
+    keys = {raw} if raw else set()
+    if kind == "person":
+        for h in _HONORIFICS:
+            if raw.endswith(h) and len(raw) > len(h):
+                keys.add(raw[: -len(h)])
+                break
+    return keys
+
+
+def entity_index(c: sqlite3.Connection) -> dict[str, str]:
+    """名寄せの索引: 名前の鍵 → もののノード ID。名前と別名の両方から作る。
+
+    「忘れた」ものも入れる(マスターが忘れさせたものを、同じ名前で作り直さないように)。
+    """
+    index: dict[str, str] = {}
+    rows = c.execute(f"SELECT id, kind, label FROM mem_nodes WHERE kind IN ({_ENTITY_IN})")
+    for r in rows.fetchall():
+        names = [r["label"], *aliases_of(c, r["id"])]
+        for n in names:
+            for k in name_keys(n, r["kind"]):
+                index.setdefault(k, r["id"])
+    return index
+
+
+def upsert_entity(
+    c: sqlite3.Connection,
+    batch: Batch,
+    kind: str,
+    name: str,
+    aliases: Sequence[str],
+    index: dict[str, str],
+) -> tuple[str, bool]:
+    """ものを1つ、名寄せしてから足す。(ノード ID, 新しく作ったか) を返す。
+
+    名前か別名の鍵が索引にあれば同じものとみなし、新しい呼び方を別名に足し、重要度を少し上げる
+    (何度も話に出るものほど大きく描かれる)。無ければ新しいノードを作る。
+    名寄せを間違えると別人が混ざるので、鍵が一致したときだけまとめる(似ているだけではまとめない)。
+    index は呼び出し側が entity_index で作り、ここで新しい名前を書き足す。
+    """
+    names = [name, *aliases]
+    found = next(
+        (index[k] for n in names for k in name_keys(n, kind) if k in index),
+        None,
+    )
+    now = now_iso()
+    if found is not None:
+        row = c.execute("SELECT kind, label FROM mem_nodes WHERE id=?", (found,)).fetchone()
+        known = {
+            k for n in [row["label"], *aliases_of(c, found)] for k in name_keys(n, row["kind"])
+        }
+        new_aliases = [n for n in dict.fromkeys(names) if not (name_keys(n, row["kind"]) & known)]
+        with tracked(c, batch, "reconfirm", "entity", found):
+            c.execute(
+                "UPDATE mem_nodes SET importance=MIN(0.9, importance + 0.05), updated_at=? "
+                "WHERE id=?",
+                (now, found),
+            )
+            for a in new_aliases:
+                c.execute(
+                    "INSERT OR IGNORE INTO mem_aliases(node_id,alias,created_at) VALUES(?,?,?)",
+                    (found, a, now),
+                )
+        node_id, created = found, False
+        node_kind = row["kind"]
+    else:
+        node_id, created, node_kind = new_id(), True, kind
+        with tracked(c, batch, "create", "entity", node_id):
+            c.execute(
+                "INSERT INTO mem_nodes(id,kind,label,origin,confidence,importance,status,"
+                "created_at,updated_at) VALUES(?,?,?,'extracted',0.8,0.4,'active',?,?)",
+                (node_id, kind, name, now, now),
+            )
+            for a in dict.fromkeys(aliases):
+                if name_keys(a, kind) - name_keys(name, kind):
+                    c.execute(
+                        "INSERT OR IGNORE INTO mem_aliases(node_id,alias,created_at) VALUES(?,?,?)",
+                        (node_id, a, now),
+                    )
+    for n in names:
+        for k in name_keys(n, node_kind):
+            index.setdefault(k, node_id)
+    return node_id, created
 
 
 def _differs(a: dict[str, Any] | None, b: dict[str, Any] | None) -> bool:
@@ -317,6 +463,14 @@ def _write_row(
 ) -> None:
     """行を state の通りにする(None なら消す)。索引とノードもそろえる。"""
     table = TABLES[item_type]
+    if item_type == "entity":
+        # 別名は行の外(mem_aliases)にあるので、行と一緒に state の通りにそろえる
+        c.execute("DELETE FROM mem_aliases WHERE node_id=?", (item_id,))
+        for a in [] if state is None else state.get("aliases") or []:
+            c.execute(
+                "INSERT OR IGNORE INTO mem_aliases(node_id,alias,created_at) VALUES(?,?,?)",
+                (item_id, a, now_iso()),
+            )
     if state is None:
         c.execute(f"DELETE FROM {table} WHERE id=?", (item_id,))
     else:
@@ -371,12 +525,26 @@ def _revert(c: sqlite3.Connection, batch: Batch, rev: sqlite3.Row) -> None:
         target = dict(current)
         for k in changed:
             target[k] = before.get(k)
+    if target is None and item_type != "edge":
+        # 点を消すときは、ほかの操作で張られた線も外す(端の無い線を残さない)。
+        # 外した線もこの取り消しの中で記録するので、取り消しを取り消せば線も戻る
+        for e in c.execute(
+            "SELECT id FROM mem_edges WHERE src=? OR dst=?", (item_id, item_id)
+        ).fetchall():
+            with tracked(c, batch, "unlink", "edge", e["id"]):
+                c.execute("DELETE FROM mem_edges WHERE id=?", (e["id"],))
     with tracked(c, batch, "undo", item_type, item_id):
         _write_row(c, item_type, item_id, target)
 
 
+def item_text(item_type: str, row: dict[str, Any]) -> str:
+    """記憶の文(事実の文・出来事の要約・ものの名前)。"""
+    col = "label" if item_type == "entity" else TEXT_COLUMN.get(item_type, "")
+    return str(row.get(col) or "")
+
+
 def _conflict_text(item_type: str, row: dict[str, Any]) -> str:
-    text = row.get(TEXT_COLUMN.get(item_type, ""), "") or item_type
+    text = item_text(item_type, row) or item_type
     return (
         f"「{_short(str(text))}」は、この変更のあとにも変更されています。"
         "新しい方の変更から順に取り消してください"
@@ -485,19 +653,30 @@ class MemoryGraph:
                 )
                 if r["src"] in ids and r["dst"] in ids
             ]
+            # ものの別名も渡す(グラフの検索で「田中部長」から「田中さん」を光らせるため)
+            aliases: dict[str, list[str]] = {}
+            for r in c.execute("SELECT node_id, alias FROM mem_aliases ORDER BY alias"):
+                if r["node_id"] in ids:
+                    aliases.setdefault(r["node_id"], []).append(r["alias"])
         degree: dict[str, int] = {}
         for e in edges:
             degree[e["src"]] = degree.get(e["src"], 0) + 1
             degree[e["dst"]] = degree.get(e["dst"], 0) + 1
         for n in nodes:
             n["degree"] = degree.get(n["id"], 0)
+            n["aliases"] = aliases.get(n["id"], [])
         return {"nodes": nodes, "edges": edges, "total": total}
 
     # --- 読む ---
     def list_items(
         self, item_type: str, status: str = "active", limit: int = 500
     ) -> list[dict[str, Any]]:
-        """一覧(新しい順)。status は active / forgotten / superseded / all。"""
+        """一覧(新しい順)。status は active / forgotten / superseded / all。
+
+        entity(もの)は、話に出た回数が多い順(重要度)に、別名とつながりの数を付けて返す。
+        """
+        if _check_type(item_type) == "entity":
+            return self._list_entities(status, limit)
         table = _table(item_type)
         where = "" if status == "all" else "WHERE x.status=:status"
         order = "x.rowid DESC" if item_type == "fact" else "x.ended_at DESC, x.rowid DESC"
@@ -508,6 +687,23 @@ class MemoryGraph:
                 {"status": status, "limit": limit},
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def _list_entities(self, status: str, limit: int) -> list[dict[str, Any]]:
+        where = "" if status == "all" else "AND n.status=:status"
+        with connect(self._path) as c:
+            rows = [
+                dict(r)
+                for r in c.execute(
+                    "SELECT n.*, (SELECT COUNT(*) FROM mem_edges e WHERE e.status='active' "
+                    "AND (e.src=n.id OR e.dst=n.id)) AS degree FROM mem_nodes n "
+                    f"WHERE n.kind IN ({_ENTITY_IN}) {where} "
+                    "ORDER BY n.importance DESC, n.updated_at DESC LIMIT :limit",
+                    {"status": status, "limit": limit},
+                )
+            ]
+            for r in rows:
+                r["aliases"] = aliases_of(c, r["id"])
+        return rows
 
     def get_item(self, item_type: str, item_id: str) -> dict[str, Any]:
         """1件の詳細: 中身、ノードの origin、つながり(エッジ)、変更の記録。"""
@@ -593,6 +789,8 @@ class MemoryGraph:
         if unknown:
             raise GraphError(f"直せない項目です: {', '.join(sorted(unknown))}")
         batch = Batch("master", "画面で直した")
+        if item_type == "entity":
+            return self._edit_entity(batch, item_id, changes)
         with connect(self._path) as c:
             row = snapshot(c, item_type, item_id)
             if row is None:
@@ -627,6 +825,38 @@ class MemoryGraph:
                         if "summary" in sets:
                             index_text(c, item_type, target, sets["summary"])
         return {"batch_id": batch.id, "item_id": target}
+
+    def _edit_entity(self, batch: Batch, item_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        """ものを直す(名前・種類・別名・重要度)。行をそのまま直す(変更前は履歴に残る)。
+
+        名前・種類・別名を直したら「マスターが確かめた」(confirmed)にする。
+        """
+        if "kind" in changes and changes["kind"] not in ENTITY_KINDS:
+            raise GraphError(f"種類は {', '.join(ENTITY_KINDS)} のどれかです")
+        with connect(self._path) as c:
+            row = snapshot(c, "entity", item_id)
+            if row is None:
+                raise NotFoundError("その記憶は見つかりません")
+            if row["status"] != "active":
+                raise GraphError("忘れたものは直せません。先に「思い出す」で戻してください")
+            sets = {k: v for k, v in changes.items() if k != "aliases"}
+            if {"label", "kind", "aliases"} & set(changes):
+                sets["origin"] = "confirmed"
+                sets["confidence"] = 1.0
+            sets["updated_at"] = now_iso()
+            with tracked(c, batch, "edit", "entity", item_id):
+                cols = ", ".join(f"{k}=:{k}" for k in sets)
+                c.execute(f"UPDATE mem_nodes SET {cols} WHERE id=:id", {**sets, "id": item_id})
+                if "aliases" in changes:
+                    label = str(sets.get("label", row["label"]))
+                    c.execute("DELETE FROM mem_aliases WHERE node_id=?", (item_id,))
+                    for a in dict.fromkeys(str(x).strip() for x in changes["aliases"]):
+                        if a and a != label:
+                            c.execute(
+                                "INSERT INTO mem_aliases(node_id,alias,created_at) VALUES(?,?,?)",
+                                (item_id, a, now_iso()),
+                            )
+        return {"batch_id": batch.id, "item_id": item_id}
 
     @staticmethod
     def _new_version(c: sqlite3.Connection, batch: Batch, old: dict[str, Any], text: str) -> str:
@@ -683,8 +913,9 @@ class MemoryGraph:
             if row["status"] == "superseded" and status == "active":
                 raise GraphError("置き換え済みの古い版は戻せません。新しい版を直してください")
             with tracked(c, batch, action, item_type, item_id):
-                sets = "status=?" + (", updated_at=?" if item_type == "fact" else "")
-                args: list[Any] = [status] + ([now_iso()] if item_type == "fact" else [])
+                stamped = item_type in ("fact", "entity")  # 出来事の表には更新日時が無い
+                sets = "status=?" + (", updated_at=?" if stamped else "")
+                args: list[Any] = [status] + ([now_iso()] if stamped else [])
                 c.execute(f"UPDATE {TABLES[item_type]} SET {sets} WHERE id=?", (*args, item_id))
         return {"batch_id": batch.id, "item_id": item_id}
 
@@ -699,6 +930,12 @@ class MemoryGraph:
                 if item_type == "fact":
                     c.execute(
                         "UPDATE facts SET kind='fact', confidence=1.0, updated_at=? WHERE id=?",
+                        (now_iso(), item_id),
+                    )
+                elif item_type == "entity":  # ものはノードの行そのものを直す
+                    c.execute(
+                        "UPDATE mem_nodes SET origin='confirmed', confidence=1.0, updated_at=? "
+                        "WHERE id=?",
                         (now_iso(), item_id),
                     )
         return {"batch_id": batch.id, "item_id": item_id}
@@ -719,7 +956,7 @@ class MemoryGraph:
             kept: list[str] = []
             for rev in revs:  # 新しい変更から順に戻す(同じ操作の中の順番も逆にたどる)
                 _revert(c, batch, rev)
-                if rev["item_type"] in TEXT_COLUMN:
+                if rev["item_type"] in ITEM_TYPES:
                     exists = snapshot(c, rev["item_type"], rev["item_id"]) is not None
                     (kept if exists else removed).append(rev["item_id"])
             c.execute("UPDATE mem_revisions SET undone_by=? WHERE batch_id=?", (batch.id, batch_id))
@@ -803,10 +1040,40 @@ def _purge_plan(
     if with_related:
         items |= related
         messages |= _sources(c, related)
+    items |= _orphans(c, items)
     existing = {
         r[0] for m in messages for r in c.execute("SELECT id FROM messages WHERE id=?", (m,))
     }
     return items, existing, related
+
+
+def _orphans(c: sqlite3.Connection, items: set[tuple[str, str]]) -> set[tuple[str, str]]:
+    """消す記憶だけにつながっている「もの」(人物・概念など)。
+
+    ものは会話から取り出した名前なので、元の記憶を完全に削除したら、ほかの記憶とつながらない
+    ものも一緒に消す(名前が会話の断片として残らないように)。
+    """
+    ids = {i for _, i in items}
+    out: set[tuple[str, str]] = set()
+    for _, i in items:
+        for r in c.execute(
+            "SELECT n.id FROM mem_edges e JOIN mem_nodes n ON n.id = CASE WHEN e.src=? "
+            f"THEN e.dst ELSE e.src END WHERE (e.src=? OR e.dst=?) AND n.kind IN ({_ENTITY_IN})",
+            (i, i, i),
+        ).fetchall():
+            if r["id"] in ids:
+                continue
+            others = {
+                x[0]
+                for x in c.execute(
+                    "SELECT CASE WHEN src=? THEN dst ELSE src END FROM mem_edges "
+                    "WHERE src=? OR dst=?",
+                    (r["id"], r["id"], r["id"]),
+                )
+            }
+            if others <= ids:
+                out.add(("entity", r["id"]))
+    return out
 
 
 def _with_versions(c: sqlite3.Connection, start: set[tuple[str, str]]) -> set[tuple[str, str]]:
@@ -833,6 +1100,8 @@ def _with_versions(c: sqlite3.Connection, start: set[tuple[str, str]]) -> set[tu
 def _sources(c: sqlite3.Connection, items: set[tuple[str, str]]) -> set[str]:
     out: set[str] = set()
     for t, i in items:
+        if t == "entity":  # ものには出典の発言が無い(出来事・事実の側にある)
+            continue
         row = c.execute(f"SELECT source_message_ids FROM {TABLES[t]} WHERE id=?", (i,)).fetchone()
         if row:
             out |= set(_json_list(row[0]))
@@ -844,7 +1113,7 @@ def _brief(c: sqlite3.Connection, item_type: str, item_id: str) -> dict[str, Any
     return {
         "item_type": item_type,
         "item_id": item_id,
-        "text": row.get(TEXT_COLUMN[item_type], ""),
+        "text": item_text(item_type, row),
         "status": row.get("status"),
     }
 
@@ -857,7 +1126,7 @@ def _describe(item_type: str, raw: str | None) -> dict[str, Any] | None:
     if item_type == "edge":
         return {"text": data.get("type"), "status": data.get("status")}
     return {
-        "text": _short(str(data.get(TEXT_COLUMN[item_type], ""))),
+        "text": _short(item_text(item_type, data)),
         "status": data.get("status"),
         "pinned": bool(data.get("pinned")),
         "importance": data.get("importance"),
@@ -866,8 +1135,8 @@ def _describe(item_type: str, raw: str | None) -> dict[str, Any] | None:
 
 
 def _check_type(item_type: str) -> str:
-    if item_type not in TEXT_COLUMN:
-        raise GraphError("種類は fact か episode です")
+    if item_type not in ITEM_TYPES:
+        raise GraphError("種類は fact / episode / entity のどれかです")
     return item_type
 
 

@@ -35,9 +35,18 @@ log = logging.getLogger("sentinel.memory")
 def _zero() -> dict[str, int]:
     """記憶づくり1回分の件数(すべて 0)。
 
-    embedded は埋め込みを作った数、merged は意味が同じとしてまとめた事実の数。
+    entities は新しく覚えた人物・概念などの数、embedded は埋め込みを作った数、
+    merged は意味が同じとしてまとめた事実の数。
     """
-    return {"episodes": 0, "facts": 0, "corrections": 0, "failed": 0, "embedded": 0, "merged": 0}
+    return {
+        "episodes": 0,
+        "facts": 0,
+        "corrections": 0,
+        "entities": 0,
+        "failed": 0,
+        "embedded": 0,
+        "merged": 0,
+    }
 
 
 # 同じ範囲で何回失敗したら諦めて先へ進むか(壊れた出力が続くと、毎回やり直して GPU を使い続けるため)
@@ -254,7 +263,7 @@ class MemoryScheduler:
         return added
 
     async def _run_session(self, session_id: str, character_id: str | None) -> dict[str, int]:
-        total = {"episodes": 0, "facts": 0, "corrections": 0, "failed": 0}
+        total = {"episodes": 0, "facts": 0, "corrections": 0, "entities": 0, "failed": 0}
         pack = self._characters.get(character_id)
         model = self._chat_model()  # 今チャットで使っているモデル(上の説明を参照)
         model_name = model or self._default_model
@@ -297,7 +306,14 @@ class MemoryScheduler:
                 record("skipped", f"{MAX_FAILURES}回失敗したため飛ばした")
                 continue
             try:
-                result = await extract(self._llm, chunk, self._lt.active_facts(), name, model)
+                result = await extract(
+                    self._llm,
+                    chunk,
+                    self._lt.active_facts(),
+                    name,
+                    model,
+                    known_entities=self._lt.known_entity_names(),
+                )
             except ExtractionError as e:
                 record("failed", str(e), int((time.monotonic() - t0) * 1000))
                 total["failed"] += 1

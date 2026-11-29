@@ -1,9 +1,11 @@
 """記憶の窓(一覧・編集・忘れる・完全に削除・元に戻す・不具合の記録)の API。
 
 記憶のグラフ化 設計書 v0.1 の段階1。書き込みはすべて memory/graph.py(グラフの係)を通す。
-- GET    /v1/memory/items?type=fact|episode&status=active|forgotten|superseded|all
+- GET    /v1/memory/items?type=fact|episode|entity&status=active|forgotten|superseded|all
+  (entity = 人物・組織・場所・概念・目標。段階3)
 - GET    /v1/memory/items/{type}/{id}            詳細(中身・つながり・変更の記録)
-- PATCH  /v1/memory/items/{type}/{id}            直す(文・分類・重要度・期限・固定)
+- PATCH  /v1/memory/items/{type}/{id}            直す(文・分類・重要度・期限・固定。
+                                                 ものは名前・種類・別名)
 - POST   /v1/memory/items/{type}/{id}/forget     忘れる(思い出さないだけ。行も原文も残る)
 - POST   /v1/memory/items/{type}/{id}/restore    思い出す(忘れたものを戻す)
 - POST   /v1/memory/items/{type}/{id}/confirm    「合っている」と確かめる
@@ -24,13 +26,22 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from sentinel_core.api.http.memory import UTF8JSONResponse
-from sentinel_core.memory.graph import ConflictError, GraphError, MemoryGraph, NotFoundError
+from sentinel_core.memory.graph import (
+    ENTITY_KINDS,
+    ConflictError,
+    GraphError,
+    MemoryGraph,
+    NotFoundError,
+)
 from sentinel_core.memory.longterm import FACT_CATEGORIES
 
 router = APIRouter(default_response_class=UTF8JSONResponse)
 
 # 画面から入れられる文の長さの上限(記憶はプロンプトに入るので、長すぎると枠を食う)
 MAX_TEXT = 400
+# ものの名前と別名の長さ・数の上限
+MAX_NAME = 40
+MAX_ALIASES = 10
 
 
 class EditBody(BaseModel):
@@ -42,6 +53,31 @@ class EditBody(BaseModel):
     importance: float | None = Field(default=None, ge=0.0, le=1.0)
     expires_at: str | None = None
     pinned: bool | None = None
+    # もの(人物・概念など)だけ
+    label: str | None = Field(default=None, max_length=MAX_NAME)
+    kind: str | None = None
+    aliases: list[str] | None = Field(default=None, max_length=MAX_ALIASES)
+
+    @field_validator("label")
+    @classmethod
+    def _name(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
+            raise ValueError("名前を空にはできません")
+        return None if v is None else v.strip()
+
+    @field_validator("kind")
+    @classmethod
+    def _known_kind(cls, v: str | None) -> str | None:
+        if v is not None and v not in ENTITY_KINDS:
+            raise ValueError(f"種類は {', '.join(ENTITY_KINDS)} のどれかです")
+        return v
+
+    @field_validator("aliases")
+    @classmethod
+    def _short_aliases(cls, v: list[str] | None) -> list[str] | None:
+        if v is not None and any(len(a.strip()) > MAX_NAME for a in v):
+            raise ValueError(f"別名は {MAX_NAME} 文字までです")
+        return v
 
     @field_validator("content", "summary")
     @classmethod

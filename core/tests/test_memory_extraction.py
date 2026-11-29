@@ -146,7 +146,7 @@ def test_save_extraction_writes_all_and_advances_watermark(tmp_path: Path):
             [_fact("マスターはコーヒーが苦手")],
         ),
     )
-    assert counts == {"episodes": 1, "facts": 1, "corrections": 0}
+    assert counts == {"episodes": 1, "facts": 1, "corrections": 0, "entities": 0}
     assert lt.pending_messages(sid) == []  # 記憶にし終えた
     assert lt.sessions_with_pending() == []
     assert lt.list_episodes()[0]["character_id"] == "eva"
@@ -271,6 +271,7 @@ def test_run_pending_creates_memory_and_skips_greeting_only(tmp_path: Path):
         "episodes": 1,
         "facts": 1,
         "corrections": 0,
+        "entities": 0,
         "failed": 0,
         "embedded": 0,
         "merged": 0,

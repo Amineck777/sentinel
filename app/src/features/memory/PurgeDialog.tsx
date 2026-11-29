@@ -6,6 +6,7 @@ import { call, type ItemType, type PurgePreview } from "./memoryApi";
 /**
  * 完全に削除の確認。何が消えるか(古い版・元の会話・同じ会話から作られたほかの記憶)を
  * 先に見せてから消す。取り消せないので、ここだけは知らせの「元に戻す」が出ない。
+ * 消す記憶だけにつながっている人物・概念など(もの)も一緒に消える(コアの _orphans)。
  */
 export function PurgeDialog(props: {
   core: CoreInfo;
@@ -53,10 +54,18 @@ export function PurgeDialog(props: {
     <div className="mem-modal" role="dialog" aria-modal="true" aria-labelledby="purge-title">
       <div className="mem-modal__box">
         <h1 id="purge-title">完全に削除しますか?</h1>
-        <p>
-          <strong>取り消せません。</strong>
-          「忘れる」と違い、元になった会話の発言も消え、作り直しても戻りません。
-        </p>
+        {itemType === "entity" ? (
+          <p>
+            <strong>取り消せません。</strong>
+            この点と、つながっている線が消えます。ただし、また会話に出てくると作り直されます。
+            話に出ても覚えないようにするには「忘れる」を使ってください。
+          </p>
+        ) : (
+          <p>
+            <strong>取り消せません。</strong>
+            「忘れる」と違い、元になった会話の発言も消え、作り直しても戻りません。
+          </p>
+        )}
         {error && <p className="mem-error">{error}</p>}
         {preview && (
           <>
@@ -66,7 +75,9 @@ export function PurgeDialog(props: {
                 <li key={i.item_id}>{i.text}</li>
               ))}
             </ul>
-            <p className="mem-dim">元になった会話の発言: {preview.messages}件</p>
+            {itemType !== "entity" && (
+              <p className="mem-dim">元になった会話の発言: {preview.messages}件</p>
+            )}
             {(preview.related.length > 0 || withRelated) && (
               <label className="mem-check">
                 <input

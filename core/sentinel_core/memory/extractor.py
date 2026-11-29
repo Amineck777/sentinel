@@ -1,5 +1,8 @@
 """記憶づくり: 会話の原文から「出来事」と「マスターの事実」を取り出す(ADR 0116 論点1・2)。
 
+記憶のグラフ 段階3 から、会話に出てきた人物・組織・場所・概念・目標(もの)も同じ呼び出しで
+取り出す(呼び出しの回数は増やさない)。
+
 LLM に会話を読ませ、JSON で書き出させる。モデルはチャットと同じもの(例: eva)を使い、
 記憶係としての system を付けて呼ぶ。別のモデルを読み込ませないのは、8GB の VRAM に
 2つ目のモデルを載せる余裕がないため(Ollama はモデル名が違うと読み込み直すことがある)。
@@ -18,10 +21,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sentinel_core.llm.client import LLMClient
+from sentinel_core.memory.graph import ENTITY_KINDS, name_keys
 from sentinel_core.memory.longterm import (
     FACT_CATEGORIES,
     Correction,
     Extraction,
+    NewEntity,
     NewEpisode,
     NewFact,
     PendingMessage,
@@ -34,8 +39,10 @@ EXTRACTOR_SYSTEM = """あなたは会話の記録係です。キャラクター�
 出力の形:
 {"episode": {"summary": "...", "importance": 0.5},
  "facts": [{"category": "preference", "content": "マスターは...", "kind": "fact",
-            "confidence": 0.9, "importance": 0.6, "expires_at": null, "sources": [1]}],
- "corrections": [{"id": "F1", "action": "replace", "new_content": "マスターは..."}]}
+            "confidence": 0.9, "importance": 0.6, "expires_at": null, "sources": [1],
+            "about": ["Python"]}],
+ "corrections": [{"id": "F1", "action": "replace", "new_content": "マスターは..."}],
+ "entities": [{"name": "Python", "kind": "concept", "aliases": []}]}
 
 episode(この会話で何があったか):
 - summary は1〜3文。第三者の視点で「マスターは〜」「{assistant}は〜」と書く
@@ -60,15 +67,30 @@ facts(マスター本人について、後の会話で役立つこと):
 - sources は根拠になった発言の番号の配列
 - 冗談・仮定の話・ごっこ遊びは事実にしない
 - 「すでに覚えていること」と同じ内容は書かない
+- about は、その事実が述べている entities の name の配列(無ければ [])
 
 corrections(「すでに覚えていること」が、この会話で変わったとき):
 - 内容が変わった・間違いだった → {"id": "F番号", "action": "replace", "new_content": "新しい1文"}
 - マスターが「忘れて」と言った → {"id": "F番号", "action": "forget"}
 - 無ければ []
+
+entities(会話に出てきた、固有のもの):
+- kind は次のどれか: person(マスター以外の人物)/ org(会社・学校・団体)/ place(場所)/
+  concept(技術・分野・趣味・作品など)/
+  goal(マスターの目標・計画。「AIエンジニアになる」のような短い句)
+- マスター本人と{assistant}は入れない
+- name は会話で使われた呼び方。aliases は同じものの別の呼び方(「田中さん」と「田中部長」など)
+- 「すでに知っているもの」と同じものなら、その名前をそのまま name に使う
+- 「仕事」「ご飯」「今日」のような、ありふれた言葉は入れない
+- 8個まで。無ければ []
 """
 
 # 1回の記憶づくりで受け付ける事実の数の上限(LLM が暴走して大量に書いたときの歯止め)
 MAX_FACTS_PER_JOB = 12
+# 同じく、もの(人物・概念など)の数の上限。指示では8個までと頼み、少し余裕を持たせる
+MAX_ENTITIES_PER_JOB = 10
+# ものの名前の長さの上限(長いものは名前ではなく文なので捨てる)
+MAX_NAME_CHARS = 40
 
 
 class ExtractionError(ValueError):
@@ -80,10 +102,13 @@ def build_messages(
     known_facts: Sequence[dict[str, Any]],
     assistant_name: str,
     now: datetime | None = None,
+    known_entities: Sequence[str] = (),
 ) -> tuple[list[dict[str, str]], dict[str, str]]:
     """記憶係に渡す messages と、「F番号 → 事実の本物の ID」の対応表を作る。
 
     事実の ID(32桁)をそのまま見せると LLM が書き写し間違えるので、短い番号に置き換える。
+    known_entities(すでに知っている人物・概念などの名前)を見せ、同じものは同じ名前で
+    書かせる(名寄せの手助け。呼び方が揺れると別の点になってしまうため)。
     """
     now = now or datetime.now().astimezone()
     fact_ids: dict[str, str] = {}
@@ -102,6 +127,8 @@ def build_messages(
         f"今日の日付: {now:%Y-%m-%d}({_WEEKDAYS[now.weekday()]})\n\n"
         "## すでに覚えていること\n"
         + ("\n".join(known_lines) if known_lines else "(まだ無し)")
+        + "\n\n## すでに知っているもの\n"
+        + ("、".join(known_entities) if known_entities else "(まだ無し)")
         + "\n\n## 会話\n"
         + "\n".join(convo_lines)
     )
@@ -115,9 +142,12 @@ async def extract(
     known_facts: Sequence[dict[str, Any]],
     assistant_name: str,
     model: str | None,
+    known_entities: Sequence[str] = (),
 ) -> Extraction:
     """LLM に記憶を取り出させる。読み取れなければ ExtractionError。"""
-    messages, fact_ids = build_messages(pending, known_facts, assistant_name)
+    messages, fact_ids = build_messages(
+        pending, known_facts, assistant_name, known_entities=known_entities
+    )
     # JSON だけを返させる指定が使えるクライアント(OpenAICompatClient)ならそれを使う。
     # 無ければ(テスト用のモックなど)ふつうのストリームを集めて読む
     complete_json = getattr(llm, "complete_json", None)
@@ -125,10 +155,15 @@ async def extract(
         text = await complete_json(messages, model=model)
     else:
         text = "".join([d async for d in llm.stream_chat(messages, model=model)])
-    return parse(text, pending, fact_ids)
+    return parse(text, pending, fact_ids, assistant_name)
 
 
-def parse(text: str, pending: Sequence[PendingMessage], fact_ids: dict[str, str]) -> Extraction:
+def parse(
+    text: str,
+    pending: Sequence[PendingMessage],
+    fact_ids: dict[str, str],
+    assistant_name: str | None = None,
+) -> Extraction:
     """LLM の出力(JSON のはず)を Extraction に直す。使えない項目は黙って捨てる。"""
     data = _load_json(text)
     episode = _episode(data.get("episode"), pending)
@@ -136,7 +171,19 @@ def parse(text: str, pending: Sequence[PendingMessage], fact_ids: dict[str, str]
     corrections = [
         c for c in (_correction(x, fact_ids) for x in _list(data.get("corrections"))) if c
     ]
-    return Extraction(episode=episode, facts=facts[:MAX_FACTS_PER_JOB], corrections=corrections)
+    # マスター本人と、話し相手のキャラ自身は「もの」にしない(指示でも禁じているが安全網)
+    skip = {k for n in _SELF_NAMES + (assistant_name or "",) for k in name_keys(n, "person")}
+    entities: list[NewEntity] = []
+    for x in _list(data.get("entities")):
+        ent = _entity(x, skip)
+        if ent and not any(e.name == ent.name for e in entities):
+            entities.append(ent)
+    return Extraction(
+        episode=episode,
+        facts=facts[:MAX_FACTS_PER_JOB],
+        corrections=corrections,
+        entities=entities[:MAX_ENTITIES_PER_JOB],
+    )
 
 
 # --- ここから下は、崩れた出力を受け止めるための小さな関数 ---
@@ -236,7 +283,36 @@ def _fact(value: Any, pending: Sequence[PendingMessage]) -> NewFact | None:
         expires_at=expires if isinstance(expires, str) and _DATE.match(expires) else None,
         # 出典の番号が無ければ、そのまとまりのマスターの発言を出典にする(原文へ戻れるように)
         source_message_ids=sources or [m.id for m in pending if m.role == "user"],
+        about=_names(value.get("about"), 5),
     )
+
+
+# マスター本人の呼び方(ものとして取り出さない)
+_SELF_NAMES = ("マスター", "ご主人様", "私", "あなた", "ユーザー")
+
+
+def _names(value: Any, limit: int) -> list[str]:
+    """名前の配列。文字列でないもの・空・長すぎるものは捨てる。"""
+    out: list[str] = []
+    for x in _list(value):
+        name = x.strip() if isinstance(x, str) else ""
+        if name and len(name) <= MAX_NAME_CHARS and name not in out:
+            out.append(name)
+    return out[:limit]
+
+
+def _entity(value: Any, skip: set[str]) -> NewEntity | None:
+    if not isinstance(value, dict):
+        return None
+    names = _names([value.get("name")], 1)
+    kind = str(value.get("kind") or "")
+    if not names or kind not in ENTITY_KINDS:
+        return None
+    name = names[0]
+    if name_keys(name, "person") & skip:
+        return None
+    aliases = [a for a in _names(value.get("aliases"), 5) if a != name]
+    return NewEntity(name=name, kind=kind, aliases=aliases)
 
 
 def _correction(value: Any, fact_ids: dict[str, str]) -> Correction | None:

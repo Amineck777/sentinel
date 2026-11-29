@@ -18,7 +18,7 @@ import {
   type EdgeAttrs,
   type NodeAttrs,
 } from "./graphModel";
-import { call, type GraphData, type ItemType } from "./memoryApi";
+import { call, itemTypeOf, type GraphData, type ItemType } from "./memoryApi";
 
 /**
  * 記憶のグラフ(段階2)。Obsidian の Graph View のように、記憶を点、関係を線で描く。
@@ -49,7 +49,7 @@ export function GraphView(props: {
   const [status, setStatus] = useState<"active" | "all">("active");
   const [data, setData] = useState<GraphData | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [kinds, setKinds] = useState<Set<string>>(() => new Set(["fact", "episode"]));
+  const [kinds, setKinds] = useState<Set<string>>(() => new Set(Object.keys(KIND_NAME)));
   const [relations, setRelations] = useState<Set<string>>(
     () => new Set(Object.keys(RELATION_NAME)),
   );
@@ -223,7 +223,7 @@ export function GraphView(props: {
       applyView();
     });
     renderer.on("clickNode", ({ node }) => {
-      onSelect(node, g.getNodeAttribute(node, "kind") as ItemType);
+      onSelect(node, itemTypeOf(g.getNodeAttribute(node, "kind")));
     });
     renderer.on("clickStage", () => onSelect(null, null));
 
