@@ -8,7 +8,10 @@
 
 import type { CoreInfo } from "../../api/client";
 
-export type ItemType = "fact" | "episode";
+/** 記憶の窓で扱う種類。entity = 人物・組織・場所・概念・目標(段階3。まとめて「もの」) */
+export type ItemType = "fact" | "episode" | "entity";
+export const ENTITY_KINDS = ["person", "org", "place", "concept", "goal"] as const;
+export type EntityKind = (typeof ENTITY_KINDS)[number];
 export type Origin = "stated" | "extracted" | "inferred" | "confirmed";
 export type Status = "active" | "forgotten" | "superseded";
 
@@ -41,7 +44,21 @@ export type Episode = {
   origin: Origin | null;
 };
 
-export type Item = Fact | Episode;
+export type Entity = {
+  id: string;
+  kind: EntityKind;
+  label: string;
+  aliases: string[];
+  origin: Origin;
+  confidence: number;
+  importance: number;
+  status: Status;
+  created_at: string;
+  updated_at: string;
+  degree?: number; // 一覧のときだけ(つながりの数)
+};
+
+export type Item = Fact | Episode | Entity;
 
 export type Edge = {
   id: string;
@@ -52,8 +69,8 @@ export type Edge = {
   rationale: string | null;
   src_label: string | null;
   dst_label: string | null;
-  src_kind: ItemType | null;
-  dst_kind: ItemType | null;
+  src_kind: string | null; // ノードの kind(fact / episode / person など)
+  dst_kind: string | null;
   created_at: string;
 };
 
@@ -208,7 +225,7 @@ export const ACTION_LABEL: Record<string, string> = {
 export const EDGE_LABEL: Record<string, string> = {
   supersedes: "新しい版と古い版のつながり",
   precedes: "時間の順",
-  mentions: "出来事と、そこで出てきた事実",
+  mentions: "触れている(出来事 → 事実・もの、事実 → もの)",
   similar_to: "意味が近い",
 };
 
@@ -232,14 +249,30 @@ export function localTime(stamp: string | null | undefined): string {
   });
 }
 
+export const ENTITY_KIND_LABEL: Record<EntityKind, string> = {
+  person: "人物",
+  org: "組織",
+  place: "場所",
+  concept: "概念",
+  goal: "目標",
+};
+
 export function itemText(item: Item): string {
-  return "content" in item ? item.content : item.summary;
+  if ("content" in item) return item.content;
+  if ("summary" in item) return item.summary;
+  return item.label;
+}
+
+/** ノードの kind(グラフ・つながり)から、記憶の窓の種類へ */
+export function itemTypeOf(kind: string | null | undefined): ItemType {
+  if (kind === "fact" || kind === "episode") return kind;
+  return "entity";
 }
 
 // --- グラフ(段階2) ---
 export type GraphNode = {
   id: string;
-  kind: ItemType | string;
+  kind: string; // fact / episode / person / org / place / concept / goal
   label: string;
   origin: Origin;
   confidence: number;
@@ -253,6 +286,7 @@ export type GraphNode = {
   category: string | null;
   pinned: number | null;
   degree: number;
+  aliases: string[];
 };
 
 export type GraphEdge = {

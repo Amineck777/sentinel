@@ -8,7 +8,7 @@
 ## 一言で
 
 記憶づくりのたびに、LLM を呼ばずに分かる3種類の線(時間の順・出来事 → 事実・意味が近い)を張り、
-コアの `GET /v1/memory/graph` が点と線をまとめて返す。記憶の窓の「グラフ」タブが
+コアの `GET /v1/graph` が点と線をまとめて返す。記憶の窓の「グラフ」タブが
 Sigma.js(WebGL)で描き、ForceAtlas2(力学の配置)で関係の近いものを寄せる。
 
 ## 背景
@@ -39,7 +39,7 @@ Sigma.js(WebGL)で描き、ForceAtlas2(力学の配置)で関係の近いもの�
 
 ### グラフの API
 
-`GET /v1/memory/graph?status=active|all&limit=2000`
+`GET /v1/graph?status=active|all&limit=2000`
 
 - 点は重要度の高い順・新しい順に `limit` 件まで。種類・状態・確かさ・分類・固定・つながりの数を付ける
 - 線は、両端がどちらも返した点に入っているものだけ(はみ出した線で画面が壊れないように)
@@ -88,7 +88,7 @@ cd app; npm install
 意味が近い線は、埋め込みができたあとに張られる(起動から少しかかる)。
 
 ```powershell
-$g = Invoke-RestMethod -Uri "http://127.0.0.1:8765/v1/memory/graph" -Headers $h
+$g = Invoke-RestMethod -Uri "http://127.0.0.1:8765/v1/graph" -Headers $h
 ```
 ```powershell
 $g.edges | Group-Object type | Format-Table Name, Count

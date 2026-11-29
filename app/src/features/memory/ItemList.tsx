@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { StatusFilter } from "./MemoryApp";
 import {
   CATEGORY_LABEL,
+  ENTITY_KIND_LABEL,
   ORIGIN_LABEL,
   STATUS_LABEL,
   itemText,
@@ -13,6 +14,7 @@ import {
 /**
  * 記憶の一覧。大量の記憶を直すときはグラフより速いので、段階1はここから作る。
  * 絞り込み(文字)は画面の中だけで行う(数千件までなら十分速い)。
+ * 「人・もの」は段階3: 会話に出てきた人物・組織・場所・概念・目標(別名でも絞り込める)。
  */
 export function ItemList(props: {
   items: Item[];
@@ -27,7 +29,10 @@ export function ItemList(props: {
   const [query, setQuery] = useState("");
   const shown = useMemo(() => {
     const q = query.trim();
-    return q ? items.filter((i) => itemText(i).includes(q)) : items;
+    if (!q) return items;
+    return items.filter(
+      (i) => itemText(i).includes(q) || ("aliases" in i && i.aliases.some((a) => a.includes(q))),
+    );
   }, [items, query]);
 
   return (
@@ -42,6 +47,13 @@ export function ItemList(props: {
             onClick={() => props.onType("episode")}
           >
             出来事
+          </button>
+          <button
+            className={itemType === "entity" ? "on" : ""}
+            onClick={() => props.onType("entity")}
+            title="会話に出てきた人物・組織・場所・概念・目標"
+          >
+            人・もの
           </button>
         </div>
         <select
@@ -82,11 +94,22 @@ export function ItemList(props: {
                     </span>
                   ) : null}
                   {itemText(item)}
+                  {"aliases" in item && item.aliases.length > 0 && (
+                    <span className="mem-dim">(別名: {item.aliases.join("、")})</span>
+                  )}
                 </span>
                 <span className="mem-item__meta">
                   {"category" in item && (
                     <span className="mem-badge">
                       {CATEGORY_LABEL[item.category] ?? item.category}
+                    </span>
+                  )}
+                  {"aliases" in item && (
+                    <span className="mem-badge">{ENTITY_KIND_LABEL[item.kind] ?? item.kind}</span>
+                  )}
+                  {"aliases" in item && item.degree !== undefined && (
+                    <span className="mem-dim" title="つながっている記憶の数">
+                      {item.degree}本
                     </span>
                   )}
                   {item.origin && (
@@ -100,7 +123,7 @@ export function ItemList(props: {
                   <span className="mem-imp" title={`重要度 ${item.importance}`}>
                     <i style={{ width: `${Math.round(item.importance * 100)}%` }} />
                   </span>
-                  <time>{localTime("updated_at" in item ? item.updated_at : item.ended_at)}</time>
+                  <time>{localTime("ended_at" in item ? item.ended_at : item.updated_at)}</time>
                 </span>
               </button>
             </li>

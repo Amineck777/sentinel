@@ -1,7 +1,8 @@
 /**
  * 記憶のグラフの形と見た目(Sigma.js に渡す前の、描き方に関係ない部分)。
  *
- * - 点(ノード)の色 = 種類。推測は琥珀色、忘れた・古い版は灰色
+ * - 点(ノード)の色 = 種類(事実・出来事・人物・組織・場所・概念・目標)。推測は琥珀色、
+ *   忘れた・古い版は灰色
  * - 点の大きさ = 重要度 + つながりの数
  * - 線(エッジ)の色 = 関係の種類。意味が近い線は、近いほど濃い
  */
@@ -15,7 +16,7 @@ export type NodeAttrs = {
   size: number;
   color: string;
   label: string;
-  text: string; // 全文(検索用。label は長いと短くする)
+  text: string; // 全文と別名(検索用。label は長いと短くする)
   kind: string;
   status: string;
   origin: string;
@@ -26,6 +27,12 @@ export type EdgeAttrs = { size: number; color: string; type: string; relation: s
 export const KIND_COLOR: Record<string, string> = {
   fact: "#4cc2cf",
   episode: "#a58fd8",
+  // もの(段階3)。暗い背景で、事実・出来事とも互いとも見分けやすい色
+  person: "#f48fb1",
+  org: "#81c784",
+  place: "#64b5f6",
+  concept: "#ff8a65",
+  goal: "#fff176",
 };
 export const INFERRED_COLOR = "#d9a03f";
 export const INACTIVE_COLOR = "#4a5866";
@@ -38,11 +45,19 @@ export const RELATION_COLOR: Record<string, string> = {
 };
 
 /** 一覧と同じ名前(凡例と絞り込みに使う) */
-export const KIND_NAME: Record<string, string> = { fact: "事実", episode: "出来事" };
+export const KIND_NAME: Record<string, string> = {
+  fact: "事実",
+  episode: "出来事",
+  person: "人物",
+  org: "組織",
+  place: "場所",
+  concept: "概念",
+  goal: "目標",
+};
 export const RELATION_NAME: Record<string, string> = {
   supersedes: "版の置き換え",
   precedes: "時間の順",
-  mentions: "出来事 → 事実",
+  mentions: "触れている",
   similar_to: "意味が近い",
 };
 
@@ -69,7 +84,7 @@ export function buildGraph(data: GraphData): Graph<NodeAttrs, EdgeAttrs> {
       size: 3 + node.importance * 6 + Math.sqrt(node.degree) * 1.5,
       color: nodeColor(node),
       label: node.label.length > 40 ? node.label.slice(0, 39) + "…" : node.label,
-      text: node.label,
+      text: [node.label, ...(node.aliases ?? [])].join(" "),
       kind: node.kind,
       status: node.status,
       origin: node.origin,

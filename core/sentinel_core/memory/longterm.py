@@ -62,6 +62,17 @@ class NewFact:
     importance: float
     expires_at: str | None
     source_message_ids: list[str]
+    # この事実が述べている「もの」の名前(NewEntity.name か別名)。グラフで事実 → ものの線にする
+    about: list[str] = field(default_factory=list)
+
+
+@dataclass
+class NewEntity:
+    """会話に出てきた人物・組織・場所・概念・目標(記憶のグラフ 段階3)。"""
+
+    name: str
+    kind: str  # graph.ENTITY_KINDS のどれか
+    aliases: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -78,6 +89,7 @@ class Extraction:
     episode: NewEpisode | None
     facts: list[NewFact] = field(default_factory=list)
     corrections: list[Correction] = field(default_factory=list)
+    entities: list[NewEntity] = field(default_factory=list)
 
 
 @dataclass
@@ -232,11 +244,12 @@ class LongTermStore:
     ) -> dict[str, int]:
         """1回分の結果と、その記録(memory_jobs)を1トランザクションで書く。件数を返す。"""
         now = now_iso()
-        counts = {"episodes": 0, "facts": 0, "corrections": 0}
+        counts = {"episodes": 0, "facts": 0, "corrections": 0, "entities": 0}
         # 1回の記憶づくりで変えたものは、まとめて取り消せる1つの操作にする
         batch = graph.Batch("extractor", f"記憶づくり({model or '不明なモデル'})")
-        # この会話に出てきた事実(新しく覚えた・再確認した・訂正した)。出来事とつなぐ
-        mentioned: list[str] = []
+        # この会話に出てきた事実(新しく覚えた・再確認した・訂正した)。出来事とつなぐ。
+        # (事実の ID, 文, 述べている「もの」の名前)。文と名前は、事実 → ものの線に使う
+        mentioned: list[tuple[str, str, list[str]]] = []
         with self._tx() as c:
             eid: str | None = None
             if result.episode is not None:
@@ -262,22 +275,24 @@ class LongTermStore:
                             "UPDATE facts SET confidence=?, updated_at=? WHERE id=?",
                             (max(same[2], fact.confidence), now, same[0]),
                         )
-                    mentioned.append(same[0])
+                    mentioned.append((same[0], same[1], fact.about))
                     continue
                 fid = self._insert_fact(c, batch, fact, character_id, model, now)
-                mentioned.append(fid)
+                mentioned.append((fid, fact.content, fact.about))
                 known.append((fid, fact.content, fact.confidence))  # 同じ回の中の重複も防ぐ
                 counts["facts"] += 1
             for corr in result.corrections:
                 changed = self._apply_correction(c, batch, corr, character_id, model, now, messages)
                 if changed is not None:
                     counts["corrections"] += 1
-                    mentioned.append(changed)
+                    mentioned.append((changed, corr.new_content or "", []))
             # 記憶のグラフの線(段階2): 出来事の時間の順と、出来事 → 出てきた事実
             if eid is not None:
                 graph.link_precedes(c, batch, eid)
-                for fid in dict.fromkeys(mentioned):  # 重複を除き、順は保つ
+                for fid in dict.fromkeys(m[0] for m in mentioned):  # 重複を除き、順は保つ
                     graph.link_mentions(c, batch, eid, fid)
+            # 段階3: 出てきた人物・概念など(名寄せして足す)と、出来事・事実からの線
+            counts["entities"] = self._save_entities(c, batch, eid, result.entities, mentioned)
             c.execute(
                 "INSERT INTO memory_jobs(id,session_id,character_id,from_rowid,to_rowid,status,"
                 "model,n_episodes,n_facts,n_corrections,started_at,duration_ms) "
@@ -297,6 +312,42 @@ class LongTermStore:
                 ),
             )
         return counts
+
+    @staticmethod
+    def _save_entities(
+        c: sqlite3.Connection,
+        batch: graph.Batch,
+        eid: str | None,
+        entities: list[NewEntity],
+        mentioned: list[tuple[str, str, list[str]]],
+    ) -> int:
+        """ものを名寄せして足し、出来事 → もの、事実 → もの の線を張る。新しく作った数を返す。
+
+        事実 → ものは、LLM が about に挙げた名前か、事実の文にその名前(別名)が入っているとき。
+        文で探すのはこの会話で出てきたものだけ(短い名前が無関係な事実に当たりすぎないように)。
+        """
+        if not entities:
+            return 0
+        index = graph.entity_index(c)
+        created = 0
+        here: dict[str, str] = {}  # 名前の鍵 → この会話のものの ID
+        for ent in entities:
+            nid, new = graph.upsert_entity(c, batch, ent.kind, ent.name, ent.aliases, index)
+            created += new
+            for n in [ent.name, *ent.aliases]:
+                for k in graph.name_keys(n, ent.kind):
+                    here.setdefault(k, nid)
+            if eid is not None:
+                graph.link_mentions(c, batch, eid, nid, "この会話で出てきた")
+        for fid, text, about in mentioned:
+            plain = graph.name_keys(text, "")  # 文を名前と同じ形(全角半角・空白)にそろえる
+            body = next(iter(plain), "")
+            targets = {here[k] for a in about for k in graph.name_keys(a, "person") if k in here}
+            # 2文字以上の名前だけ、文の中に入っているかで探す(1文字だと当たりすぎる)
+            targets |= {nid for k, nid in here.items() if len(k) >= 2 and k in body}
+            for nid in targets:
+                graph.link_mentions(c, batch, fid, nid, "この事実が触れている")
+        return created
 
     def record_job(
         self,
@@ -492,6 +543,17 @@ class LongTermStore:
                 (limit,),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def known_entity_names(self, limit: int = 40) -> list[str]:
+        """記憶づくりに見せる「すでに知っているもの」の名前(よく出る順)。忘れたものは見せない。"""
+        kinds = ",".join(f"'{k}'" for k in graph.ENTITY_KINDS)
+        with self._tx() as c:
+            rows = c.execute(
+                f"SELECT label FROM mem_nodes WHERE kind IN ({kinds}) AND status='active' "
+                "ORDER BY importance DESC, updated_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [str(r[0]) for r in rows]
 
     def list_facts(self, include_inactive: bool = False) -> list[dict[str, Any]]:
         """画面・確認用の一覧(新しい順)。"""
