@@ -80,6 +80,14 @@ DEFAULTS: dict[str, Any] = {
         "embed_keep_alive": "1h",
         # 意味の検索で拾う、コサイン距離の上限(0 = 同じ意味。大きいほど遠い記憶まで拾う)
         "recall_max_distance": 0.55,
+        # 関係をたどって思い出す(記憶のグラフ 段階4)。検索で見つかった記憶から関係の線を1段たどり、
+        # その先の記憶も最大 recall_related_max 件入れる。点(いちばん良い検索結果を 1 とする)が
+        # recall_related_min_score より低いものは入れない。recall_inferred_weight は、AI の推測の線
+        # (まだ確かめていない)の効き(確かめた線は 1)
+        "recall_follow_relations": True,
+        "recall_related_max": 3,
+        "recall_related_min_score": 0.25,
+        "recall_inferred_weight": 0.5,
         # 新しい事実と既存の事実の距離がこれ以下なら、同じ事実の言い換えとして1つにまとめる。
         # 0 ならまとめない
         "dedup_max_distance": 0.08,

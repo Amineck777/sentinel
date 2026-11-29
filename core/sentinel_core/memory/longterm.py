@@ -21,7 +21,7 @@ import re
 import sqlite3
 import uuid
 from array import array
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -111,6 +111,19 @@ class MemoryHit:
     item_id: str
     text: str
     score: float  # キーワード検索は bm25、意味の検索はコサイン距離(0 = 同じ向き、2 = 逆向き)
+
+
+@dataclass
+class Link:
+    """記憶から出ている線1本と、その先の記憶(思い出すときに関係をたどるのに使う)。"""
+
+    edge_id: str
+    type: str  # mentions / similar_to / causes など
+    origin: str  # extracted / inferred / confirmed など
+    confidence: float
+    other_id: str
+    other_kind: str  # fact / episode / person など
+    other_character_id: str | None
 
 
 def _new_id() -> str:
@@ -585,7 +598,8 @@ class LongTermStore:
 
         記憶は原文から作る二次記録なので、記憶づくりの指示文を直したときなどに、
         これで消してから作り直せる(ADR 0105・0116)。消した件数を返す。
-        注意: 画面で直した事実や固定枠の指定、記憶のグラフ(ノード・関係・変更の記録)も消える。
+        注意: 画面で直した事実や固定枠の指定、記憶のグラフ(ノード・関係・変更の記録)、
+        参照履歴の道すじも消える(返答の観測ログ自体は残る)。
         完全に削除した印(mem_deletions)は残す(原文がもう無いので、作り直しても戻らない)。
         """
         out: dict[str, int] = {}
@@ -599,6 +613,7 @@ class LongTermStore:
             "mem_edges",
             "mem_aliases",
             "mem_revisions",
+            "recall_traces",  # 参照履歴(消した記憶の ID しか指さなくなるため)
         )
         with self._tx() as c:
             for table in tables:
@@ -614,11 +629,13 @@ class LongTermStore:
         return [dict(r) for r in rows]
 
     def get_items(self, keys: Sequence[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any]]:
-        """(種類, ID) の一覧から、出来事・事実の行を読む(思い出すときの並べ替え・表示に使う)。"""
+        """(種類, ID) の一覧から、出来事・事実・ものの行を読む(思い出すときの並べ替え・表示用)。"""
         out: dict[tuple[str, str], dict[str, Any]] = {}
+        tables = {"fact": "facts", "episode": "episodes", "entity": "mem_nodes"}
         with self._tx() as c:
             for item_type, item_id in keys:
-                table = "facts" if item_type == "fact" else "episodes"
+                # entity(人物・目標など)は、関係をたどって思い出したときだけ来る(段階4)
+                table = tables[item_type]
                 row = c.execute(f"SELECT * FROM {table} WHERE id=?", (item_id,)).fetchone()
                 if row is not None:
                     out[(item_type, item_id)] = dict(row)
@@ -633,6 +650,54 @@ class LongTermStore:
                 (character_id, limit),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    # --- 関係をたどる(記憶のグラフ 段階4) ---
+    def links(self, node_ids: Collection[str]) -> dict[str, list[Link]]:
+        """記憶ごとの、使っている線と、その先の使っている記憶(向きは問わない)。
+
+        却下した線・忘れた記憶・古い版は入れない(思い出すときに通らない)。
+        """
+        out: dict[str, list[Link]] = {i: [] for i in node_ids}
+        if not out:
+            return out
+        marks = ",".join("?" * len(out))
+        ids = list(out)
+        with self._tx() as c:
+            rows = c.execute(
+                "SELECT e.id, e.src, e.dst, e.type, e.origin, e.confidence, "
+                "n.id AS other, n.kind, n.character_id FROM mem_edges e "
+                "JOIN mem_nodes n ON n.id = CASE WHEN e.src IN "
+                f"({marks}) THEN e.dst ELSE e.src END "
+                f"WHERE (e.src IN ({marks}) OR e.dst IN ({marks})) "
+                "AND e.status='active' AND n.status='active'",
+                ids * 3,
+            ).fetchall()
+        for r in rows:
+            # 両端とも node_ids に入っている線は、両方の記憶から見えるようにする
+            for me in {r["src"], r["dst"]} & out.keys():
+                other = r["dst"] if me == r["src"] else r["src"]
+                kind = r["kind"] if other == r["other"] else self._kind_of(other)
+                if kind is None:
+                    continue
+                out[me].append(
+                    Link(
+                        edge_id=r["id"],
+                        type=r["type"],
+                        origin=r["origin"],
+                        confidence=float(r["confidence"]),
+                        other_id=other,
+                        other_kind=kind,
+                        other_character_id=r["character_id"] if other == r["other"] else None,
+                    )
+                )
+        return out
+
+    def _kind_of(self, node_id: str) -> str | None:
+        with self._tx() as c:
+            row = c.execute(
+                "SELECT kind FROM mem_nodes WHERE id=? AND status='active'", (node_id,)
+            ).fetchone()
+        return None if row is None else str(row[0])
 
     # --- 意味の検索(埋め込み) ---
     def missing_embeddings(self, model: str, limit: int = 64) -> list[tuple[str, str, str]]:

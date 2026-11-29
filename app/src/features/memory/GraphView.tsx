@@ -28,6 +28,8 @@ import { call, itemTypeOf, type GraphData, type ItemType } from "./memoryApi";
  *   計算は Web Worker(別スレッド)で行い、画面を固めない。数秒で止める
  * - 全体(Global)と、選んだ記憶のまわり(Local、深さ1〜3)を切り替えられる
  * - 点の上にマウスを置くとまわりだけ濃くなり、選ぶと右に詳細が出る(一覧と同じ詳細)
+ * - 段階4: highlight を渡すと、その点と線だけを光らせる(参照履歴で、返答に使った記憶と
+ *   たどった道すじを見せる)
  */
 
 type Mode = "global" | "local";
@@ -38,14 +40,21 @@ const NODE_LIMIT = 2000;
 const layoutMs = (n: number) => Math.min(6000, 1500 + n * 4);
 const DIM_NODE = "#1f2a34";
 const DIM_EDGE = "#18222b";
+/** 光らせる道すじの線の色(参照履歴) */
+const TRAIL_EDGE = "#7fe3ee";
+
+/** 光らせる点と線(参照履歴で、返答に使った記憶と通った線) */
+export type Highlight = { nodes: Set<string>; edges: Set<string> };
 
 export function GraphView(props: {
   core: CoreInfo;
   version: number;
   selected: string | null;
   onSelect: (id: string | null, kind: ItemType | null) => void;
+  highlight?: Highlight | null;
 }) {
   const { core, version, selected, onSelect } = props;
+  const highlight = props.highlight ?? null;
   const [status, setStatus] = useState<"active" | "all">("active");
   const [data, setData] = useState<GraphData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -78,6 +87,7 @@ export function GraphView(props: {
     visible: null as Set<string> | null, // 局所グラフで見せる点(null なら全部)
     focus: null as Set<string> | null, // 濃く描く点(選んだ点・マウスの下の点とその隣)
     matches: null as Set<string> | null, // 検索に合う点
+    trailEdges: null as Set<string> | null, // 光らせる線(参照履歴の道すじ。null なら線は点で決める)
     selected: null as string | null,
   });
 
@@ -127,7 +137,12 @@ export function GraphView(props: {
         ? neighborhood(g, selected, depth, (e, other) => edgeOk(e) && nodeOk(other))
         : null;
     const focusId = hoveredRef.current ?? selected;
-    if (focusId && g.hasNode(focusId)) {
+    v.trailEdges = null;
+    if (highlight && !hoveredRef.current) {
+      // 参照履歴: マウスを置いていない間は、返答に使った記憶と道すじだけを濃くする
+      v.focus = highlight.nodes;
+      v.trailEdges = highlight.edges;
+    } else if (focusId && g.hasNode(focusId)) {
       const f = new Set([focusId]);
       g.forEachEdge(focusId, (e, _a, src, dst) => {
         const other = src === focusId ? dst : src;
@@ -141,7 +156,7 @@ export function GraphView(props: {
     const q = query.trim().toLowerCase();
     v.matches = q ? new Set(g.filterNodes((_id, a) => a.text.toLowerCase().includes(q))) : null;
     sigmaRef.current?.refresh();
-  }, [mode, selected, depth, query]);
+  }, [mode, selected, depth, query, highlight]);
 
   // グラフと描画を作る(データが変わったときだけ)
   useEffect(() => {
@@ -165,6 +180,8 @@ export function GraphView(props: {
     try {
       renderer = new Sigma<NodeAttrs, EdgeAttrs>(g, container, {
         renderEdgeLabels: false,
+        // 狭い窓の参照履歴ではグラフを隠す(幅 0)。そのときも作っておき、広げたら描く
+        allowInvalidContainer: true,
         labelColor: { color: "#d8e2ec" },
         labelFont: "-apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif",
         labelSize: 12,
@@ -192,6 +209,12 @@ export function GraphView(props: {
             !v.kinds.has(g.getNodeAttribute(id, "kind")) || (v.visible && !v.visible.has(id));
           if (!v.relations.has(attrs.relation) || hiddenEnd(src) || hiddenEnd(dst)) {
             return { ...attrs, hidden: true };
+          }
+          if (v.trailEdges) {
+            // 道すじの線だけを太く明るく。ほかの線は、光っている点どうしでも暗くする
+            return v.trailEdges.has(edge)
+              ? { ...attrs, color: TRAIL_EDGE, size: attrs.size + 1.5, zIndex: 2 }
+              : { ...attrs, color: DIM_EDGE, zIndex: 0 };
           }
           if (v.focus && !(v.focus.has(src) && v.focus.has(dst))) {
             return { ...attrs, color: DIM_EDGE };
@@ -277,8 +300,26 @@ export function GraphView(props: {
     const camera = renderer.getCamera();
     const target = mode === "local" && selected ? renderer.getNodeDisplayData(selected) : null;
     if (target) camera.animate({ x: target.x, y: target.y, ratio: 0.6 }, { duration: 300 });
-    else camera.animatedReset({ duration: 300 });
-  }, [mode, depth, selected]);
+    else if (!highlight) camera.animatedReset({ duration: 300 });
+  }, [mode, depth, selected, highlight]);
+
+  // 参照履歴: 光らせる点が見える位置へ寄る。配置が動いて止まったときも寄り直す
+  useEffect(() => {
+    const renderer = sigmaRef.current;
+    if (!renderer || !highlight || (mode === "local" && selected)) return;
+    const points = [...highlight.nodes]
+      .map((id) => renderer.getNodeDisplayData(id))
+      .filter((p): p is NonNullable<typeof p> => !!p);
+    if (points.length === 0) return;
+    const cx = points.reduce((a, p) => a + p.x, 0) / points.length;
+    const cy = points.reduce((a, p) => a + p.y, 0) / points.length;
+    // 点の広がりに合わせて拡大する(1 = 全体、小さいほど拡大)
+    const spread = Math.max(...points.map((p) => Math.hypot(p.x - cx, p.y - cy)));
+    const ratio = Math.min(1, Math.max(0.25, spread * 2.6));
+    renderer.getCamera().animate({ x: cx, y: cy, ratio }, { duration: 400 });
+    // selected は上の effect が見る。ここでは寄る先を決め直すだけ
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [highlight, layoutRunning, data]);
 
   const shown = useMemo(() => {
     if (!data) return 0;

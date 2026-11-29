@@ -75,7 +75,7 @@ async def recall(request: Request, q: str = "", character_id: str | None = None)
     # 汎用モード(キャラなし)では事実だけ(チャットと同じ条件)
     has_pack = state.characters.get(cid) is not None if cid else False
     result = await state.recall.recall(q or None, cid, include_episodes=has_pack)
-    return {"block": result.block, "ids": result.ids, "debug": result.debug}
+    return {"block": result.block, "ids": result.ids, "debug": result.debug, "trace": result.trace}
 
 
 @router.post("/memory/extract")

@@ -153,6 +153,10 @@ def create_app(
         recall_tokens=int(mem_cfg["recall_tokens"]),
         max_distance=float(mem_cfg["recall_max_distance"]),
         timeout_sec=float(mem_cfg["embed_timeout_sec"]),
+        follow_relations=bool(mem_cfg["recall_follow_relations"]),
+        related_max=int(mem_cfg["recall_related_max"]),
+        related_min_score=float(mem_cfg["recall_related_min_score"]),
+        inferred_weight=float(mem_cfg["recall_inferred_weight"]),
     )
     app.state.memory = MemoryScheduler(
         app.state.longterm,

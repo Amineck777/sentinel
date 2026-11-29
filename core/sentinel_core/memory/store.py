@@ -13,6 +13,7 @@ import json
 import sqlite3
 import time
 import uuid
+from collections.abc import Sequence
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -271,7 +272,32 @@ _V9 = """
 ALTER TABLE mem_nodes ADD COLUMN inferred_model TEXT
 """
 
-MIGRATIONS: list[str] = [_V1, _V2, _V3, _V4, _V5, _V6, _V7, _V8, _V9]
+# 版10: 記憶のグラフの段階4。返答ごとに「どの記憶を、なぜ思い出したか」を残す(参照履歴)。
+# - turn_logs.query_message_id: 思い出す手がかりにしたマスターの発言(挨拶なら NULL)
+# - recall_traces: system に入れた記憶1件につき1行。slot は入った枠
+#   (fixed = 固定枠 / search = 話題の検索 / related = 関係をたどって)。
+#   related のときは、どの記憶(seed_id)から、どの線(edge_ids)を通ったか。
+#   同じ人・ものを経由したときは、その「もの」を via_id に残す。
+#   中身の文は持たない(ID だけ)。完全に削除した記憶の行は消す
+_V10 = """
+ALTER TABLE turn_logs ADD COLUMN query_message_id TEXT;
+CREATE TABLE IF NOT EXISTS recall_traces (
+  turn_id TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  item_type TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  slot TEXT NOT NULL,
+  score REAL,
+  seed_id TEXT,
+  via_id TEXT,
+  edge_type TEXT,
+  edge_ids TEXT NOT NULL DEFAULT '[]',
+  PRIMARY KEY (turn_id, position)
+);
+CREATE INDEX IF NOT EXISTS idx_recall_traces_item ON recall_traces(item_id)
+"""
+
+MIGRATIONS: list[str] = [_V1, _V2, _V3, _V4, _V5, _V6, _V7, _V8, _V9, _V10]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 
@@ -498,15 +524,20 @@ class Store:
         prompt_tokens: int | None,
         completion_tokens: int | None,
         error: str | None,
+        query_message_id: str | None = None,
+        traces: Sequence[dict[str, Any]] = (),
     ) -> str:
-        """返答1回分の観測を記録する(項目の意味は版4の turn_logs を参照)。"""
+        """返答1回分の観測を記録する(項目の意味は版4の turn_logs と版10の recall_traces)。
+
+        traces は思い出した記憶ごとの「なぜ入れたか」(memory/recall.py の RecallResult.trace)。
+        """
         lid = _new_id()
         with closing(self._connect()) as c, c:
             c.execute(
                 "INSERT INTO turn_logs(id,session_id,message_id,character_id,model,persona_hash,"
                 "prompt_version,recalled_ids,started_at,first_token_ms,total_ms,"
-                "prompt_tokens_est,prompt_tokens,completion_tokens,error) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "prompt_tokens_est,prompt_tokens,completion_tokens,error,query_message_id) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     lid,
                     session_id,
@@ -523,8 +554,26 @@ class Store:
                     prompt_tokens,
                     completion_tokens,
                     error,
+                    query_message_id,
                 ),
             )
+            for pos, t in enumerate(traces):
+                c.execute(
+                    "INSERT INTO recall_traces(turn_id,position,item_type,item_id,slot,score,"
+                    "seed_id,via_id,edge_type,edge_ids) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        lid,
+                        pos,
+                        t["item_type"],
+                        t["item_id"],
+                        t["slot"],
+                        t.get("score"),
+                        t.get("seed_id"),
+                        t.get("via_id"),
+                        t.get("edge_type"),
+                        json.dumps(list(t.get("edge_ids") or [])),
+                    ),
+                )
         return lid
 
     def turn_logs(self, session_id: str) -> list[dict[str, Any]]:

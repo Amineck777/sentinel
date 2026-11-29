@@ -22,7 +22,7 @@ from sentinel_core.events import EventHub
 from sentinel_core.expression import TurnExpression
 from sentinel_core.llm.client import LLMClient, LLMUnavailableError
 from sentinel_core.memory.budget import estimate_message_tokens
-from sentinel_core.memory.recall import Recaller
+from sentinel_core.memory.recall import Recaller, RecallResult
 from sentinel_core.memory.scheduler import MemoryScheduler
 from sentinel_core.memory.store import Store, now_iso
 from sentinel_core.tts.service import SpeechService
@@ -175,7 +175,9 @@ class ChatService:
         # 短期記憶: 直近の会話を、トークン数の上限まで新しい順に(memory/store.py)
         history = self._store.recent_history_rows(session_id, self._short_term_tokens)
         # 長期記憶: 今の一言に合う記憶を思い出し、人格の文の後ろに足す(ADR 0116 論点4)
-        system, recalled_ids = await self._with_memory(persona, history, cue, pack is not None)
+        system, recalled, query_id = await self._with_memory(
+            persona, history, cue, pack is not None
+        )
         if system is not None:
             messages.append({"role": "system", "content": system})
         messages += [{"role": m["role"], "content": m["content"]} for m in history]
@@ -243,7 +245,8 @@ class ChatService:
             character_id=character_id,
             model=model,
             persona=persona,
-            recalled_ids=recalled_ids,
+            recalled=recalled,
+            query_message_id=query_id,
             messages=messages,
             started_at=started_at,
             first_token_ms=first_token_ms,
@@ -262,8 +265,10 @@ class ChatService:
         history: list[dict[str, str]],
         cue: str | None,
         has_pack: bool,
-    ) -> tuple[str | None, list[str]]:
-        """人格の文に、思い出した記憶を足す。(system の文, 入れた記憶の ID)。
+    ) -> tuple[str | None, RecallResult | None, str | None]:
+        """人格の文に、思い出した記憶を足す。(system の文, 思い出した結果, 手がかりの発言 ID)。
+
+        思い出した結果(入れた記憶の ID と、なぜ入れたか)は観測ログと参照履歴に残す。
 
         - system を送らないモード(model モード)では足さない。送ると Modelfile の人格が消えるため
         - 探す言葉は、マスターの最後の発言。挨拶(cue あり)のときは探さず、最近の出来事だけ
@@ -271,10 +276,12 @@ class ChatService:
         - 思い出すのに失敗しても会話は止めない(記憶なしで返答する)
         """
         if persona is None or self._recall is None:
-            return persona, []
-        query = None
+            return persona, None, None
+        last_user = None
         if cue is None:
-            query = next((m["content"] for m in reversed(history) if m["role"] == "user"), None)
+            last_user = next((m for m in reversed(history) if m["role"] == "user"), None)
+        query = last_user["content"] if last_user else None
+        query_id = last_user["id"] if last_user else None
         try:
             result = await self._recall.recall(
                 query,
@@ -284,10 +291,10 @@ class ChatService:
             )
         except Exception:
             log.exception("記憶を思い出せませんでした(記憶なしで返答します)")
-            return persona, []
+            return persona, None, query_id
         if result.block is None:
-            return persona, []
-        return persona + "\n\n" + result.block, result.ids
+            return persona, None, query_id
+        return persona + "\n\n" + result.block, result, query_id
 
     def _log_turn(
         self,
@@ -297,7 +304,8 @@ class ChatService:
         character_id: str | None,
         model: str,
         persona: str | None,
-        recalled_ids: list[str],
+        recalled: RecallResult | None,
+        query_message_id: str | None,
         messages: list[dict[str, str]],
         started_at: str,
         first_token_ms: int | None,
@@ -317,7 +325,10 @@ class ChatService:
                 # 指紋は人格の文だけで取る(記憶の部分は毎ターン変わるので含めない)
                 persona_hash=persona_hash(persona),
                 prompt_version=PROMPT_VERSION,
-                recalled_ids=recalled_ids,  # 思い出して system に入れた記憶の ID
+                recalled_ids=recalled.ids if recalled else [],  # system に入れた記憶の ID
+                # なぜ入れたか(枠・種・通った線)。記憶の窓の「参照履歴」で見せる
+                traces=recalled.trace if recalled else (),
+                query_message_id=query_message_id,
                 started_at=started_at,
                 first_token_ms=first_token_ms,
                 total_ms=total_ms,

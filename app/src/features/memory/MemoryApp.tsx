@@ -6,14 +6,16 @@ import { GraphView } from "./GraphView";
 import { ItemList } from "./ItemList";
 import { call, post, type Done, type Item, type ItemType } from "./memoryApi";
 import { ProblemsView } from "./ProblemsView";
+import { TraceView } from "./TraceView";
 
 /**
  * 記憶の窓(memory.html)。チャット窓の上の帯の「記憶」ボタンで開く別窓。
  * 記憶のグラフ化 設計書 v0.1 の段階1: 一覧・編集・忘れる・完全に削除・元に戻す・不具合の記録。
  * 段階2: グラフ(記憶を点、関係を線で描く)。一覧とグラフは「選んでいる記憶」を共有する。
  * 段階3: 人物・組織・場所・概念・目標(もの)。一覧の「人・もの」とグラフに出る。
+ * 段階4: 参照履歴(返答ごとに、何を・なぜ思い出したか。グラフで道すじを光らせる)。
  */
-type Tab = "list" | "graph" | "changes" | "problems";
+type Tab = "list" | "graph" | "traces" | "changes" | "problems";
 export type StatusFilter = "active" | "forgotten" | "superseded" | "all";
 
 /** 直したあとに下に出す知らせ。batch があれば「元に戻す」を押せる */
@@ -112,6 +114,9 @@ export function MemoryApp() {
           <TabButton current={tab} value="graph" onPick={setTab}>
             グラフ
           </TabButton>
+          <TabButton current={tab} value="traces" onPick={setTab}>
+            参照履歴
+          </TabButton>
           <TabButton current={tab} value="changes" onPick={setTab}>
             変更の記録
           </TabButton>
@@ -159,6 +164,17 @@ export function MemoryApp() {
             />
           )}
         </div>
+      )}
+      {tab === "traces" && (
+        <TraceView
+          core={core}
+          version={version}
+          onOpen={(id, kind) => {
+            // 詳しく見る: グラフのタブで、その記憶の詳細を開く
+            setTab("graph");
+            pick(id, kind);
+          }}
+        />
       )}
       {tab === "changes" && <ChangesView core={core} version={version} onUndo={undo} />}
       {tab === "problems" && <ProblemsView core={core} />}
