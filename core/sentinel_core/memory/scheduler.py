@@ -7,6 +7,9 @@ GPU(8GB)はチャットの生成と記憶づくりを同時にこなせない。
 - アプリ終了時にも、時間を区切って処理を試みる
 
 途中で止めても半端な記憶は残らない。結果は最後に1トランザクションで書くため(longterm.py)。
+
+記憶を作ったあと、意味の検索用の埋め込みも作る(PR3)。埋め込みは CPU で作るので GPU は使わない。
+埋め込みを作るときに、意味がほぼ同じ事実(言い換えの重複)を1つにまとめる。
 """
 
 from __future__ import annotations
@@ -20,11 +23,21 @@ from collections.abc import Callable
 from sentinel_core.character.registry import CharacterRegistry
 from sentinel_core.llm.client import LLMClient, LLMUnavailableError
 from sentinel_core.memory.budget import estimate_message_tokens
+from sentinel_core.memory.embedder import Embedder, EmbedError
 from sentinel_core.memory.extractor import ExtractionError, extract
 from sentinel_core.memory.longterm import LongTermStore, PendingMessage
 from sentinel_core.memory.store import now_iso
 
 log = logging.getLogger("sentinel.memory")
+
+
+def _zero() -> dict[str, int]:
+    """記憶づくり1回分の件数(すべて 0)。
+
+    embedded は埋め込みを作った数、merged は意味が同じとしてまとめた事実の数。
+    """
+    return {"episodes": 0, "facts": 0, "corrections": 0, "failed": 0, "embedded": 0, "merged": 0}
+
 
 # 同じ範囲で何回失敗したら諦めて先へ進むか(壊れた出力が続くと、毎回やり直して GPU を使い続けるため)
 MAX_FAILURES = 3
@@ -43,6 +56,9 @@ class MemoryScheduler:
         chunk_tokens: int = 2500,
         is_busy: Callable[[], bool] = lambda: False,
         chat_model: Callable[[], str | None] = lambda: None,
+        embedder: Embedder | None = None,
+        dedup_max_distance: float = 0.08,
+        embed_timeout_sec: float = 30,
     ) -> None:
         self._lt = longterm
         self._llm = llm
@@ -60,6 +76,14 @@ class MemoryScheduler:
         #   もう入っていないことがある(入っていないと 404 で全部止まる)
         # None なら設定の llm.chat_model
         self._chat_model = chat_model
+        # 意味の検索用の埋め込みを作るもの。None なら作らない(キーワード検索だけになる)
+        self._embedder = embedder
+        # 新しい事実と、すでにある事実の距離がこれ以下なら「同じ事実の言い換え」とみなしてまとめる。
+        # 大きくすると別の事実までまとめてしまう(「猫を飼っている」と「犬を飼っている」など)。
+        # 別の事実を消すより重複が残る方がまし(重複は記憶の画面で消せる)なので、小さめにしてある
+        self._dedup_max_distance = dedup_max_distance
+        # 埋め込みを作る1回の上限(秒)。最初の1回はモデルを読み込むので長めに待つ
+        self._embed_timeout = embed_timeout_sec
         self._timer: asyncio.Task[None] | None = None  # 区切りを待つタイマー
         self._job: asyncio.Task[dict[str, int]] | None = None  # 動いている記憶づくり
         self._lock = asyncio.Lock()  # 記憶づくりは同時に1つだけ
@@ -98,7 +122,7 @@ class MemoryScheduler:
         チャットの生成中なら何もしない(返答が終われば on_turn_finished でまた予約される)。
         """
         if self._is_busy():
-            return {"episodes": 0, "facts": 0, "corrections": 0, "failed": 0}
+            return _zero()
         async with self._lock:
             self._job = asyncio.get_running_loop().create_task(self._run_all())
             try:
@@ -108,12 +132,12 @@ class MemoryScheduler:
                 current = asyncio.current_task()
                 if current is not None and current.cancelling():
                     raise  # 呼び出し元自身が止められたときは、そのまま伝える
-                return {"episodes": 0, "facts": 0, "corrections": 0, "failed": 0}
+                return _zero()
             finally:
                 self._job = None
 
     async def _run_all(self) -> dict[str, int]:
-        total = {"episodes": 0, "facts": 0, "corrections": 0, "failed": 0}
+        total = _zero()
         for session_id, character_id in self._lt.sessions_with_pending():
             try:
                 counts = await self._run_session(session_id, character_id)
@@ -124,7 +148,49 @@ class MemoryScheduler:
                 break
             for k, v in counts.items():
                 total[k] += v
+        # 記憶にし終えたら(何も無くても。前の版で作った記憶にも)、埋め込みを作る
+        total["embedded"], total["merged"] = await self.index_embeddings()
         return total
+
+    async def index_embeddings(self) -> tuple[int, int]:
+        """埋め込みがまだ無い記憶に埋め込みを作る。(作った数, まとめた重複の数) を返す。
+
+        失敗しても(埋め込みモデルが無いなど)記憶づくりは失敗にしない。次の機会にまた試す。
+        """
+        if self._embedder is None:
+            return 0, 0
+        model = self._embedder.model
+        made = merged = 0
+        while True:
+            items = self._lt.missing_embeddings(model, limit=16)
+            if not items:
+                break
+            try:
+                vectors = await self._embedder.embed(
+                    [text for _, _, text in items], timeout=self._embed_timeout
+                )
+            except EmbedError as e:
+                log.warning("埋め込みを作れませんでした(キーワード検索だけで続けます): %s", e)
+                break
+            for (item_type, item_id, _), vec in zip(items, vectors, strict=True):
+                if item_type == "fact" and self._dedup_max_distance > 0:
+                    # 古い順に処理するので、すでに埋め込みのある事実 = 先にあった事実と比べる
+                    near = self._lt.search_vector(
+                        vec,
+                        model,
+                        None,
+                        limit=1,
+                        max_distance=self._dedup_max_distance,
+                        episodes=False,
+                    )
+                    if near and near[0].item_id != item_id:
+                        self._lt.merge_duplicate(item_id, near[0].item_id)
+                        log.info("同じ意味の事実をまとめました: %s → %s", item_id, near[0].item_id)
+                        merged += 1
+                        continue  # まとめた方は思い出さないので、埋め込みも要らない
+                self._lt.save_embedding(item_type, item_id, model, vec)
+                made += 1
+        return made, merged
 
     async def _run_session(self, session_id: str, character_id: str | None) -> dict[str, int]:
         total = {"episodes": 0, "facts": 0, "corrections": 0, "failed": 0}

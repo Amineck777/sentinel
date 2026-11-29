@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import time
 from collections.abc import Coroutine
 from datetime import datetime
@@ -21,9 +22,12 @@ from sentinel_core.events import EventHub
 from sentinel_core.expression import TurnExpression
 from sentinel_core.llm.client import LLMClient, LLMUnavailableError
 from sentinel_core.memory.budget import estimate_message_tokens
+from sentinel_core.memory.recall import Recaller
 from sentinel_core.memory.scheduler import MemoryScheduler
 from sentinel_core.memory.store import Store, now_iso
 from sentinel_core.tts.service import SpeechService
+
+log = logging.getLogger("sentinel.chat")
 
 
 def _part_of_day(hour: int) -> str:
@@ -78,10 +82,13 @@ class ChatService:
         self._session_locks: dict[str, asyncio.Lock] = {}
         # 長期記憶づくりの予約係(app.py が後から attach_memory でつなぐ)。None なら作らない
         self._memory: MemoryScheduler | None = None
+        # 長期記憶を思い出す係(memory/recall.py)。None なら思い出さない(短期記憶だけ)
+        self._recall: Recaller | None = None
 
-    def attach_memory(self, scheduler: MemoryScheduler) -> None:
+    def attach_memory(self, scheduler: MemoryScheduler, recaller: Recaller | None = None) -> None:
         """記憶づくりの予約係をつなぐ(予約係もこのクラスの「生成中か」を参照するので、後から渡す)。"""
         self._memory = scheduler
+        self._recall = recaller
 
     def is_generating(self) -> bool:
         """どこかのセッションで返答を生成中か。生成中は GPU を記憶づくりに使わせない。"""
@@ -158,20 +165,23 @@ class ChatService:
     async def _generate_turn(self, session_id: str, cue: str | None = None) -> None:
         pack = self._characters.active_pack()
         character_id = self._characters.active_id
+        # --- 自己観測ログ用の計測(ADR 0116 論点7)---
+        # 記憶を思い出す時間も、マスターが待つ時間に入るので、ここから測る
+        started_at = now_iso()
+        t0 = time.monotonic()
         messages: list[dict[str, str]] = []
-        # system の文(None なら送らない)。決め方は prompts.build_system
-        system = build_system(pack, self._characters.active_fragment())
+        # 人格の文(None なら system を送らない)。決め方は prompts.build_system
+        persona = build_system(pack, self._characters.active_fragment())
+        # 短期記憶: 直近の会話を、トークン数の上限まで新しい順に(memory/store.py)
+        history = self._store.recent_history_rows(session_id, self._short_term_tokens)
+        # 長期記憶: 今の一言に合う記憶を思い出し、人格の文の後ろに足す(ADR 0116 論点4)
+        system, recalled_ids = await self._with_memory(persona, history, cue, pack is not None)
         if system is not None:
             messages.append({"role": "system", "content": system})
-        # 短期記憶: 直近の会話を、トークン数の上限まで新しい順に(memory/store.py)
-        messages += self._store.recent_history(session_id, self._short_term_tokens)
+        messages += [{"role": m["role"], "content": m["content"]} for m in history]
         if cue:  # 保存しない合図(挨拶など)。履歴の最後に user として足す
             messages.append({"role": "user", "content": cue})
         model = self.active_model()
-
-        # --- 自己観測ログ用の計測(ADR 0116 論点7)---
-        started_at = now_iso()
-        t0 = time.monotonic()
         first_token_ms: int | None = None
         error: str | None = None
 
@@ -232,7 +242,8 @@ class ChatService:
             message_id=mid,
             character_id=character_id,
             model=model,
-            system=system,
+            persona=persona,
+            recalled_ids=recalled_ids,
             messages=messages,
             started_at=started_at,
             first_token_ms=first_token_ms,
@@ -245,6 +256,39 @@ class ChatService:
             {"type": "message_done", "session_id": session_id, "message_id": mid}
         )
 
+    async def _with_memory(
+        self,
+        persona: str | None,
+        history: list[dict[str, str]],
+        cue: str | None,
+        has_pack: bool,
+    ) -> tuple[str | None, list[str]]:
+        """人格の文に、思い出した記憶を足す。(system の文, 入れた記憶の ID)。
+
+        - system を送らないモード(model モード)では足さない。送ると Modelfile の人格が消えるため
+        - 探す言葉は、マスターの最後の発言。挨拶(cue あり)のときは探さず、最近の出来事だけ
+        - 汎用モード(キャラなし)では事実だけ(出来事はキャラごとの思い出。論点5)
+        - 思い出すのに失敗しても会話は止めない(記憶なしで返答する)
+        """
+        if persona is None or self._recall is None:
+            return persona, []
+        query = None
+        if cue is None:
+            query = next((m["content"] for m in reversed(history) if m["role"] == "user"), None)
+        try:
+            result = await self._recall.recall(
+                query,
+                self._characters.active_id,
+                include_episodes=has_pack,
+                exclude_message_ids={m["id"] for m in history},
+            )
+        except Exception:
+            log.exception("記憶を思い出せませんでした(記憶なしで返答します)")
+            return persona, []
+        if result.block is None:
+            return persona, []
+        return persona + "\n\n" + result.block, result.ids
+
     def _log_turn(
         self,
         *,
@@ -252,7 +296,8 @@ class ChatService:
         message_id: str | None,
         character_id: str | None,
         model: str,
-        system: str | None,
+        persona: str | None,
+        recalled_ids: list[str],
         messages: list[dict[str, str]],
         started_at: str,
         first_token_ms: int | None,
@@ -269,9 +314,10 @@ class ChatService:
                 message_id=message_id,
                 character_id=character_id,
                 model=model,
-                persona_hash=persona_hash(system),
+                # 指紋は人格の文だけで取る(記憶の部分は毎ターン変わるので含めない)
+                persona_hash=persona_hash(persona),
                 prompt_version=PROMPT_VERSION,
-                recalled_ids=[],  # 思い出した記憶の ID。長期記憶の検索(PR3)で埋める
+                recalled_ids=recalled_ids,  # 思い出して system に入れた記憶の ID
                 started_at=started_at,
                 first_token_ms=first_token_ms,
                 total_ms=total_ms,

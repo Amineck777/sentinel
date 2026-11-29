@@ -267,7 +267,14 @@ def test_run_pending_creates_memory_and_skips_greeting_only(tmp_path: Path):
     _talk(store, None, ("assistant", "おはようございます"))  # 挨拶だけのセッション
     llm = JsonLLM()
     result = asyncio.run(_scheduler(store, llm, tmp_path).run_pending())
-    assert result == {"episodes": 1, "facts": 1, "corrections": 0, "failed": 0}
+    assert result == {
+        "episodes": 1,
+        "facts": 1,
+        "corrections": 0,
+        "failed": 0,
+        "embedded": 0,
+        "merged": 0,
+    }
     assert llm.extract_calls == 1  # 挨拶だけのほうは LLM を呼ばない
     assert sorted(j["status"] for j in lt.list_jobs()) == ["done", "skipped"]
     assert lt.sessions_with_pending() == []
