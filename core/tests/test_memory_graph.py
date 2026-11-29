@@ -185,7 +185,8 @@ def test_extraction_creates_nodes_and_one_undoable_batch(tmp_path: Path):
     _assert_synced(store)
     [batch] = g.changes()
     assert batch["actor"] == "extractor"
-    assert {c["action"] for c in batch["changes"]} == {"create"}
+    # 事実・出来事を作り、出来事 → 事実の線(mentions)を張る
+    assert {c["action"] for c in batch["changes"]} == {"create", "link"}
 
     # 記憶づくり1回分をまとめて取り消せる(AI の変更も元に戻せる)
     g.undo(batch["batch_id"])
@@ -370,7 +371,8 @@ def test_purge_removes_versions_messages_index_and_history(tmp_path: Path):
     assert [i["item_id"] for i in preview["related"]] == [eid]  # 同じ原文の出来事
 
     done = g.purge("fact", new)
-    assert done == {"items": 2, "messages": 2, "edges": 1}
+    # 線は、版のつながりと、出来事 → 事実(mentions)
+    assert done == {"items": 2, "messages": 2, "edges": 2}
     with closing(_db(store)) as c:
         for table, col in (
             ("facts", "id"),
@@ -538,3 +540,120 @@ def test_api_purge_needs_confirm_and_problems_lists_errors(tmp_path: Path):
         problems = c.get("/v1/problems", headers=H).json()
         assert [t["error"] for t in problems["turns"]] == ["LLM に接続できません"]
         assert [j["error"] for j in problems["memory_jobs"]] == ["JSON が読めません"]
+
+
+# --- 段階2: LLM を使わない線とグラフの API ---
+
+
+def _edges(store: Store, edge_type: str) -> set[tuple[str, str]]:
+    with closing(_db(store)) as c:
+        return {
+            (r["src"], r["dst"])
+            for r in c.execute("SELECT src, dst FROM mem_edges WHERE type=?", (edge_type,))
+        }
+
+
+def test_extraction_links_time_order_and_mentioned_facts(tmp_path: Path):
+    store, lt, g = _setup(tmp_path)
+    _remember(store, lt, [_fact("マスターは猫を飼っている")], "猫の話をした")
+    _remember(store, lt, [_fact("マスターは猫を飼っている")], "また猫の話をした")  # 再確認
+    _remember(store, lt, [_fact("マスターは犬も好き")], "別のキャラと話した", char="other")
+    eps = {e["summary"]: e["id"] for e in lt.list_episodes()}
+    cat = _fact_id(store, "マスターは猫を飼っている")
+    # 時間の順は、同じキャラの出来事どうしだけ
+    assert _edges(store, "precedes") == {(eps["猫の話をした"], eps["また猫の話をした"])}
+    # 出来事 → 出てきた事実。再確認した事実も、その会話の出来事とつながる
+    assert {(eps["猫の話をした"], cat), (eps["また猫の話をした"], cat)} <= _edges(store, "mentions")
+
+
+def test_backfill_links_old_memories_once(tmp_path: Path):
+    store, lt, g = _setup(tmp_path)
+    _remember(store, lt, [_fact("マスターは猫を飼っている")], "猫の話をした")
+    _remember(store, lt, [], "仕事の話をした")
+    with closing(sqlite3.connect(store.path)) as c, c:
+        c.execute("DELETE FROM mem_edges")  # 段階2より前の DB を再現する
+    assert g.backfill_links() == 2  # 時間の順1本 + 出来事 → 事実1本
+    assert g.backfill_links() == 0  # 2回目は何もしない
+    assert len(_edges(store, "precedes")) == 1 and len(_edges(store, "mentions")) == 1
+
+
+class NearEmbedder:
+    """「猫」の文どうしは少し離れた近さ(まとめるほどではない)、「仕事」は遠い。"""
+
+    model = "near-embed"
+
+    async def embed(
+        self, texts: Sequence[str], *, query: bool = False, timeout: float | None = None
+    ) -> list[list[float]]:
+        out = []
+        for t in texts:
+            if "猫" in t:
+                out.append([1.0, 0.6 if "カフェ" in t else 0.0, 0.0])
+            else:
+                out.append([0.0, 0.0, 1.0])
+        return out
+
+
+def _index_near(store: Store, lt: LongTermStore, **kw: Any) -> tuple[int, int]:
+    sched = MemoryScheduler(
+        lt,
+        object(),  # type: ignore[arg-type]  # LLM は使わない
+        CharacterRegistry(store.path.parent / "characters"),
+        "base",
+        startup_delay_seconds=-1,
+        embedder=NearEmbedder(),
+        **kw,
+    )
+    return asyncio.run(sched.index_embeddings())
+
+
+def test_similar_memories_are_linked_once_per_model(tmp_path: Path):
+    store, lt, g = _setup(tmp_path)
+    _remember(store, lt, [_fact("マスターは猫を飼っている")])
+    _remember(store, lt, [_fact("マスターは猫カフェによく行く"), _fact("マスターは SE")])
+    assert _index_near(store, lt) == (3, 0)  # 距離 0.14 はまとめない
+    cat = _fact_id(store, "マスターは猫を飼っている")
+    cafe = _fact_id(store, "マスターは猫カフェによく行く")
+    assert _edges(store, "similar_to") in ({(cat, cafe)}, {(cafe, cat)})
+    with closing(_db(store)) as c:
+        conf = c.execute("SELECT confidence FROM mem_edges WHERE type='similar_to'").fetchone()[0]
+    assert 0.8 < conf < 0.9  # 1 - 距離
+    _index_near(store, lt)  # もう一度動かしても増えない(探し終えた印)
+    assert len(_edges(store, "similar_to")) == 1
+
+    # 0 なら張らない
+    (tmp_path / "b").mkdir()
+    store2, lt2, _ = _setup(tmp_path / "b")
+    _remember(
+        store2, lt2, [_fact("マスターは猫を飼っている"), _fact("マスターは猫カフェによく行く")]
+    )
+    _index_near(store2, lt2, similar_max_distance=0)
+    assert _edges(store2, "similar_to") == set()
+
+
+def test_graph_returns_top_nodes_and_edges_between_them(tmp_path: Path):
+    store, lt, g = _setup(tmp_path)
+    _remember(store, lt, [_fact("マスターは猫を飼っている", importance=0.9)], "猫の話をした")
+    _remember(store, lt, [_fact("マスターはコーヒーが苦手", importance=0.1)])
+    fid = _fact_id(store, "マスターは猫を飼っている")
+    g.set_status("fact", _fact_id(store, "マスターはコーヒーが苦手"), "forgotten")
+
+    data = g.graph()
+    assert data["total"] == 2  # 忘れた事実は入らない
+    by_id = {n["id"]: n for n in data["nodes"]}
+    assert by_id[fid]["degree"] == 1 and by_id[fid]["category"] == "preference"
+    assert [(e["type"]) for e in data["edges"]] == ["mentions"]
+
+    assert g.graph("all")["total"] == 3
+    top = g.graph("active", limit=1)
+    assert [n["id"] for n in top["nodes"]] == [fid]  # 重要度の高い順
+    assert top["edges"] == []  # 相手が入っていない線は返さない
+
+
+def test_graph_api(tmp_path: Path):
+    client, store, lt = _client(tmp_path)
+    _remember(store, lt, [_fact("マスターは猫を飼っている")], "猫の話をした")
+    with client as c:
+        r = c.get("/v1/graph", headers=H).json()
+        assert {n["kind"] for n in r["nodes"]} == {"fact", "episode"}
+        assert c.get("/v1/graph?status=x", headers=H).status_code == 400

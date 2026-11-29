@@ -258,7 +258,13 @@ INSERT INTO mem_edges(id,src,dst,type,origin,evidence,rationale,created_at,updat
   FROM facts WHERE superseded_by IS NOT NULL
 """
 
-MIGRATIONS: list[str] = [_V1, _V2, _V3, _V4, _V5, _V6, _V7]
+# 版8: 記憶のグラフの段階2。意味の近い記憶どうしの線(similar_to)を、どの埋め込みモデルで
+# 張り終えたかの印。埋め込みモデルを替えたら張り直す(記憶ごとに一度だけ近いものを探すため)
+_V8 = """
+ALTER TABLE mem_nodes ADD COLUMN linked_model TEXT
+"""
+
+MIGRATIONS: list[str] = [_V1, _V2, _V3, _V4, _V5, _V6, _V7, _V8]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

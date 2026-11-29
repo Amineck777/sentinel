@@ -16,8 +16,11 @@
     "@pixiv/three-vrm": "^3.5.5",
     "@tauri-apps/api": "^2.12.5",
     "@tauri-apps/plugin-dialog": "^2.8.4",
+    "graphology": "^0.26.0",
+    "graphology-layout-forceatlas2": "^0.10.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "sigma": "^3.0.3",
     "three": "^0.187.0"
   },
   "devDependencies": {
@@ -30,6 +33,7 @@
     "eslint": "^10.6.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-react-hooks": "^7.1.1",
+    "graphology-types": "^0.24.8",
     "prettier": "^3.9.4",
     "typescript": "^5.5.3",
     "typescript-eslint": "^8.63.0",

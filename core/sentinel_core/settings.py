@@ -83,6 +83,8 @@ DEFAULTS: dict[str, Any] = {
         # 新しい事実と既存の事実の距離がこれ以下なら、同じ事実の言い換えとして1つにまとめる。
         # 0 ならまとめない
         "dedup_max_distance": 0.08,
+        "similar_max_distance": 0.4,
+        "similar_max_links": 3,
     },
     "app": {"language": "ja"},
 }

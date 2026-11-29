@@ -34,5 +34,7 @@ memory:                               # 会話の記憶(docs/adr/0116)
   embed_keep_alive: "1h"              # 埋め込みモデルを読み込んだままにする時間(CPU とメモリだけを使う)
   recall_max_distance: 0.55           # 意味の検索で拾う距離の上限(0 = 同じ意味。大きいほど遠い記憶まで)
   dedup_max_distance: 0.08            # 事実どうしの距離がこれ以下なら、同じ事実の言い換えとしてまとめる。0 でまとめない
+  similar_max_distance: 0.4           # 記憶のグラフで「意味が近い」線を張る距離の上限。0 で張らない
+  similar_max_links: 3                # 1つの記憶から張る「意味が近い」線の数の上限
 app:
   language: "ja"

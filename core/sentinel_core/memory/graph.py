@@ -262,6 +262,49 @@ def add_edge(
     return eid
 
 
+def has_edge(c: sqlite3.Connection, a: str, b: str, edge_type: str | None = None) -> bool:
+    """a と b の間に線があるか(向きは問わない)。edge_type を省くと種類も問わない。"""
+    row = c.execute(
+        "SELECT 1 FROM mem_edges WHERE ((src=:a AND dst=:b) OR (src=:b AND dst=:a)) "
+        "AND (:t IS NULL OR type=:t) LIMIT 1",
+        {"a": a, "b": b, "t": edge_type},
+    ).fetchone()
+    return row is not None
+
+
+def link_precedes(c: sqlite3.Connection, batch: Batch, episode_id: str) -> bool:
+    """同じキャラとの、直前の出来事 → この出来事 に「時間の順」(precedes)の線を張る。
+
+    出来事を時間の鎖でつなぐと、グラフで「その前に何があったか」をたどれる。足したら True。
+    """
+    row = c.execute(
+        "SELECT character_id, ended_at, rowid FROM episodes WHERE id=?", (episode_id,)
+    ).fetchone()
+    if row is None:
+        return False
+    prev = c.execute(
+        "SELECT id FROM episodes WHERE character_id IS ? AND id<>? "
+        "AND (ended_at < ? OR (ended_at = ? AND rowid < ?)) "
+        "ORDER BY ended_at DESC, rowid DESC LIMIT 1",
+        (row["character_id"], episode_id, row["ended_at"], row["ended_at"], row["rowid"]),
+    ).fetchone()
+    if prev is None or has_edge(c, prev["id"], episode_id, "precedes"):
+        return False
+    add_edge(c, batch, prev["id"], episode_id, "precedes", rationale="時間の順")
+    return True
+
+
+def link_mentions(c: sqlite3.Connection, batch: Batch, episode_id: str, fact_id: str) -> bool:
+    """出来事 → 事実 に「出来事が事実に触れる」(mentions)の線を張る。
+
+    事実は、どの会話(出来事)で出てきたかで出来事とつながる。同じ会話で再確認された事実もつなぐ。
+    """
+    if episode_id == fact_id or has_edge(c, episode_id, fact_id, "mentions"):
+        return False
+    add_edge(c, batch, episode_id, fact_id, "mentions", rationale="同じ会話で出てきた")
+    return True
+
+
 def _differs(a: dict[str, Any] | None, b: dict[str, Any] | None) -> bool:
     if a is None or b is None:
         return a is not b
@@ -387,6 +430,69 @@ class MemoryGraph:
             ).rowcount
         return {"fixed": fixed, "removed": removed}
 
+    def backfill_links(self) -> int:
+        """段階2より前に作った記憶にも、LLM を使わない線(時間の順・出来事と事実)を張る。
+
+        起動時に呼ぶ。張るものが無ければ何もしない(何度呼んでも同じ結果)。足した線の数を返す。
+        """
+        batch = Batch("system", "前からある記憶に、時間の順と出来事・事実の線を張った")
+        added = 0
+        with connect(self._path) as c:
+            for r in c.execute("SELECT id FROM episodes ORDER BY ended_at, rowid").fetchall():
+                added += link_precedes(c, batch, r["id"])
+            # 発言 ID → それを元にした出来事(出来事は会話のまとまり全体を出典に持つ)
+            by_message: dict[str, str] = {}
+            for r in c.execute("SELECT id, source_message_ids FROM episodes"):
+                for m in _json_list(r["source_message_ids"]):
+                    by_message.setdefault(m, r["id"])
+            rows = c.execute(
+                "SELECT f.id, f.source_message_ids FROM facts f WHERE NOT EXISTS "
+                "(SELECT 1 FROM mem_edges e WHERE e.dst=f.id AND e.type='mentions')"
+            ).fetchall()
+            for r in rows:
+                episode = next(
+                    (by_message[m] for m in _json_list(r["source_message_ids"]) if m in by_message),
+                    None,
+                )
+                if episode is not None:
+                    added += link_mentions(c, batch, episode, r["id"])
+        return added
+
+    def graph(self, status: str = "active", limit: int = 2000) -> dict[str, Any]:
+        """グラフの画面に渡す点と線。重要度の高い順に limit 件までの点と、その点どうしの線。
+
+        status=active なら使っている記憶だけ。all なら忘れた・古い版も(画面で薄く描く)。
+        """
+        where = "" if status == "all" else "WHERE n.status='active'"
+        with connect(self._path) as c:
+            total = c.execute(f"SELECT COUNT(*) FROM mem_nodes n {where}").fetchone()[0]
+            nodes = [
+                dict(r)
+                for r in c.execute(
+                    "SELECT n.id, n.kind, n.label, n.origin, n.confidence, n.importance, n.status, "
+                    "n.character_id, n.valid_from, n.valid_to, n.created_at, n.updated_at, "
+                    f"f.category, f.pinned FROM mem_nodes n LEFT JOIN facts f ON f.id=n.id {where} "
+                    "ORDER BY n.importance DESC, n.updated_at DESC LIMIT ?",
+                    (limit,),
+                )
+            ]
+            ids = {n["id"] for n in nodes}
+            edges = [
+                dict(r)
+                for r in c.execute(
+                    "SELECT id, src, dst, type, weight, confidence, origin, status, rationale "
+                    "FROM mem_edges WHERE status='active'"
+                )
+                if r["src"] in ids and r["dst"] in ids
+            ]
+        degree: dict[str, int] = {}
+        for e in edges:
+            degree[e["src"]] = degree.get(e["src"], 0) + 1
+            degree[e["dst"]] = degree.get(e["dst"], 0) + 1
+        for n in nodes:
+            n["degree"] = degree.get(n["id"], 0)
+        return {"nodes": nodes, "edges": edges, "total": total}
+
     # --- 読む ---
     def list_items(
         self, item_type: str, status: str = "active", limit: int = 500
@@ -412,7 +518,8 @@ class MemoryGraph:
             edges = [
                 dict(r)
                 for r in c.execute(
-                    "SELECT e.*, s.label AS src_label, d.label AS dst_label FROM mem_edges e "
+                    "SELECT e.*, s.label AS src_label, d.label AS dst_label, s.kind AS src_kind, "
+                    "d.kind AS dst_kind FROM mem_edges e "
                     "LEFT JOIN mem_nodes s ON s.id=e.src LEFT JOIN mem_nodes d ON d.id=e.dst "
                     "WHERE e.src=? OR e.dst=? ORDER BY e.rowid",
                     (item_id, item_id),

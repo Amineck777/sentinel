@@ -52,6 +52,8 @@ export type Edge = {
   rationale: string | null;
   src_label: string | null;
   dst_label: string | null;
+  src_kind: ItemType | null;
+  dst_kind: ItemType | null;
   created_at: string;
 };
 
@@ -205,6 +207,9 @@ export const ACTION_LABEL: Record<string, string> = {
 
 export const EDGE_LABEL: Record<string, string> = {
   supersedes: "新しい版と古い版のつながり",
+  precedes: "時間の順",
+  mentions: "出来事と、そこで出てきた事実",
+  similar_to: "意味が近い",
 };
 
 export const STATUS_LABEL: Record<string, string> = {
@@ -230,3 +235,36 @@ export function localTime(stamp: string | null | undefined): string {
 export function itemText(item: Item): string {
   return "content" in item ? item.content : item.summary;
 }
+
+// --- グラフ(段階2) ---
+export type GraphNode = {
+  id: string;
+  kind: ItemType | string;
+  label: string;
+  origin: Origin;
+  confidence: number;
+  importance: number;
+  status: string;
+  character_id: string | null;
+  valid_from: string | null;
+  valid_to: string | null;
+  created_at: string;
+  updated_at: string;
+  category: string | null;
+  pinned: number | null;
+  degree: number;
+};
+
+export type GraphEdge = {
+  id: string;
+  src: string;
+  dst: string;
+  type: string;
+  weight: number;
+  confidence: number;
+  origin: Origin;
+  status: string;
+  rationale: string | null;
+};
+
+export type GraphData = { nodes: GraphNode[]; edges: GraphEdge[]; total: number };
