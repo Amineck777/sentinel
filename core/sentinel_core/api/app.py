@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -14,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from sentinel_core import __version__
 from sentinel_core.agent.service import ChatService
-from sentinel_core.api.http import characters, chat, memory, system, voice
+from sentinel_core.api.http import characters, chat, memory, memory_window, system, voice
 from sentinel_core.api.ws import stream
 from sentinel_core.auth import TOKEN_HEADER, make_http_guard
 from sentinel_core.character.registry import CharacterRegistry
@@ -22,6 +23,7 @@ from sentinel_core.events import EventHub
 from sentinel_core.llm.client import LLMClient
 from sentinel_core.llm.openai_compat import OpenAICompatClient
 from sentinel_core.memory.embedder import Embedder, OllamaEmbedder, ollama_base
+from sentinel_core.memory.graph import MemoryGraph
 from sentinel_core.memory.longterm import LongTermStore
 from sentinel_core.memory.recall import Recaller
 from sentinel_core.memory.scheduler import MemoryScheduler
@@ -30,6 +32,8 @@ from sentinel_core.settings import Settings
 from sentinel_core.tts.base import TTSEngine
 from sentinel_core.tts.factory import make_engine
 from sentinel_core.tts.service import SpeechService
+
+log = logging.getLogger("sentinel.memory")
 
 # Tauri 2 の画面のorigin。Windows/Android は http(s)://tauri.localhost、macOS/Linux は tauri://localhost
 TAURI_ORIGINS = ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"]
@@ -121,6 +125,11 @@ def create_app(
     # 長期記憶(出来事と事実)。作るタイミングは memory/scheduler.py(ADR 0116 論点2)
     mem_cfg = settings.data["memory"]
     app.state.longterm = LongTermStore(store.path)
+    # 記憶のグラフの係(記憶の窓の一覧・編集・元に戻す)。起動時に事実・出来事とノードを突き合わせる
+    app.state.graph = MemoryGraph(store.path)
+    fixed = app.state.graph.reconcile()
+    if any(fixed.values()):
+        log.info("記憶のグラフを突き合わせて直しました: %s", fixed)
     # 意味の検索用の埋め込み(CPU で動かす。memory/embedder.py)。embed_model が空なら使わない
     app.state.embedder = (
         embedder
@@ -166,5 +175,6 @@ def create_app(
     app.include_router(characters.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(voice.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(memory.router, prefix="/v1", dependencies=[Depends(guard)])
+    app.include_router(memory_window.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(stream.router, prefix="/v1")  # WSはハンドラ内でトークン検証
     return app

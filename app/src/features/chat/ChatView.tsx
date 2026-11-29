@@ -63,6 +63,16 @@ export function ChatView() {
     };
   }, []);
 
+  /** 記憶の窓を開く。Tauri ではシェルの3つ目の窓、ブラウザ開発では別タブ */
+  const openMemoryWindow = async () => {
+    if (isTauri()) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("open_memory");
+    } else {
+      window.open("/memory.html", "sentinel-memory");
+    }
+  };
+
   const switchCharacter = async (id: string) => {
     player.stop();
     await activateCharacter(id);
@@ -79,6 +89,7 @@ export function ChatView() {
         active={active}
         onSwitchCharacter={(id) => void switchCharacter(id)}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenMemory={() => void openMemoryWindow()}
         voice={voice.status}
         onToggleVoice={() => voice.status && void voice.setEnabled(!voice.status.enabled)}
       />

@@ -167,7 +167,98 @@ CREATE TABLE IF NOT EXISTS memory_embeddings (
 )
 """
 
-MIGRATIONS: list[str] = [_V1, _V2, _V3, _V4, _V5, _V6]
+# 版7: 記憶のグラフの土台(記憶のグラフ化 設計書 v0.1 の段階1)。
+# - mem_nodes: グラフの点。事実・出来事と同じ id の行を作り、グラフとしての共通の列を持つ
+#   (中身の正は facts / episodes のまま。そろえるのは memory/graph.py の役目)。
+#   origin は確かさの区別: stated(本人が言った)/ extracted(LLM が会話から取り出した)/
+#   inferred(LLM の推測)/ confirmed(マスターが確かめた・直した)
+# - mem_edges: グラフの線(関係)。段階1では「新しい版が古い版を置き換える」(supersedes)だけ
+# - mem_aliases: 別名(段階3の名寄せ用。表だけ先に作る)
+# - mem_revisions: 変更の記録。変更前と変更後を JSON で残し、batch_id でまとめて取り消せる
+# - mem_deletions: 完全に削除した印。中身(文)は残さず、種類と ID と日時だけ
+# 最後に、今ある事実・出来事からノードを作り、置き換えの鎖を supersedes の線にする
+_V7 = """
+CREATE TABLE IF NOT EXISTS mem_nodes (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  label TEXT NOT NULL,
+  origin TEXT NOT NULL DEFAULT 'extracted'
+    CHECK(origin IN ('stated','extracted','inferred','confirmed')),
+  confidence REAL NOT NULL DEFAULT 0.5,
+  importance REAL NOT NULL DEFAULT 0.5,
+  status TEXT NOT NULL DEFAULT 'active',
+  character_id TEXT,
+  valid_from TEXT,
+  valid_to TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mem_nodes_kind ON mem_nodes(kind, status);
+CREATE TABLE IF NOT EXISTS mem_edges (
+  id TEXT PRIMARY KEY,
+  src TEXT NOT NULL,
+  dst TEXT NOT NULL,
+  type TEXT NOT NULL,
+  weight REAL NOT NULL DEFAULT 1.0,
+  confidence REAL NOT NULL DEFAULT 1.0,
+  origin TEXT NOT NULL DEFAULT 'extracted'
+    CHECK(origin IN ('stated','extracted','inferred','confirmed')),
+  status TEXT NOT NULL DEFAULT 'active',
+  evidence TEXT NOT NULL DEFAULT '[]',
+  rationale TEXT,
+  valid_from TEXT,
+  valid_to TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mem_edges_src ON mem_edges(src, type);
+CREATE INDEX IF NOT EXISTS idx_mem_edges_dst ON mem_edges(dst, type);
+CREATE TABLE IF NOT EXISTS mem_aliases (
+  node_id TEXT NOT NULL,
+  alias TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (node_id, alias)
+);
+CREATE TABLE IF NOT EXISTS mem_revisions (
+  id TEXT PRIMARY KEY,
+  batch_id TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  item_type TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  before_json TEXT,
+  after_json TEXT,
+  reason TEXT,
+  created_at TEXT NOT NULL,
+  undone_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_mem_revisions_item ON mem_revisions(item_id);
+CREATE INDEX IF NOT EXISTS idx_mem_revisions_batch ON mem_revisions(batch_id);
+CREATE TABLE IF NOT EXISTS mem_deletions (
+  id TEXT PRIMARY KEY,
+  item_type TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  n_messages INTEGER NOT NULL DEFAULT 0,
+  deleted_at TEXT NOT NULL
+);
+INSERT OR IGNORE INTO mem_nodes
+  (id,kind,label,origin,confidence,importance,status,character_id,created_at,updated_at)
+  SELECT id, 'fact', content, CASE kind WHEN 'inference' THEN 'inferred' ELSE 'extracted' END,
+         confidence, importance, status, source_character_id, created_at, updated_at
+  FROM facts;
+INSERT OR IGNORE INTO mem_nodes
+  (id,kind,label,origin,confidence,importance,status,character_id,valid_from,valid_to,
+   created_at,updated_at)
+  SELECT id, 'episode', summary, 'extracted', 1.0, importance, status, character_id,
+         started_at, ended_at, created_at, created_at
+  FROM episodes;
+INSERT INTO mem_edges(id,src,dst,type,origin,evidence,rationale,created_at,updated_at)
+  SELECT lower(hex(randomblob(16))), superseded_by, id, 'supersedes', 'extracted', '[]',
+         '移行時に、置き換えの記録(superseded_by)から作った', updated_at, updated_at
+  FROM facts WHERE superseded_by IS NOT NULL
+"""
+
+MIGRATIONS: list[str] = [_V1, _V2, _V3, _V4, _V5, _V6, _V7]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 
@@ -428,6 +519,19 @@ class Store:
         with closing(self._connect()) as c:
             rows = c.execute(
                 "SELECT * FROM turn_logs WHERE session_id=? ORDER BY rowid", (session_id,)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def error_turns(self, limit: int = 100) -> list[dict[str, Any]]:
+        """エラーになった返答の観測ログ(新しい順)。記憶の窓の「不具合の記録」で見せる。
+
+        アプリの不具合は記憶にしない(マスターの決定 2026-11-29)ので、記憶とは別にここで見る。
+        """
+        with closing(self._connect()) as c:
+            rows = c.execute(
+                "SELECT id, session_id, character_id, model, started_at, total_ms, error "
+                "FROM turn_logs WHERE error IS NOT NULL ORDER BY rowid DESC LIMIT ?",
+                (limit,),
             ).fetchall()
         return [dict(r) for r in rows]
 

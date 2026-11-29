@@ -1,0 +1,768 @@
+"""記憶のグラフの係(記憶のグラフ化 設計書 v0.1 の段階1)。
+
+記憶は次の層に分かれる(設計書 §3)。
+- 原本層: 会話の原文(messages)、出来事(episodes)、事実(facts)
+- グラフ層: ノード(mem_nodes)とエッジ(mem_edges)。事実・出来事と同じ id のノードを作って結ぶ
+- 履歴層: 変更の記録(mem_revisions)。取り消し(元に戻す)に使う
+
+この係の決まり:
+- 事実・出来事・エッジを書き換えるときは、必ずここの関数を通す。
+  中身(facts / episodes)とノード(mem_nodes)を同じトランザクションでそろえ、変更の記録も残す
+- 変更の記録は「変更前」と「変更後」の行をまるごと JSON で残す。1回の操作で変わったものは
+  同じ batch_id にまとめ、まとめて取り消せる(マスターの操作も、AI の自動整理も)
+- 取り消しは、変更の記録を消すのではなく「逆の変更」を新しく記録する(取り消しも履歴に残る)
+- 完全に削除だけは取り消せない。中身(文)を残さないことが目的なので、履歴からも消す
+
+ここの関数は sqlite3.Row を返す接続(row_factory = sqlite3.Row)を受け取る前提。
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from collections.abc import Iterator, Sequence
+from contextlib import closing, contextmanager, suppress
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from sentinel_core.memory.store import now_iso
+
+# 変更を記録する対象と、その表
+TABLES = {"fact": "facts", "episode": "episodes", "edge": "mem_edges"}
+# 事実・出来事の「文」の列(キーワード検索の索引と埋め込みは、この文から作る)
+TEXT_COLUMN = {"fact": "content", "episode": "summary"}
+ORIGINS = ("stated", "extracted", "inferred", "confirmed")
+# 画面で直せる列
+EDITABLE = {
+    "fact": {"content", "category", "importance", "expires_at", "pinned"},
+    "episode": {"summary", "importance"},
+}
+
+# 取り消すときに「後から別の変更が入っていないか」を見る列(作ったものを取り消すとき)。
+# 確かさ(confidence)や更新日時は、記憶づくりが「再確認した」ときにも変わるので見ない
+_KEY_FIELDS = ("content", "summary", "status", "pinned", "superseded_by", "src", "dst", "type")
+# 変更前後の比べ方で無視する列(変更のたびに必ず変わるため)
+_SKIP_FIELDS = {"updated_at"}
+
+# 中身を画面に出すときの長さの上限(変更の一覧で、長い出来事を短くする)
+_PREVIEW_CHARS = 60
+
+
+class GraphError(Exception):
+    """記憶の操作ができなかった(画面にそのまま見せる文を持つ)。"""
+
+
+class NotFoundError(GraphError):
+    pass
+
+
+class ConflictError(GraphError):
+    """取り消そうとした変更のあとに、同じところへ別の変更が入っている。"""
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex
+
+
+@dataclass
+class Batch:
+    """1回の操作(まとめて取り消せる単位)。
+
+    actor は誰の変更か: master(マスターが画面で)/ extractor(記憶づくり)/
+    dedup(意味が同じ事実のまとめ)/ system(移行・突き合わせ)。
+    """
+
+    actor: str
+    reason: str | None = None
+    id: str = field(default_factory=new_id)
+
+
+@contextmanager
+def connect(db_path: Path) -> Iterator[sqlite3.Connection]:
+    """接続を開き、ブロックの終わりで commit(例外なら rollback)して閉じる。"""
+    with closing(sqlite3.connect(db_path)) as c, c:
+        c.row_factory = sqlite3.Row
+        c.execute("PRAGMA foreign_keys=ON")
+        yield c
+
+
+# --- 行の読み書き(低い層) ---
+def default_origin(item_type: str, row: dict[str, Any]) -> str:
+    """新しいノードの確かさの区別。推測の事実は inferred、ほかは LLM が取り出したもの。"""
+    if item_type == "fact" and row.get("kind") == "inference":
+        return "inferred"
+    return "extracted"
+
+
+def snapshot(c: sqlite3.Connection, item_type: str, item_id: str) -> dict[str, Any] | None:
+    """今の行をまるごと dict で(無ければ None)。事実・出来事にはノードの origin も足す。"""
+    row = c.execute(f"SELECT * FROM {TABLES[item_type]} WHERE id=?", (item_id,)).fetchone()
+    if row is None:
+        return None
+    snap = dict(row)
+    if item_type in TEXT_COLUMN:
+        node = c.execute("SELECT origin FROM mem_nodes WHERE id=?", (item_id,)).fetchone()
+        snap["origin"] = node["origin"] if node else default_origin(item_type, snap)
+    return snap
+
+
+def sync_node(
+    c: sqlite3.Connection, item_type: str, item_id: str, origin: str | None = None
+) -> None:
+    """事実・出来事の行に合わせて、ノードの行を作る/直す/消す。
+
+    origin を渡せばそれにする(マスターが確かめた = confirmed など)。渡さなければ今の値のまま
+    (ノードがまだ無ければ default_origin)。
+    """
+    row = c.execute(f"SELECT * FROM {TABLES[item_type]} WHERE id=?", (item_id,)).fetchone()
+    if row is None:
+        c.execute("DELETE FROM mem_nodes WHERE id=?", (item_id,))
+        return
+    r = dict(row)
+    if origin is None:
+        node = c.execute("SELECT origin FROM mem_nodes WHERE id=?", (item_id,)).fetchone()
+        origin = node["origin"] if node else default_origin(item_type, r)
+    if item_type == "fact":
+        values = (
+            item_id,
+            "fact",
+            r["content"],
+            origin,
+            r["confidence"],
+            r["importance"],
+            r["status"],
+            r["source_character_id"],
+            None,
+            r["expires_at"],  # 予定・約束の期限 = 有効期間の終わり
+            r["created_at"],
+            r["updated_at"],
+        )
+    else:
+        values = (
+            item_id,
+            "episode",
+            r["summary"],
+            origin,
+            1.0,  # 出来事は「あったこと」そのもの。確かさは事実ほど揺れない
+            r["importance"],
+            r["status"],
+            r["character_id"],
+            r["started_at"],  # 出来事の有効期間 = 会話の始まりから終わり
+            r["ended_at"],
+            r["created_at"],
+            now_iso(),
+        )
+    c.execute(
+        "INSERT INTO mem_nodes(id,kind,label,origin,confidence,importance,status,character_id,"
+        "valid_from,valid_to,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(id) DO UPDATE SET label=excluded.label, origin=excluded.origin, "
+        "confidence=excluded.confidence, importance=excluded.importance, "
+        "status=excluded.status, character_id=excluded.character_id, "
+        "valid_from=excluded.valid_from, valid_to=excluded.valid_to, "
+        "updated_at=excluded.updated_at",
+        values,
+    )
+
+
+def index_text(c: sqlite3.Connection, item_type: str, item_id: str, text: str | None) -> None:
+    """キーワード検索の索引を、今の文に合わせる(文が変われば埋め込みも作り直しにする)。"""
+    c.execute("DELETE FROM memory_fts WHERE item_id=?", (item_id,))
+    c.execute("DELETE FROM memory_embeddings WHERE item_id=?", (item_id,))
+    if text:
+        c.execute(
+            "INSERT INTO memory_fts(text,item_type,item_id) VALUES(?,?,?)",
+            (text, item_type, item_id),
+        )
+
+
+def record(
+    c: sqlite3.Connection,
+    batch: Batch,
+    action: str,
+    item_type: str,
+    item_id: str,
+    before: dict[str, Any] | None,
+    after: dict[str, Any] | None,
+) -> None:
+    c.execute(
+        "INSERT INTO mem_revisions(id,batch_id,actor,action,item_type,item_id,before_json,"
+        "after_json,reason,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        (
+            new_id(),
+            batch.id,
+            batch.actor,
+            action,
+            item_type,
+            item_id,
+            None if before is None else json.dumps(before, ensure_ascii=False),
+            None if after is None else json.dumps(after, ensure_ascii=False),
+            batch.reason,
+            now_iso(),
+        ),
+    )
+
+
+@contextmanager
+def tracked(
+    c: sqlite3.Connection,
+    batch: Batch,
+    action: str,
+    item_type: str,
+    item_id: str,
+    *,
+    origin: str | None = None,
+) -> Iterator[None]:
+    """この中で行を書き換えると、ノードをそろえ、変更前後を記録する。
+
+    使い方: `with tracked(c, batch, "edit", "fact", fid): c.execute("UPDATE facts ...")`
+    """
+    before = snapshot(c, item_type, item_id)
+    yield
+    if item_type in TEXT_COLUMN:
+        sync_node(c, item_type, item_id, origin)
+    after = snapshot(c, item_type, item_id)
+    if _differs(before, after):
+        record(c, batch, action, item_type, item_id, before, after)
+
+
+def add_edge(
+    c: sqlite3.Connection,
+    batch: Batch,
+    src: str,
+    dst: str,
+    edge_type: str,
+    *,
+    origin: str = "extracted",
+    confidence: float = 1.0,
+    rationale: str | None = None,
+    evidence: Sequence[str] = (),
+) -> str:
+    """関係(エッジ)を足す。向きは src → dst(supersedes なら「新しい版 → 古い版」)。"""
+    eid = new_id()
+    now = now_iso()
+    with tracked(c, batch, "link", "edge", eid):
+        c.execute(
+            "INSERT INTO mem_edges(id,src,dst,type,confidence,origin,evidence,rationale,"
+            "created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (
+                eid,
+                src,
+                dst,
+                edge_type,
+                confidence,
+                origin,
+                json.dumps(list(evidence)),
+                rationale,
+                now,
+                now,
+            ),
+        )
+    return eid
+
+
+def _differs(a: dict[str, Any] | None, b: dict[str, Any] | None) -> bool:
+    if a is None or b is None:
+        return a is not b
+    keys = (set(a) | set(b)) - _SKIP_FIELDS
+    return any(a.get(k) != b.get(k) for k in keys)
+
+
+def _write_row(
+    c: sqlite3.Connection, item_type: str, item_id: str, state: dict[str, Any] | None
+) -> None:
+    """行を state の通りにする(None なら消す)。索引とノードもそろえる。"""
+    table = TABLES[item_type]
+    if state is None:
+        c.execute(f"DELETE FROM {table} WHERE id=?", (item_id,))
+    else:
+        cols = [r[1] for r in c.execute(f"PRAGMA table_info({table})")]
+        values = {k: state.get(k) for k in cols if k != "id"}
+        if "updated_at" in values:
+            values["updated_at"] = now_iso()  # 取り消しも1つの変更
+        exists = c.execute(f"SELECT 1 FROM {table} WHERE id=?", (item_id,)).fetchone()
+        if exists:
+            sets = ", ".join(f"{k}=:{k}" for k in values)
+            c.execute(f"UPDATE {table} SET {sets} WHERE id=:id", {**values, "id": item_id})
+        else:
+            names = ", ".join(["id", *values])
+            marks = ", ".join(f":{k}" for k in ["id", *values])
+            c.execute(f"INSERT INTO {table}({names}) VALUES({marks})", {**values, "id": item_id})
+    if item_type in TEXT_COLUMN:
+        text = None if state is None else state.get(TEXT_COLUMN[item_type])
+        current = c.execute(
+            "SELECT text FROM memory_fts WHERE item_id=? LIMIT 1", (item_id,)
+        ).fetchone()
+        if (current["text"] if current else None) != text:
+            index_text(c, item_type, item_id, text)
+        sync_node(c, item_type, item_id, None if state is None else state.get("origin"))
+
+
+def _revert(c: sqlite3.Connection, batch: Batch, rev: sqlite3.Row) -> None:
+    """変更の記録1件を取り消す(逆の変更を batch として記録する)。
+
+    後から別の変更が入った列は、その変更を消さないように残す。
+    取り消そうとした列そのものが後から変わっていたら ConflictError。
+    """
+    item_type, item_id = rev["item_type"], rev["item_id"]
+    before = None if rev["before_json"] is None else json.loads(rev["before_json"])
+    after = None if rev["after_json"] is None else json.loads(rev["after_json"])
+    current = snapshot(c, item_type, item_id)
+    if before is None:  # 作ったものを取り消す = 消す
+        if current is None:
+            return  # すでに無い
+        if any(current.get(k) != after.get(k) for k in _KEY_FIELDS if after and k in after):
+            raise ConflictError(_conflict_text(item_type, current))
+        target: dict[str, Any] | None = None
+    elif after is None:  # 消したものを取り消す = 戻す(段階1では起きない。将来の削除のため)
+        if current is not None:
+            raise ConflictError(_conflict_text(item_type, current))
+        target = before
+    else:
+        if current is None:
+            raise ConflictError("取り消す記憶が、もうありません(完全に削除された可能性があります)")
+        changed = [k for k in after if k not in _SKIP_FIELDS and before.get(k) != after.get(k)]
+        if any(current.get(k) != after.get(k) for k in changed):
+            raise ConflictError(_conflict_text(item_type, current))
+        target = dict(current)
+        for k in changed:
+            target[k] = before.get(k)
+    with tracked(c, batch, "undo", item_type, item_id):
+        _write_row(c, item_type, item_id, target)
+
+
+def _conflict_text(item_type: str, row: dict[str, Any]) -> str:
+    text = row.get(TEXT_COLUMN.get(item_type, ""), "") or item_type
+    return (
+        f"「{_short(str(text))}」は、この変更のあとにも変更されています。"
+        "新しい方の変更から順に取り消してください"
+    )
+
+
+def _short(text: str) -> str:
+    return text if len(text) <= _PREVIEW_CHARS else text[: _PREVIEW_CHARS - 1] + "…"
+
+
+def _json_list(value: Any) -> list[str]:
+    try:
+        data = json.loads(value or "[]")
+    except (TypeError, ValueError):
+        return []
+    return [str(x) for x in data] if isinstance(data, list) else []
+
+
+# --- 画面・API からの操作(高い層) ---
+class MemoryGraph:
+    """記憶の窓(一覧・編集・忘れる・完全に削除・元に戻す)の操作。"""
+
+    def __init__(self, db_path: Path) -> None:
+        # 表は Store(store.py)が起動時に版7まで作ってある前提。同じファイルを開く
+        self._path = db_path
+
+    # --- そろえる ---
+    def reconcile(self) -> dict[str, int]:
+        """事実・出来事とノードの食い違いを直す(起動時に呼ぶ「突き合わせ」)。
+
+        書き込みはすべてこの係を通すので、ふだんは何も起きない。古い版のアプリで書いた、
+        手で DB を直した、などで食い違ったときのための保険。直した件数を返す。
+        """
+        fixed = removed = 0
+        with connect(self._path) as c:
+            stale = c.execute(
+                "SELECT 'fact' AS t, f.id FROM facts f LEFT JOIN mem_nodes n ON n.id=f.id "
+                "WHERE n.id IS NULL OR n.label IS NOT f.content OR n.status IS NOT f.status "
+                "  OR n.importance IS NOT f.importance OR n.confidence IS NOT f.confidence "
+                "UNION ALL "
+                "SELECT 'episode', e.id FROM episodes e LEFT JOIN mem_nodes n ON n.id=e.id "
+                "WHERE n.id IS NULL OR n.label IS NOT e.summary OR n.status IS NOT e.status "
+                "  OR n.importance IS NOT e.importance"
+            ).fetchall()
+            for r in stale:
+                sync_node(c, r[0], r[1])
+                fixed += 1
+            removed = c.execute(
+                "DELETE FROM mem_nodes WHERE kind IN ('fact','episode') AND id NOT IN "
+                "(SELECT id FROM facts UNION ALL SELECT id FROM episodes)"
+            ).rowcount
+        return {"fixed": fixed, "removed": removed}
+
+    # --- 読む ---
+    def list_items(
+        self, item_type: str, status: str = "active", limit: int = 500
+    ) -> list[dict[str, Any]]:
+        """一覧(新しい順)。status は active / forgotten / superseded / all。"""
+        table = _table(item_type)
+        where = "" if status == "all" else "WHERE x.status=:status"
+        order = "x.rowid DESC" if item_type == "fact" else "x.ended_at DESC, x.rowid DESC"
+        with connect(self._path) as c:
+            rows = c.execute(
+                f"SELECT x.*, n.origin FROM {table} x LEFT JOIN mem_nodes n ON n.id=x.id "
+                f"{where} ORDER BY {order} LIMIT :limit",
+                {"status": status, "limit": limit},
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_item(self, item_type: str, item_id: str) -> dict[str, Any]:
+        """1件の詳細: 中身、ノードの origin、つながり(エッジ)、変更の記録。"""
+        with connect(self._path) as c:
+            item = snapshot(c, _check_type(item_type), item_id)
+            if item is None:
+                raise NotFoundError("その記憶は見つかりません")
+            edges = [
+                dict(r)
+                for r in c.execute(
+                    "SELECT e.*, s.label AS src_label, d.label AS dst_label FROM mem_edges e "
+                    "LEFT JOIN mem_nodes s ON s.id=e.src LEFT JOIN mem_nodes d ON d.id=e.dst "
+                    "WHERE e.src=? OR e.dst=? ORDER BY e.rowid",
+                    (item_id, item_id),
+                )
+            ]
+            history = self._history(c, item_id)
+        return {"item": item, "edges": edges, "history": history}
+
+    @staticmethod
+    def _history(c: sqlite3.Connection, item_id: str) -> list[dict[str, Any]]:
+        out = []
+        for r in c.execute(
+            "SELECT * FROM mem_revisions WHERE item_id=? ORDER BY rowid", (item_id,)
+        ):
+            d = dict(r)
+            d["before"] = None if d.pop("before_json") is None else json.loads(r["before_json"])
+            d["after"] = None if d.pop("after_json") is None else json.loads(r["after_json"])
+            out.append(d)
+        return out
+
+    def changes(self, limit: int = 50, actor: str | None = None) -> list[dict[str, Any]]:
+        """最近の変更を、操作(batch)ごとに新しい順で。「元に戻す」の一覧に使う。"""
+        with connect(self._path) as c:
+            batches = c.execute(
+                "SELECT batch_id, actor, reason, MIN(created_at) AS created_at, "
+                "MAX(undone_by) AS undone_by, MIN(rowid) AS r FROM mem_revisions "
+                "WHERE (:actor IS NULL OR actor=:actor) "
+                "GROUP BY batch_id ORDER BY r DESC LIMIT :limit",
+                {"actor": actor, "limit": limit},
+            ).fetchall()
+            out = []
+            for b in batches:
+                items = []
+                for r in c.execute(
+                    "SELECT action, item_type, item_id, before_json, after_json "
+                    "FROM mem_revisions WHERE batch_id=? ORDER BY rowid",
+                    (b["batch_id"],),
+                ):
+                    items.append(
+                        {
+                            "action": r["action"],
+                            "item_type": r["item_type"],
+                            "item_id": r["item_id"],
+                            "before": _describe(r["item_type"], r["before_json"]),
+                            "after": _describe(r["item_type"], r["after_json"]),
+                        }
+                    )
+                out.append(
+                    {
+                        "batch_id": b["batch_id"],
+                        "actor": b["actor"],
+                        "reason": b["reason"],
+                        "created_at": b["created_at"],
+                        "undone_by": b["undone_by"],
+                        "changes": items,
+                    }
+                )
+        return out
+
+    # --- 直す ---
+    def edit(self, item_type: str, item_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        """マスターが画面で直す。changes は直す列だけ(content/summary, category, importance,
+        expires_at, pinned)。
+
+        事実の文を直したときは上書きしない: 直した文で新しい版を作り、古い版は「置き換え済み」にして
+        supersedes の線でつなぐ(ADR 0116 論点6)。直した版は「マスターが確かめた」(confirmed)。
+        文以外(分類・重要度・期限・固定)だけなら、その行を直す(変更前は履歴に残る)。
+        """
+        _check_type(item_type)
+        unknown = set(changes) - EDITABLE[item_type]
+        if unknown:
+            raise GraphError(f"直せない項目です: {', '.join(sorted(unknown))}")
+        batch = Batch("master", "画面で直した")
+        with connect(self._path) as c:
+            row = snapshot(c, item_type, item_id)
+            if row is None:
+                raise NotFoundError("その記憶は見つかりません")
+            if row["status"] != "active":
+                raise GraphError(
+                    "忘れた・置き換え済みの記憶は直せません。先に「思い出す」で戻してください"
+                )
+            text_col = TEXT_COLUMN[item_type]
+            new_text = changes.get(text_col)
+            target = item_id
+            if item_type == "fact" and new_text is not None and new_text != row["content"]:
+                target = self._new_version(c, batch, row, new_text)
+                origin: str | None = None
+            elif new_text is not None and new_text != row[text_col]:
+                origin = "confirmed"  # 出来事の文を直した = 確かめた
+            else:
+                origin = None
+            sets = {k: v for k, v in changes.items() if k != text_col}
+            if item_type == "episode" and new_text is not None:
+                sets["summary"] = new_text
+            if sets or origin:
+                with tracked(c, batch, "edit", item_type, target, origin=origin):
+                    if sets:
+                        if item_type == "fact":
+                            sets["updated_at"] = now_iso()
+                        cols = ", ".join(f"{k}=:{k}" for k in sets)
+                        c.execute(
+                            f"UPDATE {TABLES[item_type]} SET {cols} WHERE id=:id",
+                            {**sets, "id": target},
+                        )
+                        if "summary" in sets:
+                            index_text(c, item_type, target, sets["summary"])
+        return {"batch_id": batch.id, "item_id": target}
+
+    @staticmethod
+    def _new_version(c: sqlite3.Connection, batch: Batch, old: dict[str, Any], text: str) -> str:
+        nid = new_id()
+        now = now_iso()
+        with tracked(c, batch, "revise", "fact", nid, origin="confirmed"):
+            c.execute(
+                "INSERT INTO facts(id,category,content,kind,confidence,importance,pinned,"
+                "expires_at,source_message_ids,source_character_id,extractor_model,"
+                "created_at,updated_at) VALUES(?,?,?,'fact',1.0,?,?,?,?,?,NULL,?,?)",
+                (
+                    nid,
+                    old["category"],
+                    text,
+                    old["importance"],
+                    old["pinned"],
+                    old["expires_at"],
+                    old["source_message_ids"],
+                    old["source_character_id"],
+                    now,
+                    now,
+                ),
+            )
+            index_text(c, "fact", nid, text)
+        with tracked(c, batch, "supersede", "fact", old["id"]):
+            c.execute(
+                "UPDATE facts SET status='superseded', superseded_by=?, updated_at=? WHERE id=?",
+                (nid, now, old["id"]),
+            )
+        add_edge(
+            c,
+            batch,
+            nid,
+            old["id"],
+            "supersedes",
+            origin="confirmed",
+            rationale="マスターが画面で直した",
+        )
+        return nid
+
+    def set_status(self, item_type: str, item_id: str, status: str) -> dict[str, Any]:
+        """忘れる(forgotten)/ 思い出す(active に戻す)。忘れても行も原文も残る。"""
+        _check_type(item_type)
+        if status not in ("active", "forgotten"):
+            raise GraphError("状態は active か forgotten です")
+        action = "forget" if status == "forgotten" else "restore"
+        batch = Batch(
+            "master", "画面で忘れさせた" if status == "forgotten" else "画面で思い出させた"
+        )
+        with connect(self._path) as c:
+            row = snapshot(c, item_type, item_id)
+            if row is None:
+                raise NotFoundError("その記憶は見つかりません")
+            if row["status"] == "superseded" and status == "active":
+                raise GraphError("置き換え済みの古い版は戻せません。新しい版を直してください")
+            with tracked(c, batch, action, item_type, item_id):
+                sets = "status=?" + (", updated_at=?" if item_type == "fact" else "")
+                args: list[Any] = [status] + ([now_iso()] if item_type == "fact" else [])
+                c.execute(f"UPDATE {TABLES[item_type]} SET {sets} WHERE id=?", (*args, item_id))
+        return {"batch_id": batch.id, "item_id": item_id}
+
+    def confirm(self, item_type: str, item_id: str) -> dict[str, Any]:
+        """「合っている」と確かめる。推測(inference)は事実になり、確かさは 1.0 になる。"""
+        _check_type(item_type)
+        batch = Batch("master", "画面で確かめた")
+        with connect(self._path) as c:
+            if snapshot(c, item_type, item_id) is None:
+                raise NotFoundError("その記憶は見つかりません")
+            with tracked(c, batch, "confirm", item_type, item_id, origin="confirmed"):
+                if item_type == "fact":
+                    c.execute(
+                        "UPDATE facts SET kind='fact', confidence=1.0, updated_at=? WHERE id=?",
+                        (now_iso(), item_id),
+                    )
+        return {"batch_id": batch.id, "item_id": item_id}
+
+    # --- 元に戻す ---
+    def undo(self, batch_id: str) -> dict[str, Any]:
+        """1回の操作(batch)をまとめて取り消す。取り消しも新しい操作として記録する。"""
+        with connect(self._path) as c:
+            revs = c.execute(
+                "SELECT * FROM mem_revisions WHERE batch_id=? ORDER BY rowid DESC", (batch_id,)
+            ).fetchall()
+            if not revs:
+                raise NotFoundError("その変更は見つかりません")
+            if revs[0]["undone_by"]:
+                raise GraphError("この変更は、もう取り消してあります")
+            batch = Batch("master", f"取り消し({revs[0]['reason'] or revs[0]['actor']})")
+            removed: list[str] = []
+            kept: list[str] = []
+            for rev in revs:  # 新しい変更から順に戻す(同じ操作の中の順番も逆にたどる)
+                _revert(c, batch, rev)
+                if rev["item_type"] in TEXT_COLUMN:
+                    exists = snapshot(c, rev["item_type"], rev["item_id"]) is not None
+                    (kept if exists else removed).append(rev["item_id"])
+            c.execute("UPDATE mem_revisions SET undone_by=? WHERE batch_id=?", (batch.id, batch_id))
+        # 画面は、選んでいた記憶が消えたら(直した版の取り消しなど)、戻った方を選び直す
+        return {
+            "batch_id": batch.id,
+            "reverted": len(revs),
+            "removed": removed,
+            "kept": [k for k in kept if k not in removed],
+        }
+
+    # --- 完全に削除 ---
+    def purge_preview(
+        self, item_type: str, item_id: str, with_related: bool = False
+    ) -> dict[str, Any]:
+        """完全に削除すると何が消えるか(消す前に画面で見せる)。"""
+        with connect(self._path) as c:
+            items, messages, related = _purge_plan(c, _check_type(item_type), item_id, with_related)
+            return {
+                "items": [_brief(c, t, i) for t, i in sorted(items)],
+                "messages": len(messages),
+                "related": [_brief(c, t, i) for t, i in sorted(related)],
+            }
+
+    def purge(self, item_type: str, item_id: str, with_related: bool = False) -> dict[str, int]:
+        """完全に削除する(取り消せない)。
+
+        消すもの: その記憶と、その古い版・新しい版、元になった会話の原文、検索の索引と埋め込み、
+        つながり(エッジ)、変更の記録。with_related なら、同じ原文から作られたほかの記憶も消す。
+        残すもの: 「いつ、何の種類を消したか」だけの印(mem_deletions。文は残さない)。
+        """
+        with connect(self._path) as c:
+            # 消した場所を 0 で上書きする(ファイルの空き領域に文が残らないように)
+            c.execute("PRAGMA secure_delete=ON")
+            items, messages, _ = _purge_plan(c, _check_type(item_type), item_id, with_related)
+            edges: set[str] = set()
+            for _, i in items:
+                edges |= {
+                    r[0] for r in c.execute("SELECT id FROM mem_edges WHERE src=? OR dst=?", (i, i))
+                }
+            now = now_iso()
+            for t, i in items:
+                c.execute(f"DELETE FROM {TABLES[t]} WHERE id=?", (i,))
+                c.execute("DELETE FROM memory_fts WHERE item_id=?", (i,))
+                c.execute("DELETE FROM memory_embeddings WHERE item_id=?", (i,))
+                c.execute("DELETE FROM mem_nodes WHERE id=?", (i,))
+                c.execute("DELETE FROM mem_aliases WHERE node_id=?", (i,))
+                c.execute("DELETE FROM mem_revisions WHERE item_id=?", (i,))
+                c.execute(
+                    "INSERT INTO mem_deletions(id,item_type,item_id,n_messages,deleted_at) "
+                    "VALUES(?,?,?,?,?)",
+                    (new_id(), t, i, len(messages) if i == item_id else 0, now),
+                )
+            for e in edges:
+                c.execute("DELETE FROM mem_edges WHERE id=?", (e,))
+                c.execute("DELETE FROM mem_revisions WHERE item_id=?", (e,))
+            for m in messages:
+                c.execute("DELETE FROM messages WHERE id=?", (m,))
+            # キーワード検索の索引(FTS5)の中にも、消した文の断片が残らないようにする
+            # (SQLite 3.44 より古いと使えない。そのときは索引の作り直しで消える)
+            with suppress(sqlite3.OperationalError):
+                c.execute("INSERT INTO memory_fts(memory_fts) VALUES('optimize')")
+        return {"items": len(items), "messages": len(messages), "edges": len(edges)}
+
+
+def _purge_plan(
+    c: sqlite3.Connection, item_type: str, item_id: str, with_related: bool
+) -> tuple[set[tuple[str, str]], set[str], set[tuple[str, str]]]:
+    """(消す記憶, 消す原文の発言 ID, 同じ原文から作られたほかの記憶)。"""
+    if snapshot(c, item_type, item_id) is None:
+        raise NotFoundError("その記憶は見つかりません")
+    items = _with_versions(c, {(item_type, item_id)})
+    messages = _sources(c, items)
+    related: set[tuple[str, str]] = set()
+    if messages:
+        for t, table in (("fact", "facts"), ("episode", "episodes")):
+            for r in c.execute(f"SELECT id, source_message_ids FROM {table}"):
+                if (t, r["id"]) not in items and messages & set(_json_list(r[1])):
+                    related.add((t, r["id"]))
+        related = _with_versions(c, related) - items
+    if with_related:
+        items |= related
+        messages |= _sources(c, related)
+    existing = {
+        r[0] for m in messages for r in c.execute("SELECT id FROM messages WHERE id=?", (m,))
+    }
+    return items, existing, related
+
+
+def _with_versions(c: sqlite3.Connection, start: set[tuple[str, str]]) -> set[tuple[str, str]]:
+    """事実の古い版・新しい版(置き換えの鎖)も含めた集合。同じ中身が別の版に残らないように。"""
+    out: set[tuple[str, str]] = set()
+    queue = list(start)
+    while queue:
+        key = queue.pop()
+        if key in out:
+            continue
+        out.add(key)
+        t, i = key
+        if t != "fact":
+            continue
+        row = c.execute("SELECT superseded_by FROM facts WHERE id=?", (i,)).fetchone()
+        if row and row[0]:
+            queue.append(("fact", row[0]))
+        queue += [
+            ("fact", r[0]) for r in c.execute("SELECT id FROM facts WHERE superseded_by=?", (i,))
+        ]
+    return out
+
+
+def _sources(c: sqlite3.Connection, items: set[tuple[str, str]]) -> set[str]:
+    out: set[str] = set()
+    for t, i in items:
+        row = c.execute(f"SELECT source_message_ids FROM {TABLES[t]} WHERE id=?", (i,)).fetchone()
+        if row:
+            out |= set(_json_list(row[0]))
+    return out
+
+
+def _brief(c: sqlite3.Connection, item_type: str, item_id: str) -> dict[str, Any]:
+    row = snapshot(c, item_type, item_id) or {}
+    return {
+        "item_type": item_type,
+        "item_id": item_id,
+        "text": row.get(TEXT_COLUMN[item_type], ""),
+        "status": row.get("status"),
+    }
+
+
+def _describe(item_type: str, raw: str | None) -> dict[str, Any] | None:
+    """変更の一覧に出す短い説明。画面が「何が変わったか」だけを見せられるよう、要点の列だけ。"""
+    if raw is None:
+        return None
+    data = json.loads(raw)
+    if item_type == "edge":
+        return {"text": data.get("type"), "status": data.get("status")}
+    return {
+        "text": _short(str(data.get(TEXT_COLUMN[item_type], ""))),
+        "status": data.get("status"),
+        "pinned": bool(data.get("pinned")),
+        "importance": data.get("importance"),
+        "origin": data.get("origin"),
+    }
+
+
+def _check_type(item_type: str) -> str:
+    if item_type not in TEXT_COLUMN:
+        raise GraphError("種類は fact か episode です")
+    return item_type
+
+
+def _table(item_type: str) -> str:
+    return TABLES[_check_type(item_type)]

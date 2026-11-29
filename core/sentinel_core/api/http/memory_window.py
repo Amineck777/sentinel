@@ -1,0 +1,186 @@
+"""記憶の窓(一覧・編集・忘れる・完全に削除・元に戻す・不具合の記録)の API。
+
+記憶のグラフ化 設計書 v0.1 の段階1。書き込みはすべて memory/graph.py(グラフの係)を通す。
+- GET    /v1/memory/items?type=fact|episode&status=active|forgotten|superseded|all
+- GET    /v1/memory/items/{type}/{id}            詳細(中身・つながり・変更の記録)
+- PATCH  /v1/memory/items/{type}/{id}            直す(文・分類・重要度・期限・固定)
+- POST   /v1/memory/items/{type}/{id}/forget     忘れる(思い出さないだけ。行も原文も残る)
+- POST   /v1/memory/items/{type}/{id}/restore    思い出す(忘れたものを戻す)
+- POST   /v1/memory/items/{type}/{id}/confirm    「合っている」と確かめる
+- GET    /v1/memory/items/{type}/{id}/purge      完全に削除すると何が消えるか
+- DELETE /v1/memory/items/{type}/{id}?confirm=yes 完全に削除(取り消せない)
+- GET    /v1/memory/changes                      最近の変更(操作ごと)
+- POST   /v1/memory/changes/{batch_id}/undo      その操作を取り消す
+- GET    /v1/problems                            不具合の記録(エラーの返答・失敗した記憶づくり)
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field, field_validator
+
+from sentinel_core.api.http.memory import UTF8JSONResponse
+from sentinel_core.memory.graph import ConflictError, GraphError, MemoryGraph, NotFoundError
+from sentinel_core.memory.longterm import FACT_CATEGORIES
+
+router = APIRouter(default_response_class=UTF8JSONResponse)
+
+# 画面から入れられる文の長さの上限(記憶はプロンプトに入るので、長すぎると枠を食う)
+MAX_TEXT = 400
+
+
+class EditBody(BaseModel):
+    """直す項目だけを送る(送らなかった項目は変えない)。expires_at は null で期限を消す。"""
+
+    content: str | None = Field(default=None, max_length=MAX_TEXT)
+    summary: str | None = Field(default=None, max_length=MAX_TEXT * 2)
+    category: str | None = None
+    importance: float | None = Field(default=None, ge=0.0, le=1.0)
+    expires_at: str | None = None
+    pinned: bool | None = None
+
+    @field_validator("content", "summary")
+    @classmethod
+    def _not_blank(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
+            raise ValueError("空の文にはできません。消したいときは「忘れる」を使ってください")
+        return None if v is None else v.strip()
+
+    @field_validator("category")
+    @classmethod
+    def _known_category(cls, v: str | None) -> str | None:
+        if v is not None and v not in FACT_CATEGORIES:
+            raise ValueError(f"分類は {', '.join(FACT_CATEGORIES)} のどれかです")
+        return v
+
+    @field_validator("expires_at")
+    @classmethod
+    def _iso_date(cls, v: str | None) -> str | None:
+        if v:
+            date.fromisoformat(v)  # 2026-12-01 の形でなければ ValueError
+        return v or None
+
+
+def _graph(request: Request) -> MemoryGraph:
+    graph: MemoryGraph = request.app.state.graph
+    return graph
+
+
+def _call(fn: Any, *args: Any, **kw: Any) -> Any:
+    """グラフの係の失敗を、画面が読める HTTP のエラーにする。"""
+    try:
+        return fn(*args, **kw)
+    except NotFoundError as e:
+        raise HTTPException(404, str(e)) from e
+    except ConflictError as e:
+        raise HTTPException(409, str(e)) from e
+    except GraphError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+def _reindex(request: Request) -> None:
+    """直した・戻した記憶の埋め込みを裏で作る(すぐ意味の検索で引けるように)。"""
+    request.app.state.memory.schedule_index()
+
+
+@router.get("/memory/items")
+async def list_items(
+    request: Request, type: str = "fact", status: str = "active", limit: int = 500
+) -> dict[str, Any]:
+    if status not in ("active", "forgotten", "superseded", "all"):
+        raise HTTPException(400, "status は active / forgotten / superseded / all です")
+    items = _call(_graph(request).list_items, type, status, max(1, min(limit, 2000)))
+    return {"items": items, "categories": list(FACT_CATEGORIES)}
+
+
+@router.get("/memory/items/{item_type}/{item_id}")
+async def get_item(request: Request, item_type: str, item_id: str) -> dict[str, Any]:
+    result: dict[str, Any] = _call(_graph(request).get_item, item_type, item_id)
+    return result
+
+
+@router.patch("/memory/items/{item_type}/{item_id}")
+async def edit_item(
+    request: Request, item_type: str, item_id: str, body: EditBody
+) -> dict[str, Any]:
+    changes = body.model_dump(include=body.model_fields_set)
+    if "pinned" in changes and changes["pinned"] is not None:
+        changes["pinned"] = 1 if changes["pinned"] else 0
+    # null を送ってよいのは期限だけ(期限を消す)。ほかの null は「変えない」とみなす
+    changes = {k: v for k, v in changes.items() if v is not None or k == "expires_at"}
+    if not changes:
+        raise HTTPException(400, "直す項目がありません")
+    result: dict[str, Any] = _call(_graph(request).edit, item_type, item_id, changes)
+    _reindex(request)
+    return result
+
+
+@router.post("/memory/items/{item_type}/{item_id}/forget")
+async def forget_item(request: Request, item_type: str, item_id: str) -> dict[str, Any]:
+    result: dict[str, Any] = _call(_graph(request).set_status, item_type, item_id, "forgotten")
+    return result
+
+
+@router.post("/memory/items/{item_type}/{item_id}/restore")
+async def restore_item(request: Request, item_type: str, item_id: str) -> dict[str, Any]:
+    result: dict[str, Any] = _call(_graph(request).set_status, item_type, item_id, "active")
+    _reindex(request)
+    return result
+
+
+@router.post("/memory/items/{item_type}/{item_id}/confirm")
+async def confirm_item(request: Request, item_type: str, item_id: str) -> dict[str, Any]:
+    result: dict[str, Any] = _call(_graph(request).confirm, item_type, item_id)
+    return result
+
+
+@router.get("/memory/items/{item_type}/{item_id}/purge")
+async def purge_preview(
+    request: Request, item_type: str, item_id: str, with_related: bool = False
+) -> dict[str, Any]:
+    result: dict[str, Any] = _call(_graph(request).purge_preview, item_type, item_id, with_related)
+    return result
+
+
+@router.delete("/memory/items/{item_type}/{item_id}")
+async def purge_item(
+    request: Request,
+    item_type: str,
+    item_id: str,
+    confirm: str = "",
+    with_related: bool = False,
+) -> dict[str, Any]:
+    """完全に削除する。取り消せないので、confirm=yes が無ければ断る。"""
+    if confirm != "yes":
+        raise HTTPException(400, "完全に削除するには ?confirm=yes を付けてください")
+    # 動いている記憶づくりを止める(消している最中の原文から、記憶を作り直さないように)
+    request.app.state.memory.on_user_activity()
+    result: dict[str, Any] = _call(_graph(request).purge, item_type, item_id, with_related)
+    return {"deleted": result}
+
+
+@router.get("/memory/changes")
+async def list_changes(
+    request: Request, limit: int = 50, actor: str | None = None
+) -> dict[str, Any]:
+    return {"changes": _graph(request).changes(max(1, min(limit, 500)), actor or None)}
+
+
+@router.post("/memory/changes/{batch_id}/undo")
+async def undo_change(request: Request, batch_id: str) -> dict[str, Any]:
+    result: dict[str, Any] = _call(_graph(request).undo, batch_id)
+    _reindex(request)
+    return result
+
+
+@router.get("/problems")
+async def problems(request: Request, limit: int = 100) -> dict[str, Any]:
+    """不具合の記録。アプリのエラーは記憶にしない(2026-11-29 の決定)ので、ここで別に見る。"""
+    n = max(1, min(limit, 500))
+    return {
+        "turns": request.app.state.store.error_turns(n),
+        "memory_jobs": request.app.state.longterm.failed_jobs(n),
+    }

@@ -36,10 +36,11 @@ export default defineConfig(({ mode }) => {
     clearScreen: false,
     build: {
       rollupOptions: {
-        // チャット画面とアバター試作ページの2ページ構成
+        // チャット画面・アバター窓・記憶の窓の3ページ構成
         input: {
           main: fileURLToPath(new URL("index.html", import.meta.url)),
           avatar: fileURLToPath(new URL("avatar.html", import.meta.url)),
+          memory: fileURLToPath(new URL("memory.html", import.meta.url)),
         },
       },
     },

@@ -1,0 +1,190 @@
+import { useCallback, useEffect, useState } from "react";
+import { resolveCore, type CoreInfo } from "../../api/client";
+import { ChangesView } from "./ChangesView";
+import { DetailPanel } from "./DetailPanel";
+import { ItemList } from "./ItemList";
+import { call, post, type Done, type Item, type ItemType } from "./memoryApi";
+import { ProblemsView } from "./ProblemsView";
+
+/**
+ * 記憶の窓(memory.html)。チャット窓の上の帯の「記憶」ボタンで開く別窓。
+ * 記憶のグラフ化 設計書 v0.1 の段階1: 一覧・編集・忘れる・完全に削除・元に戻す・不具合の記録。
+ * グラフの表示(段階2)はあとでタブを足す。
+ */
+type Tab = "list" | "changes" | "problems";
+export type StatusFilter = "active" | "forgotten" | "superseded" | "all";
+
+/** 直したあとに下に出す知らせ。batch があれば「元に戻す」を押せる */
+type Toast = { text: string; batch?: string; error?: boolean };
+
+export function MemoryApp() {
+  const [core, setCore] = useState<CoreInfo | null>(null);
+  const [coreError, setCoreError] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>("list");
+  const [itemType, setItemType] = useState<ItemType>("fact");
+  const [status, setStatus] = useState<StatusFilter>("active");
+  const [items, setItems] = useState<Item[]>([]);
+  const [categories, setCategories] = useState<string[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  // 何かを直したら増やす。一覧・詳細・変更の記録がこれを見て読み直す
+  const [version, setVersion] = useState(0);
+  const [toast, setToast] = useState<Toast | null>(null);
+
+  useEffect(() => {
+    resolveCore().then(setCore, (e: unknown) => setCoreError(String(e)));
+  }, []);
+
+  useEffect(() => {
+    if (!core) return;
+    let alive = true;
+    call<{ items: Item[]; categories: string[] }>(
+      core,
+      `/memory/items?type=${itemType}&status=${status}`,
+    ).then(
+      (r) => {
+        if (!alive) return;
+        setItems(r.items);
+        setCategories(r.categories);
+      },
+      (e: unknown) => alive && setToast({ text: errText(e), error: true }),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [core, itemType, status, version]);
+
+  // 知らせは少したったら消す(元に戻すを押す時間は残す)
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), toast.batch ? 12000 : 6000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  /** 変更を送り、一覧を読み直して、元に戻せる知らせを出す */
+  const run = useCallback(async (label: string, action: () => Promise<Done | null>) => {
+    try {
+      const done = await action();
+      setVersion((v) => v + 1);
+      if (done?.item_id) setSelected(done.item_id); // 直した版(新しい版)を選んだままにする
+      setToast({ text: label, batch: done?.batch_id });
+    } catch (e) {
+      setToast({ text: errText(e), error: true });
+    }
+  }, []);
+
+  const undo = useCallback(
+    (batch: string) => {
+      if (!core) return;
+      void run("取り消しました", async () => {
+        const r = await call<{ removed: string[]; kept: string[] }>(
+          core,
+          `/memory/changes/${batch}/undo`,
+          post(),
+        );
+        // 選んでいた記憶が取り消しで消えたら(直した版など)、戻った方を選び直す
+        setSelected((cur) => (cur && r.removed.includes(cur) ? (r.kept[0] ?? null) : cur));
+        return null;
+      });
+    },
+    [core, run],
+  );
+
+  if (coreError) return <div className="mem-empty">コアに接続できません: {coreError}</div>;
+  if (!core) return <div className="mem-empty">コアに接続しています…</div>;
+
+  return (
+    <div className="mem">
+      <header className="mem-rail">
+        <span className="brand">SENTINEL</span>
+        <span className="mem-rail__title">記憶</span>
+        <nav className="mem-tabs" role="tablist">
+          <TabButton current={tab} value="list" onPick={setTab}>
+            一覧
+          </TabButton>
+          <TabButton current={tab} value="changes" onPick={setTab}>
+            変更の記録
+          </TabButton>
+          <TabButton current={tab} value="problems" onPick={setTab}>
+            不具合の記録
+          </TabButton>
+        </nav>
+      </header>
+
+      {tab === "list" && (
+        <div className="mem-body">
+          <ItemList
+            items={items}
+            itemType={itemType}
+            status={status}
+            selected={selected}
+            onType={(t) => {
+              setItemType(t);
+              setSelected(null);
+            }}
+            onStatus={setStatus}
+            onSelect={setSelected}
+          />
+          {selected && (
+            <DetailPanel
+              key={selected}
+              core={core}
+              itemType={itemType}
+              itemId={selected}
+              categories={categories}
+              version={version}
+              run={run}
+              onUndo={undo}
+              onClose={() => setSelected(null)}
+              onSelect={setSelected}
+            />
+          )}
+        </div>
+      )}
+      {tab === "changes" && <ChangesView core={core} version={version} onUndo={undo} />}
+      {tab === "problems" && <ProblemsView core={core} />}
+
+      {toast && (
+        <div className={`mem-toast${toast.error ? " mem-toast--error" : ""}`} role="status">
+          <span>{toast.text}</span>
+          {toast.batch && (
+            <button
+              onClick={() => {
+                const b = toast.batch!;
+                setToast(null);
+                undo(b);
+              }}
+            >
+              元に戻す
+            </button>
+          )}
+          <button className="mem-toast__close" onClick={() => setToast(null)} aria-label="閉じる">
+            ×
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TabButton(props: {
+  current: Tab;
+  value: Tab;
+  onPick: (t: Tab) => void;
+  children: string;
+}) {
+  const on = props.current === props.value;
+  return (
+    <button
+      role="tab"
+      aria-selected={on}
+      className={`mem-tab${on ? " mem-tab--on" : ""}`}
+      onClick={() => props.onPick(props.value)}
+    >
+      {props.children}
+    </button>
+  );
+}
+
+export function errText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}

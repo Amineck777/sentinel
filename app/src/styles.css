@@ -226,3 +226,24 @@ body {
     margin-left: auto;
   }
 }
+
+/* レールの「記憶」ボタン(キャラと設定の間)。設定の歯車と同じ枠で、文字つき */
+.rail__memory {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dim);
+  font: inherit;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+.rail__memory:hover,
+.rail__memory:focus-visible {
+  color: var(--text);
+  border-color: var(--dim);
+}

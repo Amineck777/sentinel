@@ -30,6 +30,17 @@ fn open_settings(app: &tauri::AppHandle) {
     }
 }
 
+/// 記憶の窓を出して前に持ってくる(チャット窓の上の帯の「記憶」ボタン)。
+/// チャット窓にほかの窓を操作する権限を渡さないよう、窓の操作はここ(Rust 側)で行う
+#[tauri::command]
+fn open_memory(app: tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("memory") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
 /// 窓の表示・非表示を切り替える。窓は tauri.conf.json の label で指す
 fn toggle_window(app: &tauri::AppHandle, label: &str) {
     if let Some(win) = app.get_webview_window(label) {
@@ -114,6 +125,7 @@ fn main() {
             avatar::avatar_cursor,
             avatar::show_chat,
             get_hotkey,
+            open_memory,
         ])
         .setup(|app| {
             // --- sidecar起動(リリースビルドのみ。devは make core-dev に接続) ---

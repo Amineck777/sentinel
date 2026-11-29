@@ -12,10 +12,12 @@ export function StatusRail(props: {
   active: string;
   onSwitchCharacter: (id: string) => void;
   onOpenSettings: () => void;
+  onOpenMemory: () => void;
   voice: VoiceStatus | null;
   onToggleVoice: () => void;
 }) {
   const { coreState, health, characters, active, onSwitchCharacter, onOpenSettings } = props;
+  const { onOpenMemory } = props;
   const { voice, onToggleVoice } = props;
   // 声: オフ=灰、オンで VOICEVOX(同梱 CORE かアプリ)が使える=水色、オンなのに使えない=黄
   const voiceState = !voice?.enabled ? "connecting" : voice.available ? "linked" : "offline";
@@ -50,10 +52,33 @@ export function StatusRail(props: {
           ))}
         </select>
       </label>
+      {/* 記憶の窓(キャラと設定の間。記憶の一覧・編集・元に戻す) */}
+      <button className="rail__memory" onClick={onOpenMemory} title="記憶の窓を開く">
+        <MemoryIcon /> 記憶
+      </button>
       <button className="gear" onClick={onOpenSettings} aria-label="設定" title="設定">
         <GearIcon />
       </button>
     </header>
+  );
+}
+
+/** 記憶のアイコン(点と線のつながり = 記憶のグラフ) */
+function MemoryIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M6 7l6 4 6-5M12 11l-5 7M12 11l6 6"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+      <circle cx="6" cy="7" r="2.3" fill="currentColor" />
+      <circle cx="18" cy="6" r="2.3" fill="currentColor" />
+      <circle cx="12" cy="11" r="2.6" fill="currentColor" />
+      <circle cx="7" cy="18" r="2.1" fill="currentColor" />
+      <circle cx="18" cy="17" r="2.1" fill="currentColor" />
+    </svg>
   );
 }
 

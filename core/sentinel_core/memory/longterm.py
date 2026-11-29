@@ -8,6 +8,8 @@
   途中で失敗・中断しても、半端な記憶が残らない
 - 事実の訂正は上書きしない。古い方を superseded にして、新しい方を superseded_by で指す
 - キーワード検索の索引(memory_fts)は、出来事・事実を書くのと同じトランザクションで足す
+- 出来事・事実を書くときは、記憶のグラフの係(graph.py)の tracked を通す。
+  グラフのノードを同じトランザクションでそろえ、変更の記録(取り消しに使う)も残すため
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from sentinel_core.memory import graph
 from sentinel_core.memory.store import now_iso
 
 log = logging.getLogger("sentinel.memory")
@@ -230,27 +233,15 @@ class LongTermStore:
         """1回分の結果と、その記録(memory_jobs)を1トランザクションで書く。件数を返す。"""
         now = now_iso()
         counts = {"episodes": 0, "facts": 0, "corrections": 0}
+        # 1回の記憶づくりで変えたものは、まとめて取り消せる1つの操作にする
+        batch = graph.Batch("extractor", f"記憶づくり({model or '不明なモデル'})")
         with self._tx() as c:
             if result.episode is not None:
                 eid = _new_id()
-                c.execute(
-                    "INSERT INTO episodes(id,character_id,session_id,started_at,ended_at,summary,"
-                    "importance,source_message_ids,extractor_model,created_at) "
-                    "VALUES(?,?,?,?,?,?,?,?,?,?)",
-                    (
-                        eid,
-                        character_id,
-                        session_id,
-                        messages[0].created_at,
-                        messages[-1].created_at,
-                        result.episode.summary,
-                        result.episode.importance,
-                        json.dumps(result.episode.source_message_ids),
-                        model,
-                        now,
-                    ),
-                )
-                self._index(c, "episode", eid, result.episode.summary)
+                with graph.tracked(c, batch, "create", "episode", eid):
+                    self._insert_episode(
+                        c, eid, session_id, character_id, messages, result, model, now
+                    )
                 counts["episodes"] = 1
             # 似た事実がすでにあれば足さない(会話のまとまりごとに同じ事実が何度も出るため)。
             # 代わりに既存の方を「再確認した」として、更新日時と確かさを上げる
@@ -263,16 +254,17 @@ class LongTermStore:
             for fact in result.facts:
                 same = next((k for k in known if is_similar(k[1], fact.content)), None)
                 if same is not None:
-                    c.execute(
-                        "UPDATE facts SET confidence=?, updated_at=? WHERE id=?",
-                        (max(same[2], fact.confidence), now, same[0]),
-                    )
+                    with graph.tracked(c, batch, "reconfirm", "fact", same[0]):
+                        c.execute(
+                            "UPDATE facts SET confidence=?, updated_at=? WHERE id=?",
+                            (max(same[2], fact.confidence), now, same[0]),
+                        )
                     continue
-                fid = self._insert_fact(c, fact, character_id, model, now)
+                fid = self._insert_fact(c, batch, fact, character_id, model, now)
                 known.append((fid, fact.content, fact.confidence))  # 同じ回の中の重複も防ぐ
                 counts["facts"] += 1
             for corr in result.corrections:
-                if self._apply_correction(c, corr, character_id, model, now, messages):
+                if self._apply_correction(c, batch, corr, character_id, model, now, messages):
                     counts["corrections"] += 1
             c.execute(
                 "INSERT INTO memory_jobs(id,session_id,character_id,from_rowid,to_rowid,status,"
@@ -326,15 +318,62 @@ class LongTermStore:
                 ),
             )
 
+    @staticmethod
+    def _insert_episode(
+        c: sqlite3.Connection,
+        eid: str,
+        session_id: str,
+        character_id: str | None,
+        messages: list[PendingMessage],
+        result: Extraction,
+        model: str | None,
+        now: str,
+    ) -> None:
+        assert result.episode is not None
+        c.execute(
+            "INSERT INTO episodes(id,character_id,session_id,started_at,ended_at,summary,"
+            "importance,source_message_ids,extractor_model,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (
+                eid,
+                character_id,
+                session_id,
+                messages[0].created_at,
+                messages[-1].created_at,
+                result.episode.summary,
+                result.episode.importance,
+                json.dumps(result.episode.source_message_ids),
+                model,
+                now,
+            ),
+        )
+        graph.index_text(c, "episode", eid, result.episode.summary)
+
     def _insert_fact(
         self,
         c: sqlite3.Connection,
+        batch: graph.Batch,
         fact: NewFact,
         character_id: str | None,
         model: str | None,
         now: str,
+        action: str = "create",
+        origin: str | None = None,
     ) -> str:
         fid = _new_id()
+        with graph.tracked(c, batch, action, "fact", fid, origin=origin):
+            self._write_fact(c, fid, fact, character_id, model, now)
+        return fid
+
+    @staticmethod
+    def _write_fact(
+        c: sqlite3.Connection,
+        fid: str,
+        fact: NewFact,
+        character_id: str | None,
+        model: str | None,
+        now: str,
+    ) -> None:
         c.execute(
             "INSERT INTO facts(id,category,content,kind,confidence,importance,expires_at,"
             "source_message_ids,source_character_id,extractor_model,created_at,updated_at) "
@@ -354,12 +393,12 @@ class LongTermStore:
                 now,
             ),
         )
-        self._index(c, "fact", fid, fact.content)
-        return fid
+        graph.index_text(c, "fact", fid, fact.content)
 
     def _apply_correction(
         self,
         c: sqlite3.Connection,
+        batch: graph.Batch,
         corr: Correction,
         character_id: str | None,
         model: str | None,
@@ -374,14 +413,17 @@ class LongTermStore:
             return False
         if corr.action == "forget":
             # 忘れる = 思い出さないだけ。行も原文も残す(論点6の2。完全削除は画面から)
-            c.execute(
-                "UPDATE facts SET status='forgotten', updated_at=? WHERE id=?", (now, old["id"])
-            )
+            with graph.tracked(c, batch, "forget", "fact", old["id"]):
+                c.execute(
+                    "UPDATE facts SET status='forgotten', updated_at=? WHERE id=?",
+                    (now, old["id"]),
+                )
             return True
         if corr.action == "replace" and corr.new_content:
             # 新しい事実を足し、古い方は「置き換え済み」にして新しい方を指す(上書きしない)
             new_id = self._insert_fact(
                 c,
+                batch,
                 NewFact(
                     category=old["category"],
                     content=corr.new_content,
@@ -394,23 +436,32 @@ class LongTermStore:
                 character_id,
                 model,
                 now,
+                action="correct",
+                origin="stated",  # 会話での訂正 = マスター本人が言ったこと
             )
-            c.execute(
-                "UPDATE facts SET status='superseded', superseded_by=?, updated_at=? WHERE id=?",
-                (new_id, now, old["id"]),
-            )
+            with graph.tracked(c, batch, "supersede", "fact", old["id"]):
+                c.execute(
+                    "UPDATE facts SET status='superseded', superseded_by=?, updated_at=? "
+                    "WHERE id=?",
+                    (new_id, now, old["id"]),
+                )
             # 固定枠の指定は新しい方へ引き継ぐ
             if old["pinned"]:
-                c.execute("UPDATE facts SET pinned=1 WHERE id=?", (new_id,))
+                with graph.tracked(c, batch, "pin", "fact", new_id):
+                    c.execute("UPDATE facts SET pinned=1 WHERE id=?", (new_id,))
+            # 会話での訂正 = マスター本人が言ったこと
+            graph.add_edge(
+                c,
+                batch,
+                new_id,
+                old["id"],
+                "supersedes",
+                origin="stated",
+                rationale="会話の中でマスターが訂正した",
+                evidence=[m.id for m in messages],
+            )
             return True
         return False
-
-    @staticmethod
-    def _index(c: sqlite3.Connection, item_type: str, item_id: str, text: str) -> None:
-        c.execute(
-            "INSERT INTO memory_fts(text,item_type,item_id) VALUES(?,?,?)",
-            (text, item_type, item_id),
-        )
 
     # --- 読む ---
     def active_facts(self, limit: int = 40) -> list[dict[str, Any]]:
@@ -456,11 +507,23 @@ class LongTermStore:
 
         記憶は原文から作る二次記録なので、記憶づくりの指示文を直したときなどに、
         これで消してから作り直せる(ADR 0105・0116)。消した件数を返す。
-        注意: 画面で直した事実や固定枠の指定(PR4)も消える。
+        注意: 画面で直した事実や固定枠の指定、記憶のグラフ(ノード・関係・変更の記録)も消える。
+        完全に削除した印(mem_deletions)は残す(原文がもう無いので、作り直しても戻らない)。
         """
         out: dict[str, int] = {}
+        tables = (
+            "episodes",
+            "facts",
+            "memory_fts",
+            "memory_jobs",
+            "memory_embeddings",
+            "mem_nodes",
+            "mem_edges",
+            "mem_aliases",
+            "mem_revisions",
+        )
         with self._tx() as c:
-            for table in ("episodes", "facts", "memory_fts", "memory_jobs", "memory_embeddings"):
+            for table in tables:
                 out[table] = int(c.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
                 c.execute(f"DELETE FROM {table}")
         return out
@@ -566,27 +629,51 @@ class LongTermStore:
                 )[:limit]
         return [MemoryHit(t, i, txt, d) for t, i, txt, d in rows if d <= max_distance]
 
-    def merge_duplicate(self, new_id: str, old_id: str) -> None:
+    def merge_duplicate(self, new_id: str, old_id: str, distance: float | None = None) -> None:
         """意味がほぼ同じ事実の、新しい方を古い方へまとめる(言い換えの重複を消す)。
 
         新しい方は「置き換え済み」にして古い方を指す(行は消さない。画面から確かめられる)。
         古い方は「再確認した」ことになるので、更新日時と確かさを上げる。
+        AI が自動でまとめたものなので、変更の記録を残し、記憶の窓から取り消せるようにする。
         """
         now = now_iso()
+        why = "意味がほぼ同じ言い換えとしてまとめた"
+        if distance is not None:
+            why += f"(距離 {distance:.3f})"
+        batch = graph.Batch("dedup", why)
         with self._tx() as c:
             new = c.execute(
                 "SELECT confidence FROM facts WHERE id=? AND status='active'", (new_id,)
             ).fetchone()
             if new is None:
                 return
-            c.execute(
-                "UPDATE facts SET status='superseded', superseded_by=?, updated_at=? WHERE id=?",
-                (old_id, now, new_id),
-            )
-            c.execute(
-                "UPDATE facts SET confidence=MAX(confidence, ?), updated_at=? WHERE id=?",
-                (float(new[0]), now, old_id),
-            )
+            with graph.tracked(c, batch, "merge", "fact", new_id):
+                c.execute(
+                    "UPDATE facts SET status='superseded', superseded_by=?, updated_at=? "
+                    "WHERE id=?",
+                    (old_id, now, new_id),
+                )
+            with graph.tracked(c, batch, "reconfirm", "fact", old_id):
+                c.execute(
+                    "UPDATE facts SET confidence=MAX(confidence, ?), updated_at=? WHERE id=?",
+                    (float(new[0]), now, old_id),
+                )
+            graph.add_edge(c, batch, old_id, new_id, "supersedes", rationale=why)
+
+    def is_confirmed(self, fact_id: str) -> bool:
+        """マスターが画面で確かめた・直した事実か(自動のまとめの対象にしないため)。"""
+        with self._tx() as c:
+            row = c.execute("SELECT origin FROM mem_nodes WHERE id=?", (fact_id,)).fetchone()
+        return bool(row) and row[0] == "confirmed"
+
+    def failed_jobs(self, limit: int = 100) -> list[dict[str, Any]]:
+        """失敗した記憶づくり(新しい順)。記憶の窓の「不具合の記録」で見せる。"""
+        with self._tx() as c:
+            rows = c.execute(
+                "SELECT * FROM memory_jobs WHERE status='failed' ORDER BY rowid DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     # --- キーワード検索 ---
     def search_keyword(
