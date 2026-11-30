@@ -3,6 +3,7 @@ import "./settings.css";
 import type { Health } from "../chat/types";
 import { VoiceSection } from "../voice/VoiceSection";
 import type { Voice } from "../voice/useVoice";
+import { OutfitSection } from "./OutfitSection";
 import { getHotkey, isTauri, pickVrmFile, useShellSettings } from "./shellSettings";
 
 /** 右上のギアから開く設定画面。窓の右側に重ねて出す */
@@ -100,6 +101,9 @@ export function SettingsPanel(props: {
               <p className="settings__note">
                 アバターを掴むと窓ごと動かせます。ダブルクリックで状態・表情・口パクの試験パネル。
               </p>
+
+              <h3 className="settings__sub">衣装</h3>
+              <OutfitSection settings={settings} change={change} />
 
               <h3 className="settings__sub">ふるまい</h3>
               <label className="settings__row">

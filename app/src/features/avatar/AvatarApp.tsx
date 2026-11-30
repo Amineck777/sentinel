@@ -11,8 +11,10 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   DEFAULT_SHELL_SETTINGS,
   getSettings,
+  hiddenPartsOf,
   onSettingsChanged,
   readAvatarModel,
+  reportAvatarParts,
   type ShellSettings,
 } from "../settings/shellSettings";
 import { AvatarStage, EMOTIONS, type Emotion, type ModelInfo } from "./avatarStage";
@@ -51,7 +53,8 @@ const STATE_LABEL: Record<Exclude<AvatarState, "sleeping">, string> = {
 type Status =
   | { kind: "idle" }
   | { kind: "loading"; source: string }
-  | { kind: "ready"; info: ModelInfo; source: string }
+  /** modelPath: 設定画面で選んだモデルならそのパス(衣装の保存のキー)。ドロップや開発用モデルは null */
+  | { kind: "ready"; info: ModelInfo; source: string; modelPath: string | null }
   | { kind: "error"; message: string };
 
 export function AvatarApp() {
@@ -87,13 +90,13 @@ export function AvatarApp() {
     if (stageRef.current) stageRef.current.followCursor = shell.avatarFollowCursor;
   }, [shell.avatarFollowCursor]);
 
-  const load = useCallback(async (url: string, source: string) => {
+  const load = useCallback(async (url: string, source: string, modelPath: string | null = null) => {
     const stage = stageRef.current;
     if (!stage) return;
     setStatus({ kind: "loading", source });
     try {
       const info = await stage.load(url);
-      setStatus({ kind: "ready", info, source });
+      setStatus({ kind: "ready", info, source, modelPath });
     } catch (e) {
       setStatus({ kind: "error", message: e instanceof Error ? e.message : String(e) });
     }
@@ -122,7 +125,7 @@ export function AvatarApp() {
       const bytes = await readAvatarModel();
       if (cancelled) return;
       const url = URL.createObjectURL(new Blob([bytes]));
-      await load(url, fileName(path));
+      await load(url, fileName(path), path);
       URL.revokeObjectURL(url);
     };
 
@@ -164,6 +167,19 @@ export function AvatarApp() {
       stageRef.current = null;
     };
   }, [load]);
+
+  // 衣装: 読み込んだモデルの部位を設定画面へ知らせる(設定で選んだモデルのときだけ。
+  // ドロップしたモデルはパスが分からず、隠した部位を保存できないため)
+  useEffect(() => {
+    if (!IN_TAURI || status.kind !== "ready" || !status.modelPath) return;
+    reportAvatarParts({ modelPath: status.modelPath, parts: status.info.parts }).catch(() => {});
+  }, [status]);
+
+  // 衣装: 設定の「隠す部位」をモデルへ当てる。読み込み直後と、設定画面で切り替えたときに走る
+  useEffect(() => {
+    if (status.kind !== "ready") return;
+    stageRef.current?.setHiddenParts(hiddenPartsOf(shell, status.modelPath));
+  }, [status, shell]);
 
   useEffect(() => {
     // 背景の透明化は html/body に掛けないと効かないので、ルート要素に印を付ける
