@@ -34,7 +34,7 @@ from sentinel_core.memory.longterm import (
     PendingMessage,
 )
 from sentinel_core.memory.recall import Recaller, format_block, when_text
-from sentinel_core.memory.store import Store
+from sentinel_core.memory.store import Store, now_iso
 from sentinel_core.settings import Settings
 
 TOKEN = "test-token"
@@ -187,6 +187,17 @@ def test_edit_with_changed_flag_and_valid_from_only(tmp_path: Path):
     mg.undo(done["batch_id"])
     old = _row(store, STUDY)
     assert old["status"] == "active" and old["valid_to"] is None
+
+
+def test_edit_changed_with_empty_valid_from_starts_today(tmp_path: Path):
+    """「状況が変わった」で「いつから」を空で送ったら、新しい版は今日から(空で上書きしない)。"""
+    store, lt, mg = _setup(tmp_path)
+    _save(store, lt, [_fact(STUDY, "2026-04")])
+    fid = _row(store, STUDY)["id"]
+    mg.edit("fact", fid, {"content": DONE, "valid_from": None}, changed=True)
+    today = graph.local_day(now_iso())
+    assert _row(store, DONE)["valid_from"] == today
+    assert _row(store, STUDY)["valid_to"] == today
 
 
 def test_edit_without_changed_flag_inherits_start(tmp_path: Path):
