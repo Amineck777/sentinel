@@ -15,7 +15,7 @@ from sentinel_core.character.pack import CharacterPack
 # 2026-11-29.1: 長期記憶(固定枠・想起枠・使い方)を人格の文の後ろに足すようにした(ADR 0116 PR3)
 # 2026-11-29.2: 関係を1段たどった先の記憶も入れるようにした(記憶のグラフ 段階4)
 # 2026-11-29.3: しまった記憶(段階5)を固定枠から外し、検索では弱めるようにした
-PROMPT_VERSION = "2026-11-29.3"
+PROMPT_VERSION = "2026-11-30.1"
 
 BASE_SYSTEM_PROMPT = (
     "あなたはSENTINEL、ユーザーのPC上で動作するローカルアシスタントです。"

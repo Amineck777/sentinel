@@ -28,6 +28,7 @@ import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +45,7 @@ ENTITY_KINDS = ("person", "org", "place", "concept", "goal")
 ORIGINS = ("stated", "extracted", "inferred", "confirmed")
 # 画面で直せる列
 EDITABLE = {
-    "fact": {"content", "category", "importance", "expires_at", "pinned"},
+    "fact": {"content", "category", "importance", "expires_at", "pinned", "valid_from"},
     "episode": {"summary", "importance"},
     "entity": {"label", "kind", "aliases", "importance"},
 }
@@ -167,8 +168,9 @@ def sync_node(
             r["importance"],
             status,
             r["source_character_id"],
-            None,
-            r["expires_at"],  # 予定・約束の期限 = 有効期間の終わり
+            r.get("valid_from"),  # いつから正しいか(段階6。分からなければ空)
+            # いつまで正しかったか(状況が変わった古い版)。無ければ予定・約束の期限
+            r.get("valid_to") or r["expires_at"],
             r["created_at"],
             r["updated_at"],
         )
@@ -197,6 +199,39 @@ def sync_node(
         "updated_at=excluded.updated_at",
         values,
     )
+
+
+_WHEN = re.compile(r"^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$")
+
+
+def normalize_when(value: Any, today: date | None = None) -> str | None:
+    """「いつから」の日付を "YYYY" / "YYYY-MM" / "YYYY-MM-DD" にそろえる(段階6)。
+
+    会話では「2020年から」「先月から」のように細かさがまちまちなので、分かる細かさのまま残す。
+    形が違う・ありえない日付・未来の日付(today より後)は None(使わない)。
+    """
+    if not isinstance(value, str):
+        return None
+    m = _WHEN.match(value.strip())
+    if not m:
+        return None
+    y, mo, d = m.group(1), m.group(2), m.group(3)
+    try:
+        first = date(int(y), int(mo or 1), int(d or 1))  # 月・日が正しいかもここで見る
+    except ValueError:
+        return None
+    if first.year < 1900 or (today is not None and first > today):
+        return None
+    return value.strip()
+
+
+def local_day(stamp: str | None) -> str:
+    """DB の UTC 時刻("…Z")を、利用者の PC の日付("YYYY-MM-DD")にする。読めなければ今日。"""
+    try:
+        t = datetime.strptime(str(stamp), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    except ValueError:
+        return datetime.now().astimezone().date().isoformat()
+    return t.astimezone().date().isoformat()
 
 
 def node_status(row: dict[str, Any]) -> str:
@@ -662,7 +697,8 @@ class MemoryGraph:
                 for r in c.execute(
                     "SELECT n.id, n.kind, n.label, n.origin, n.confidence, n.importance, n.status, "
                     "n.character_id, n.valid_from, n.valid_to, n.created_at, n.updated_at, "
-                    f"f.category, f.pinned FROM mem_nodes n LEFT JOIN facts f ON f.id=n.id {where} "
+                    "f.category, f.pinned, f.valid_to AS changed_at "
+                    f"FROM mem_nodes n LEFT JOIN facts f ON f.id=n.id {where} "
                     "ORDER BY n.importance DESC, n.updated_at DESC LIMIT ?",
                     (limit,),
                 )
@@ -702,6 +738,8 @@ class MemoryGraph:
             n["degree"] = degree.get(n["id"], 0)
             n["aliases"] = aliases.get(n["id"], [])
             n["topic_id"] = member.get(n["id"])
+            n["period_from"], n["period_to"], n["on_timeline"] = _period(n)
+            n.pop("changed_at", None)
         return {"nodes": nodes, "edges": edges, "total": total, "topics": topics}
 
     # --- 読む ---
@@ -761,7 +799,8 @@ class MemoryGraph:
                 )
             ]
             history = self._history(c, item_id)
-        return {"item": item, "edges": edges, "history": history}
+            versions = _versions(c, item_id) if item_type == "fact" else []
+        return {"item": item, "edges": edges, "history": history, "versions": versions}
 
     @staticmethod
     def _history(c: sqlite3.Connection, item_id: str) -> list[dict[str, Any]]:
@@ -815,13 +854,19 @@ class MemoryGraph:
         return out
 
     # --- 直す ---
-    def edit(self, item_type: str, item_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+    def edit(
+        self, item_type: str, item_id: str, changes: dict[str, Any], changed: bool = False
+    ) -> dict[str, Any]:
         """マスターが画面で直す。changes は直す列だけ(content/summary, category, importance,
-        expires_at, pinned)。
+        expires_at, pinned, valid_from)。
 
         事実の文を直したときは上書きしない: 直した文で新しい版を作り、古い版は「置き換え済み」にして
         supersedes の線でつなぐ(ADR 0116 論点6)。直した版は「マスターが確かめた」(confirmed)。
-        文以外(分類・重要度・期限・固定)だけなら、その行を直す(変更前は履歴に残る)。
+        文以外(分類・重要度・期限・固定・いつから)だけなら、その行を直す(変更前は履歴に残る)。
+
+        changed(段階6): 文を直したのが「状況が変わった」ためか。True なら、古い版は
+        「その日まで正しかった」(valid_to)、新しい版は「その日から」(valid_from。指定が無ければ
+        今日)にする。False(間違いを直した)なら、新しい版は古い版の「いつから」を引き継ぐ。
         """
         _check_type(item_type)
         unknown = set(changes) - EDITABLE[item_type]
@@ -842,13 +887,19 @@ class MemoryGraph:
             new_text = changes.get(text_col)
             target = item_id
             if item_type == "fact" and new_text is not None and new_text != row["content"]:
-                target = self._new_version(c, batch, row, new_text)
+                if changed:
+                    since = changes.get("valid_from") or local_day(now_iso())
+                else:
+                    since = changes.get("valid_from", row["valid_from"])
+                target = self._new_version(c, batch, row, new_text, since, changed)
                 origin: str | None = None
             elif new_text is not None and new_text != row[text_col]:
                 origin = "confirmed"  # 出来事の文を直した = 確かめた
             else:
                 origin = None
             sets = {k: v for k, v in changes.items() if k != text_col}
+            if target != item_id:
+                sets.pop("valid_from", None)  # 新しい版を作るときに入れた
             if item_type == "episode" and new_text is not None:
                 sets["summary"] = new_text
             if sets or origin:
@@ -901,14 +952,25 @@ class MemoryGraph:
         return {"batch_id": batch.id, "item_id": item_id}
 
     @staticmethod
-    def _new_version(c: sqlite3.Connection, batch: Batch, old: dict[str, Any], text: str) -> str:
+    def _new_version(
+        c: sqlite3.Connection,
+        batch: Batch,
+        old: dict[str, Any],
+        text: str,
+        valid_from: str | None = None,
+        changed: bool = False,
+    ) -> str:
+        """直した文で新しい版を作り、古い版を置き換え済みにする。
+
+        changed なら古い版に valid_to(= 新しい版の valid_from)を入れる(状況が変わった)。
+        """
         nid = new_id()
         now = now_iso()
-        with tracked(c, batch, "revise", "fact", nid, origin="confirmed"):
+        with tracked(c, batch, "change" if changed else "revise", "fact", nid, origin="confirmed"):
             c.execute(
                 "INSERT INTO facts(id,category,content,kind,confidence,importance,pinned,"
                 "expires_at,source_message_ids,source_character_id,extractor_model,"
-                "created_at,updated_at) VALUES(?,?,?,'fact',1.0,?,?,?,?,?,NULL,?,?)",
+                "created_at,updated_at,valid_from) VALUES(?,?,?,'fact',1.0,?,?,?,?,?,NULL,?,?,?)",
                 (
                     nid,
                     old["category"],
@@ -920,13 +982,15 @@ class MemoryGraph:
                     old["source_character_id"],
                     now,
                     now,
+                    valid_from,
                 ),
             )
             index_text(c, "fact", nid, text)
         with tracked(c, batch, "supersede", "fact", old["id"]):
             c.execute(
-                "UPDATE facts SET status='superseded', superseded_by=?, updated_at=? WHERE id=?",
-                (nid, now, old["id"]),
+                "UPDATE facts SET status='superseded', superseded_by=?, updated_at=?, valid_to=? "
+                "WHERE id=?",
+                (nid, now, valid_from if changed else None, old["id"]),
             )
         add_edge(
             c,
@@ -935,7 +999,9 @@ class MemoryGraph:
             old["id"],
             "supersedes",
             origin="confirmed",
-            rationale="マスターが画面で直した",
+            rationale="マスターが画面で直した(状況が変わった)"
+            if changed
+            else "マスターが画面で直した",
         )
         return nid
 
@@ -1218,15 +1284,19 @@ class MemoryGraph:
         """提案を決める。action:
         - keep_a / keep_b: その方を残し、もう片方を「古い版」にする(重複はまとめる、
           食い違いは片方を正しいとする)。ものは、別名とつながりを残す方へ移す
+        - changed: 食い違い(事実)の「どちらも、その時は正しかった」(段階6)。新しい方を残し、
+          古い方は「その日まで正しかった」(valid_to)版にする。どちらが新しいかは「いつから」、
+          無ければ覚えた日で決める
         - confirm / remove: 弱い推測の関係の見直し(item_type = edge)。合っている → 確認済み、
           違う → 却下(思い出しで通らなくなる)
         - reject: 違う(別のこと・両方正しい。関係の見直しなら「そのまま残す」)。もう提案しない
         - hold: 保留(あとで決める)
         承認(keep_*)の変更は変更の記録に残り、取り消すと提案は未決に戻る。
         """
-        if action not in ("keep_a", "keep_b", "confirm", "remove", "reject", "hold"):
+        if action not in ("keep_a", "keep_b", "changed", "confirm", "remove", "reject", "hold"):
             raise GraphError(
-                "action は keep_a / keep_b / confirm / remove / reject / hold のどれかです"
+                "action は keep_a / keep_b / changed / confirm / remove / reject / hold の"
+                "どれかです"
             )
         with connect(self._path) as c:
             p = c.execute("SELECT * FROM mem_proposals WHERE id=?", (proposal_id,)).fetchone()
@@ -1237,12 +1307,14 @@ class MemoryGraph:
                     "この提案は、もう決めてあります。先に「戻す」で未決に戻してください"
                 )
             edge = p["item_type"] == "edge"
-            pair_action = action in ("keep_a", "keep_b")
+            pair_action = action in ("keep_a", "keep_b", "changed")
             edge_action = action in ("confirm", "remove")
             if (edge and pair_action) or (not edge and edge_action):
                 raise GraphError(
                     "関係の見直しは confirm / remove、組の提案は keep_a / keep_b で決めます"
                 )
+            if action == "changed" and (p["kind"] != "conflict" or p["item_type"] != "fact"):
+                raise GraphError("「変わった」は、事実の食い違いの提案だけで選べます")
             now = now_iso()
             if action in ("confirm", "remove"):
                 # 弱い推測の見直し(段階5): 合っている → 確認済み / 違う → 却下(線を外す)
@@ -1272,6 +1344,7 @@ class MemoryGraph:
                 )
                 return {"proposal_id": proposal_id, "status": status, "batch_id": None}
             keep, drop = (p["a_id"], p["b_id"]) if action == "keep_a" else (p["b_id"], p["a_id"])
+            rows = {}
             for i in (keep, drop):
                 row = snapshot(c, p["item_type"], i)
                 if row is None or row["status"] != "active":
@@ -1279,13 +1352,18 @@ class MemoryGraph:
                         "どちらかの記憶が、提案のあとで変わっています(直した・忘れた)。"
                         "この提案は「違う」で閉じてください"
                     )
-            why = (
-                "提案を承認: 同じこととしてまとめた"
-                if p["kind"] == "merge"
-                else "提案を承認: 食い違いの片方を正しいとした"
-            )
+                rows[i] = row
+            if action == "changed":
+                keep, drop = _newer_first(rows[p["a_id"]], rows[p["b_id"]])
+                why = "提案を承認: 状況が変わった(前の方も、その時は正しかった)"
+            elif p["kind"] == "merge":
+                why = "提案を承認: 同じこととしてまとめた"
+            else:
+                why = "提案を承認: 食い違いの片方を正しいとした"
             batch = Batch("master", why)
-            if p["item_type"] == "entity":
+            if action == "changed":
+                _change_fact(c, batch, rows[keep], rows[drop], why)
+            elif p["item_type"] == "entity":
                 _merge_entity(c, batch, keep, drop, why)
             else:
                 _supersede_fact(c, batch, keep, drop, why)
@@ -1433,6 +1511,122 @@ def _supersede_fact(c: sqlite3.Connection, batch: Batch, keep: str, drop: str, w
         # マスターが「こちらが正しい」と選んだので、確かめた記憶にする
         c.execute("UPDATE facts SET confidence=1.0, updated_at=? WHERE id=?", (now, keep))
     add_edge(c, batch, keep, drop, "supersedes", origin="confirmed", rationale=why)
+
+
+def day_start(value: str | None) -> str | None:
+    """ "YYYY" / "YYYY-MM" / "YYYY-MM-DD" / UTC 時刻を、その日付の初日("YYYY-MM-DD")にする。"""
+    if not value:
+        return None
+    if "T" in value:
+        return local_day(value)
+    return "-".join([*value.split("-"), "01", "01"][:3])
+
+
+def _period(n: dict[str, Any]) -> tuple[str | None, str | None, bool]:
+    """グラフの点の「いつからいつまで」(期間で絞る画面用。段階6)と、期間で絞るときに出すか。
+
+    - 事実: いつから(無ければ覚えた日)〜 いつまで(状況が変わった・予定の期限)
+    - 出来事: 会話の始まり 〜 終わり
+    - もの: 初めて出た日 〜(続いている)
+    期間で絞るときに出さない(on_timeline = False)もの: 忘れた記憶、間違いだった古い版
+    (置き換え済みで「いつまで」が無い)、まとめられたもの
+    """
+    status, kind = n["status"], n["kind"]
+    if kind == "fact":
+        start = day_start(n["valid_from"]) or local_day(n["created_at"])
+        on = status != "forgotten" and (status != "superseded" or bool(n.get("changed_at")))
+        return start, day_start(n["valid_to"]), on
+    if kind == "episode":
+        return day_start(n["valid_from"]), day_start(n["valid_to"]), status != "forgotten"
+    return local_day(n["created_at"]), None, status in ("active", "archived")
+
+
+# 移り変わりで見せる版の数の上限(訂正が何十回も続いても画面が埋まらないように)
+_MAX_VERSIONS = 30
+
+
+def _versions(c: sqlite3.Connection, fact_id: str) -> list[dict[str, Any]]:
+    """事実の版のつながり(置き換えの前後)を、古い順に。版が1つだけなら空(段階6)。
+
+    ended は、その版が終わった理由: changed = 状況が変わった(その時は正しかった)/
+    corrected = 間違いだった・まとめた / None = 今の版(または忘れた)。
+    """
+    seen: dict[str, dict[str, Any]] = {}
+    todo = [fact_id]
+    while todo and len(seen) < _MAX_VERSIONS:
+        fid = todo.pop()
+        if fid in seen:
+            continue
+        row = c.execute("SELECT * FROM facts WHERE id=?", (fid,)).fetchone()
+        if row is None:
+            continue
+        seen[fid] = dict(row)
+        if row["superseded_by"]:
+            todo.append(row["superseded_by"])
+        todo.extend(r[0] for r in c.execute("SELECT id FROM facts WHERE superseded_by=?", (fid,)))
+    if len(seen) < 2:
+        return []
+
+    # 並べ方: 置き換えのつながりで、今の版から何段さかのぼるか(遠いほど古い)。
+    # 同じ段なら(まとめた版が2つあるときなど)「いつから」の順。間違いを直した版は
+    # 「いつから」を引き継ぐので、日付だけでは前後が決まらない
+    def steps(r: dict[str, Any]) -> int:
+        n, cur = 0, r
+        while cur.get("superseded_by") in seen and n < _MAX_VERSIONS:
+            cur, n = seen[cur["superseded_by"]], n + 1
+        return n
+
+    out = []
+    for r in sorted(seen.values(), key=lambda r: (-steps(r), _when_key(r))):
+        ended = None
+        if r["status"] == "superseded":
+            ended = "changed" if r["valid_to"] else "corrected"
+        out.append(
+            {
+                "id": r["id"],
+                "content": r["content"],
+                "status": r["status"],
+                "valid_from": r["valid_from"],
+                "valid_to": r["valid_to"],
+                "created_at": r["created_at"],
+                "ended": ended,
+                "current": r["id"] == fact_id,
+            }
+        )
+    return out
+
+
+def _when_key(row: dict[str, Any]) -> tuple[str, str]:
+    """事実が「いつから」正しいかの並べ方。いつからが無ければ覚えた日。"""
+    return (str(row.get("valid_from") or local_day(row.get("created_at"))), str(row["created_at"]))
+
+
+def _newer_first(a: dict[str, Any], b: dict[str, Any]) -> tuple[str, str]:
+    """2つの事実のうち (新しい方, 古い方) の ID。"""
+    return (a["id"], b["id"]) if _when_key(a) >= _when_key(b) else (b["id"], a["id"])
+
+
+def _change_fact(
+    c: sqlite3.Connection, batch: Batch, new: dict[str, Any], old: dict[str, Any], why: str
+) -> None:
+    """古い事実を「状況が変わる前の版」にする(段階6)。
+
+    新しい方に「いつから」が無ければ覚えた日にし、古い方は「その日まで正しかった」にする。
+    """
+    now = now_iso()
+    since = new.get("valid_from") or local_day(new.get("created_at"))
+    with tracked(c, batch, "change", "fact", old["id"]):
+        c.execute(
+            "UPDATE facts SET status='superseded', superseded_by=?, valid_to=?, updated_at=? "
+            "WHERE id=?",
+            (new["id"], since, now, old["id"]),
+        )
+    with tracked(c, batch, "confirm", "fact", new["id"], origin="confirmed"):
+        c.execute(
+            "UPDATE facts SET confidence=1.0, valid_from=?, updated_at=? WHERE id=?",
+            (since, now, new["id"]),
+        )
+    add_edge(c, batch, new["id"], old["id"], "supersedes", origin="confirmed", rationale=why)
 
 
 def _merge_entity(c: sqlite3.Connection, batch: Batch, keep: str, drop: str, why: str) -> None:

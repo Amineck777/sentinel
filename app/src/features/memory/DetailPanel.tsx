@@ -12,11 +12,13 @@ import {
   STATUS_LABEL,
   call,
   isArchived,
+  isWhen,
   itemText,
   itemTypeOf,
   localTime,
   patch,
   post,
+  whenText,
   type Detail,
   type Done,
   type Entity,
@@ -128,6 +130,17 @@ export function DetailPanel(props: {
           <>
             <dt>分類</dt>
             <dd>{CATEGORY_LABEL[fact.category] ?? fact.category}</dd>
+            <dt>いつから</dt>
+            <dd>{fact.valid_from ? whenText(fact.valid_from) : "分からない"}</dd>
+            {fact.valid_to && (
+              <>
+                <dt>いつまで</dt>
+                <dd>
+                  {whenText(fact.valid_to)}
+                  <span className="mem-dim mem-small"> 状況が変わるまでは正しかった</span>
+                </dd>
+              </>
+            )}
             <dt>期限</dt>
             <dd>{fact.expires_at ?? "なし"}</dd>
             <dt>固定</dt>
@@ -219,6 +232,40 @@ export function DetailPanel(props: {
             完全に削除
           </button>
         </div>
+      )}
+
+      {detail.versions && detail.versions.length > 0 && (
+        <>
+          <h2>移り変わり</h2>
+          <ol className="mem-versions">
+            {detail.versions.map((v) => (
+              <li
+                key={v.id}
+                className={`mem-version${v.current ? " mem-version--current" : ""}${
+                  v.ended === "corrected" ? " mem-version--wrong" : ""
+                }`}
+              >
+                <span className="mem-version__when">{versionWhen(v)}</span>
+                {v.current ? (
+                  <span>{v.content}</span>
+                ) : (
+                  <button className="mem-link" onClick={() => props.onSelect(v.id, "fact")}>
+                    {v.content}
+                  </button>
+                )}
+                <span className="mem-dim mem-small">
+                  {v.ended === "changed"
+                    ? "状況が変わった(その時は正しかった)"
+                    : v.ended === "corrected"
+                      ? "置き換えた(間違い・言い直し・重複のまとめ)"
+                      : v.status === "active"
+                        ? "今"
+                        : (STATUS_LABEL[v.status] ?? v.status)}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </>
       )}
 
       {detail.edges.length > 0 && (
@@ -341,6 +388,15 @@ function relationText(type: string, out: boolean, self: ItemType, otherKind: str
   return pair ? pair[out ? 0 : 1] : type;
 }
 
+/** 版の期間。「2026年4月 〜 2026年10月」「2026年10月 〜」。いつからが無ければ覚えた日 */
+function versionWhen(v: NonNullable<Detail["versions"]>[number]): string {
+  const from = v.valid_from
+    ? whenText(v.valid_from)
+    : `${localTime(v.created_at).split(" ")[0]}に覚えた`;
+  if (v.ended === "corrected") return from;
+  return v.valid_to ? `${from} 〜 ${whenText(v.valid_to)}` : `${from} 〜`;
+}
+
 function Head(props: { onClose: () => void }) {
   return (
     <div className="mem-detail__head">
@@ -378,10 +434,19 @@ function TextForm(props: {
   const [category, setCategory] = useState(fact?.category ?? "");
   const [importance, setImportance] = useState(item.importance);
   const [expires, setExpires] = useState(fact?.expires_at ?? "");
+  // 段階6: いつから(年だけ・年月・年月日のどれでも)と、文を直す理由(状況が変わった)
+  const [since, setSince] = useState(fact?.valid_from ?? "");
+  const [changed, setChanged] = useState(false);
+  const textChanged = text.trim() !== itemText(item);
+  const sinceBad = since.trim() !== "" && !isWhen(since);
 
   const save = () => {
     const changes: Record<string, unknown> = {};
-    if (text.trim() !== itemText(item)) changes[fact ? "content" : "summary"] = text.trim();
+    if (textChanged) changes[fact ? "content" : "summary"] = text.trim();
+    if (fact && (since.trim() || null) !== (fact.valid_from ?? null)) {
+      changes.valid_from = since.trim() || null;
+    }
+    if (fact && textChanged && changed) changes.changed = true;
     if (importance !== item.importance) changes.importance = importance;
     if (fact && category !== fact.category) changes.category = category;
     if (fact && (expires || null) !== fact.expires_at) changes.expires_at = expires || null;
@@ -396,6 +461,30 @@ function TextForm(props: {
         <p className="mem-dim mem-small">
           文を直すと、元の文は「古い版」として残り、直した文が新しい版になります。
         </p>
+      )}
+      {fact && textChanged && (
+        <label className="mem-check">
+          <input type="checkbox" checked={changed} onChange={(e) => setChanged(e.target.checked)} />
+          状況が変わった(前の文も、その時は正しかった)
+        </label>
+      )}
+      {fact && textChanged && (
+        <p className="mem-dim mem-small">
+          {changed
+            ? "前の文は「いつまで」が付いた版として残り、移り変わりで見られます。いつからが空なら今日からにします。"
+            : "印を付けなければ、前の文は「間違いだった」版になります(いつからは引き継ぎます)。"}
+        </p>
+      )}
+      {fact && (
+        <label>
+          いつから(例: 2020、2020-05、2020-05-03。空 = 分からない)
+          <input
+            value={since}
+            placeholder={changed && textChanged ? "空なら今日" : ""}
+            aria-invalid={sinceBad}
+            onChange={(e) => setSince(e.target.value)}
+          />
+        </label>
       )}
       {fact && (
         <label>
@@ -427,7 +516,7 @@ function TextForm(props: {
         </label>
       )}
       <div className="mem-actions">
-        <button className="mem-primary" onClick={save} disabled={!text.trim()}>
+        <button className="mem-primary" onClick={save} disabled={!text.trim() || sinceBad}>
           保存
         </button>
         <button onClick={props.onCancel}>やめる</button>
