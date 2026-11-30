@@ -163,4 +163,5 @@ $r.debug.vector_hits | Format-Table text, distance
 
 - `sqlite-vec`(記憶の意味の検索)。配布ビルドでは `scripts/build_sidecar.py` が同梱する。上げたら配布ビルドで記憶の検索が動くか確かめる
 - `networkx`(話題のまとまり。段階5)。純 Python。入っていないとき、話題づくりだけを飛ばす(コアは動く)。上げたら配布ビルドで「今すぐ整理する」を押し、グラフの「色: 話題のまとまり」が出るか確かめる
+- `vite` は 6 系(2026-11-30 に 5 → 6.4.6。esbuild と vite 自身の開発サーバーの脆弱性対応)。7 系は Node 20.19 以上 / 22.12 以上が要る。8 系はビルドの中身が Rolldown に替わる大きな変更なので、上げるときは別の PR で3つの窓(チャット・アバター・記憶)と配布ビルドを確かめる。`npm audit` は時々見る
 - Ollama は embeddinggemma が動く版が必要(`ollama pull embeddinggemma` が通れば OK)
