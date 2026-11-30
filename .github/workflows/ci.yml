@@ -1,4 +1,4 @@
-# CI(実装方針 §7.3-1)。コアのテストとフロントの型チェック+ビルドを回す。
+# CI(実装方針 §7.3-1)。コアのテストと、フロントのテスト・型チェック・ビルドを回す。
 # sidecar ジョブで、配布用の単体実行ファイルが起動できるかも確かめる(方針 §5)。
 name: ci
 
@@ -55,6 +55,10 @@ jobs:
         run: |
           npm run lint
           npm run format:check
+        working-directory: app
+      # 画面を描かない計算(口パク・期間の帯・グラフの見た目・演出係)の単体テスト(Vitest)
+      - name: Unit tests (Vitest)
+        run: npm test
         working-directory: app
       - name: Type check + build
         run: npm run build

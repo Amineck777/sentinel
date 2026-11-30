@@ -1,6 +1,6 @@
 ---
 name: sentinel-check
-description: SENTINEL のコミット前チェック(Python テスト・ruff・mypy、フロントの ESLint・Prettier・ビルド、Rust の fmt・clippy)を一括で実行し、失敗を直す。「チェックして」「コミット前に確認」「CI と同じ検査」と言われたとき、またはコードを変えてコミットする前に使う。
+description: SENTINEL のコミット前チェック(Python テスト・ruff・mypy、フロントの Vitest・ESLint・Prettier・ビルド、Rust の fmt・clippy)を一括で実行し、失敗を直す。「チェックして」「コミット前に確認」「CI と同じ検査」と言われたとき、またはコードを変えてコミットする前に使う。
 ---
 
 # SENTINEL のコミット前チェック
@@ -21,7 +21,7 @@ CI(`.github/workflows/ci.yml`)と同じ検査を手元で回す。CI で初め�
 | 層 | 作業場所 | コマンド |
 |---|---|---|
 | Python | `core/`(venv 有効化) | `python -m pytest tests -q` / `python -m ruff check sentinel_core tests` / `python -m ruff format --check sentinel_core tests` / `python -m mypy` |
-| フロント | `app/` | `npm run lint` / `npm run format:check` / `npm run build` |
+| フロント | `app/` | `npm test`(Vitest) / `npm run lint` / `npm run format:check` / `npm run build` |
 | Rust | `app/src-tauri/` | `cargo fmt --check` / `cargo clippy -- -D warnings` / `cargo clippy --release -- -D warnings` |
 | sidecar | リポジトリ直下 | `python scripts/build_sidecar.py` → `python scripts/smoke_sidecar.py` |
 
