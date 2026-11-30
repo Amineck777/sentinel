@@ -24,7 +24,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from sentinel_core.character.registry import CharacterRegistry
 from sentinel_core.emotion.engine import AffectEngine
@@ -318,30 +318,50 @@ class MemoryScheduler:
             except EmbedError as e:
                 log.warning("埋め込みを作れませんでした(キーワード検索だけで続けます): %s", e)
                 break
-            for (item_type, item_id, _), vec in zip(items, vectors, strict=True):
-                # マスターが画面で直した・確かめた事実は、自動でまとめない(直した意味が消えるため)
-                if (
-                    item_type == "fact"
-                    and self._dedup_max_distance > 0
-                    and not self._lt.is_confirmed(item_id)
-                ):
-                    # 古い順に処理するので、すでに埋め込みのある事実 = 先にあった事実と比べる
-                    near = self._lt.search_vector(
-                        vec,
-                        model,
-                        None,
-                        limit=1,
-                        max_distance=self._dedup_max_distance,
-                        episodes=False,
-                    )
-                    if near and near[0].item_id != item_id:
-                        self._lt.merge_duplicate(item_id, near[0].item_id, near[0].score)
-                        log.info("同じ意味の事実をまとめました: %s → %s", item_id, near[0].item_id)
-                        merged += 1
-                        continue  # まとめた方は思い出さないので、埋め込みも要らない
-                self._lt.save_embedding(item_type, item_id, model, vec)
-                made += 1
-        self._link_similar(model)
+            # 重複探しと保存は、記憶が増えるほど重くなる(1件ごとに全部の記憶と距離を測る)。
+            # イベントループの上で動かすと返事や声が止まるので、別のスレッドで動かす(健康診断 H1)。
+            # DB の接続は呼び出しごとに開くので、スレッドをまたいでも安全
+            m, g = await asyncio.to_thread(self._store_vectors, model, items, vectors)
+            made += m
+            merged += g
+        # 「意味が近い」線を張るのも、全部の記憶との距離を測るので別のスレッドで
+        await asyncio.to_thread(self._link_similar, model)
+        return made, merged
+
+    def _store_vectors(
+        self,
+        model: str,
+        items: Sequence[tuple[str, str, str]],
+        vectors: Sequence[list[float]],
+    ) -> tuple[int, int]:
+        """埋め込みを保存する。言い換えの重複は先にあった事実へまとめる。(保存した数, まとめた数)
+
+        別のスレッドから呼ぶ(_index_embeddings)。イベントループの物(asyncio の鍵など)には触らない。
+        """
+        made = merged = 0
+        for (item_type, item_id, _), vec in zip(items, vectors, strict=True):
+            # マスターが画面で直した・確かめた事実は、自動でまとめない(直した意味が消えるため)
+            if (
+                item_type == "fact"
+                and self._dedup_max_distance > 0
+                and not self._lt.is_confirmed(item_id)
+            ):
+                # 古い順に処理するので、すでに埋め込みのある事実 = 先にあった事実と比べる
+                near = self._lt.search_vector(
+                    vec,
+                    model,
+                    None,
+                    limit=1,
+                    max_distance=self._dedup_max_distance,
+                    episodes=False,
+                )
+                if near and near[0].item_id != item_id:
+                    self._lt.merge_duplicate(item_id, near[0].item_id, near[0].score)
+                    log.info("同じ意味の事実をまとめました: %s → %s", item_id, near[0].item_id)
+                    merged += 1
+                    continue  # まとめた方は思い出さないので、埋め込みも要らない
+            self._lt.save_embedding(item_type, item_id, model, vec)
+            made += 1
         return made, merged
 
     def _link_similar(self, model: str) -> int:

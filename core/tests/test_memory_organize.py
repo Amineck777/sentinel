@@ -213,6 +213,72 @@ def test_candidates_and_each_pair_is_asked_once(tmp_path: Path):
     assert [r["status"] for r in org2.runs()] == ["done", "done"]
 
 
+async def _max_loop_lag(job: Any) -> float:
+    """job を待つあいだ、イベントループが何秒止まったか(いちばん長い停止)を測る。
+
+    5 ミリ秒ごとに起きる小さなタスクを横で走らせ、予定より遅れて起きた分の最大を返す。
+    """
+    stop = asyncio.Event()
+    worst = 0.0
+
+    async def ticker() -> None:
+        nonlocal worst
+        loop = asyncio.get_running_loop()
+        while not stop.is_set():
+            t = loop.time()
+            await asyncio.sleep(0.005)
+            worst = max(worst, loop.time() - t - 0.005)
+
+    tick = asyncio.create_task(ticker())
+    await asyncio.sleep(0.01)
+    await job
+    stop.set()
+    await tick
+    return worst
+
+
+def test_heavy_steps_do_not_block_the_event_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """整理の重い段(候補探し)と、埋め込みの線張りは別のスレッドで動く(健康診断 H1)。
+
+    記憶が数千件になると候補探しは数十秒かかる(scripts/bench_memory.py)。そのあいだ
+    イベントループが止まると、返事・声・WebSocket が止まる。重い段を 0.3 秒の眠りに差し替えて、
+    ループが 0.15 秒以上止まらないことを確かめる。
+    """
+    import time
+
+    store, lt, _ = _setup(tmp_path)
+    _remember(store, lt, [LIKE])
+    org = _organizer(store, lt, JudgeLLM({"results": []}))
+
+    def slow_candidates() -> list[Candidate]:
+        time.sleep(0.3)
+        return []
+
+    monkeypatch.setattr(org, "candidates", slow_candidates)
+    lag = asyncio.run(_max_loop_lag(org.run("manual")))
+    assert lag < 0.15
+
+    # 埋め込みの保存と「意味が近い」線張り(記憶づくりの後半)も同じ
+    _remember(store, lt, [CAT])
+    sched = MemoryScheduler(
+        lt,
+        object(),  # type: ignore[arg-type]  # LLM は使わない
+        CharacterRegistry(store.path.parent / "characters"),
+        "base",
+        startup_delay_seconds=-1,
+        embedder=TopicEmbedder(),
+        infer_nodes_per_run=0,
+    )
+
+    def slow_link(model: str) -> int:
+        time.sleep(0.3)
+        return 0
+
+    monkeypatch.setattr(sched, "_link_similar", slow_link)
+    lag = asyncio.run(_max_loop_lag(sched.index_embeddings()))
+    assert lag < 0.15
+
+
 def test_idle_trigger_waits_for_interval_and_busy_chat(tmp_path: Path):
     store, lt, _ = _setup(tmp_path)
     _remember(store, lt, [LIKE, HATE])
