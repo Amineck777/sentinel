@@ -1,0 +1,113 @@
+# 22 大きなクラスを Mixin で複数ファイルに分ける
+
+## 一言で
+
+1,855 行・1ファイルだった `core/sentinel_core/memory/graph.py` を、`graph/` フォルダ(パッケージ)の10ファイルに分けた。
+**外から見た形は1文字も変えない**ことを目標にして、`MemoryGraph` のメソッドは Mixin(クラスの一部分だけを持つ部品クラス)ごとのファイルへ、そのまま移した。
+テスト 288 件は1行も直さず通り、網羅率も同じ(graph の未実行 25 行のまま)。
+
+## 背景
+
+- 設計の健康診断(`docs/health/2026-11-30.md`)の H2「中心のクラスを責務ごとに分ける」の1本目
+- `graph.py` は、変更の記録と取り消し・名寄せ・提案の決定・移り変わり・グラフ表示・参照履歴が1ファイルにあり、1つの直しで読む範囲が広かった
+- 使う側が多い:`from sentinel_core.memory.graph import X` と、`from sentinel_core.memory import graph` → `graph.X` の形が、本体に12か所とテスト多数。import のパスが変わると全部直すことになる
+- なので目標は「**顔は同じ・中身を分ける**」。1ファイル1PR、移すだけの PR とロジックを直す PR を混ぜない
+
+## しくみ
+
+### 1. graph.py をフォルダにして、名前を出し直す
+
+`graph.py` を `graph/` に変えると、`import sentinel_core.memory.graph` は `graph/__init__.py` を読む。
+そこで `__init__.py` が各ファイルから名前を import し直し(**再エクスポート / re-export**)、`MemoryGraph` もここで組み立てる。
+使う側から見ると、ファイルが1つでもフォルダでも同じに見える。
+
+### 2. どの Mixin がどのファイルか
+
+| ファイル | 中身 | 層 |
+|---|---|---|
+| `base.py` | 表と列の決まり、エラー(`GraphError` など)、`new_id`、`connect`、`Batch`、`aliases_of`、小さな道具 | 土台 |
+| `dates.py` | 日付と時間(`normalize_when`、`local_day`、`node_status`、有効期間) | 低 |
+| `revisions.py` | 行の読み書きと変更の記録(`tracked`、`record`、`snapshot`、`sync_node`、`_revert`) | 低 |
+| `links.py` | 線(エッジ)と「もの」の書き込み(`add_edge`、`upsert_entity`、`name_keys`) | 低 |
+| `views.py` | `ViewsMixin`:グラフ、一覧、詳細(移り変わり)、参照履歴。一番大きい(327 行) | 窓 |
+| `history.py` | `HistoryMixin`:変更の一覧 `changes`、元に戻す `undo` | 窓 |
+| `edits.py` | `EditsMixin`:`edit`、`set_status`、`archive`、`confirm`、`judge_edge` | 窓 |
+| `proposals.py` | `ProposalsMixin`:提案の一覧・決定・開き直し | 窓 |
+| `purge.py` | `PurgeMixin`:完全に削除(`purge_preview`、`purge`) | 窓 |
+| `__init__.py` | 再エクスポート、`MemoryGraph`(起動時の `reconcile` と `backfill_links` だけ持つ) | 組み立て |
+
+`MemoryGraph` は `class MemoryGraph(ViewsMixin, EditsMixin, ProposalsMixin, HistoryMixin, PurgeMixin)`。
+各 Mixin は `self._path`(DB のパス)だけに頼る作りで、クラス本体に `_path: Path` と型だけ書いてある(mypy に「この属性がある」と教える)。
+
+### 3. 層を一方向にする
+
+```
+base → dates → revisions → links → 窓の操作(views / history / edits / proposals / purge)
+```
+
+下の層は上を import しない。これで循環 import(AがBを、BがAを読む)が起きない。
+
+### 4. 選ばなかった案
+
+- **案A:中身を関数にして、`MemoryGraph` のメソッドは1行で呼ぶだけ**:引数の並びを2か所に書くことになり、直すたびにずれる
+- **案B:`graph.py` を残して横に helper ファイルを置く**:「書き込みは必ずグラフの係を通す」という決まりの境目がぼやける
+- **Mixin**:メソッドを**1文字も変えず**に移せるのが決め手。`self.xxx()` の呼び方も変わらない
+
+### 5. 手で切り貼りしない
+
+コメントや引数の既定値の取りこぼしは、手作業だと気づけない。そこで小さなスクリプトで行の範囲ごと移し、
+移す前(`c57c8c5` の `graph.py`)と後で、各関数・メソッドを **AST(構文木。コードの構造をデータにしたもの)** で比べ、全部一致を確かめた。
+ファイル内の import 文だけが新しく書いたもの。
+
+## やってみる
+
+リポジトリ直下で、1行ずつ。
+
+```powershell
+core\.venv\Scripts\python.exe scripts\arch_health.py
+core\.venv\Scripts\python.exe -m pytest core\tests -q
+```
+
+- arch_health:「大きすぎるクラス」が 3 → 2、「大きすぎるファイル」が 6 → 5 になっている。graph の最大は `views.py` の 327 行
+- pytest:288 件がテストを直さずに通る
+- 昔の形を見るには `git show c57c8c5:core/sentinel_core/memory/graph.py`
+
+## ハマりどころ
+
+### 1. 層の循環
+
+`snapshot`(`revisions.py`)が `aliases_of` を使い、`upsert_entity`(`links.py`)が `tracked`(`revisions.py`)を使う。
+`aliases_of` を `links.py` に置くと **revisions ⇄ links の循環**になる。
+対処:`aliases_of` と `_ENTITY_IN` を土台の `base.py` に下ろし、上の一方向の並びにした。
+
+### 2. Mixin どうしの呼び出しを mypy は知らない
+
+`reopen_proposal`(提案を開き直す)は `self.undo()` を呼ぶ。`undo` は別の Mixin(`HistoryMixin`)にあるので、mypy は「そんなメソッドは無い」と言う。
+対処:`class ProposalsMixin(HistoryMixin)` と、使う側を子にした。
+その結果、`MemoryGraph` の親の並びは **`ProposalsMixin` を `HistoryMixin` より前**に書く必要がある。逆にすると、Python が
+「MRO(Method Resolution Order。メソッドを探す順番)を決められない」という `TypeError` を出す(子が親より後ろに来る並びは矛盾するため)。
+
+### 3. mypy strict は「暗黙の再エクスポート」を許さない
+
+mypy の strict には `no_implicit_reexport` が入っている。`__init__.py` で import しただけの名前は「外に出していない」扱いで、
+`from sentinel_core.memory.graph import X` が型検査で怒られる。
+対処:`__init__.py` に **`__all__`**(`from ... import *` や型検査に「この名前が公開だ」と伝える文字列のリスト)を書き、公開名を並べた。
+新しく公開したい名前を足したら、`__all__` にも足すこと。
+
+### 4. 先頭に `_` のついた名前
+
+`_json_list` など `_` 始まりの名前も、各 Mixin のファイルが `base.py` から直接 import している。
+`__all__` に載せたのは外から使う名前だけ(`__init__.py` で `_json_list` は import しているが `__all__` には無い)。
+
+## 次にやること
+
+H2 の残りも同じ考え方で分ける予定。`memory/longterm.py`(`LongTermStore` 40 メソッド)、`emotion/engine.py`(`AffectEngine` 39 メソッド)。
+やったらこのノートに節を足す。
+
+## 確認問題
+
+1. `graph.py` をフォルダにしても、`from sentinel_core.memory.graph import MemoryGraph` が動くのはなぜか。
+2. 案A(関数にして1行で呼ぶ)を選ばなかった理由は何か。
+3. `aliases_of` を `links.py` ではなく `base.py` に置いたのはなぜか。
+4. `MemoryGraph` の親の並びで `ProposalsMixin` を `HistoryMixin` より前にする理由と、逆にしたときのエラーは何か。
+5. `__all__` を書かないと、mypy strict でどんなことが起きるか。
