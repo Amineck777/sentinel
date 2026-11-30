@@ -101,6 +101,7 @@ SENTINEL_AVATAR_VRM=C:/path/to/model.vrm
 
 ## 学習ノートと Claude Code スキル
 
+- `docs/health/` … 設計の健康診断(定期的に構造を測り、直す順番を決める。`scripts/arch_health.py`)
 - `docs/learning/` … なぜこう作ったか・何でつまずいたかを残す学習ノート(読む順番は README)
 - `.claude/skills/` … Claude Code で使えるスキル
   - `/sentinel-check` コミット前に CI と同じ検査を回す
