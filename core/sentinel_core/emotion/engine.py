@@ -26,9 +26,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sentinel_core.emotion import body, feelings, memo, rules, waves
+from sentinel_core.emotion import body, feelings, memo, relationship, rules, waves
 from sentinel_core.emotion.body import BodyParams, BodyState, Pulse, SleepState
 from sentinel_core.emotion.feelings import Feeling
+from sentinel_core.emotion.judge import BreakAffect
 from sentinel_core.emotion.rules import Appraisal, Context
 
 log = logging.getLogger("sentinel.affect")
@@ -110,14 +111,110 @@ class AffectEngine:
         return BodyState(pulses=pulses, sleep=sleep)
 
     def _with_drift(self, c: sqlite3.Connection, character_id: str, p: BodyParams) -> BodyParams:
-        """保存してある長期の揺らぎ(PR5 で作る)を性質に重ねる。今は空のまま。"""
+        """保存してある長期の揺らぎを性質に重ねる。
+
+        - 親しさ: 高いほどオキシトシンの基準点が上がる(絆。PR4、relationship.py)
+        - 長期の揺らぎ(アロスタシス): PR5 で作る。今は空のまま
+        """
         row = c.execute(
-            "SELECT drift FROM affect_state WHERE character_id = ?", (character_id,)
+            "SELECT drift, closeness FROM affect_state WHERE character_id = ?", (character_id,)
         ).fetchone()
-        drift = json.loads(row["drift"]) if row and row["drift"] else {}
+        drift = (
+            {k: float(v) for k, v in json.loads(row["drift"]).items()}
+            if row and row["drift"]
+            else {}
+        )
+        closeness = float(row["closeness"]) if row else relationship.CLOSENESS_INIT
+        shift = relationship.oxytocin_shift(closeness)
+        if shift:
+            drift["oxytocin"] = drift.get("oxytocin", 0.0) + shift
         if not drift:
             return p
-        return replace(p, drift={k: float(v) for k, v in drift.items()})
+        return replace(p, drift=drift)
+
+    def _relation(self, c: sqlite3.Connection, character_id: str) -> tuple[float, float]:
+        """今の(信頼, 親しさ)。まだ記録が無ければ初期値。"""
+        row = c.execute(
+            "SELECT trust, closeness FROM affect_state WHERE character_id = ?", (character_id,)
+        ).fetchone()
+        if not row:
+            return relationship.TRUST_INIT, relationship.CLOSENESS_INIT
+        return float(row["trust"]), float(row["closeness"])
+
+    def _day_start(self, now: datetime, p: BodyParams) -> datetime:
+        """マスターの時間帯での、今日の 0 時(1日の上限を数える区切り)。"""
+        local = now.astimezone(p.tz) if p.tz else now.astimezone()
+        return local.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def _change_relation(
+        self,
+        c: sqlite3.Connection,
+        character_id: str,
+        p: BodyParams,
+        now: datetime,
+        d_trust: float,
+        d_closeness: float,
+        *,
+        reason: str,
+        source: str,
+        episode_id: str | None = None,
+        message_id: str | None = None,
+        milestone: str | None = None,
+    ) -> dict[str, Any] | None:
+        """信頼・親しさを動かし、履歴に1行残す。1回・1日の上限で縮める(relationship.py)。
+
+        何も動かず節目も無ければ記録しない(None)。
+        """
+        since = to_iso(self._day_start(now, p))
+        used = c.execute(
+            "SELECT coalesce(sum(d_trust), 0) AS t, coalesce(sum(d_closeness), 0) AS k "
+            "FROM relationship_events WHERE character_id = ? AND status = 'active' AND at >= ?",
+            (character_id, since),
+        ).fetchone()
+        dt = relationship.capped(d_trust, float(used["t"]))
+        dk = relationship.capped(d_closeness, float(used["k"]))
+        trust, closeness = self._relation(c, character_id)
+        new_t, new_k = relationship.apply(trust, dt), relationship.apply(closeness, dk)
+        # 0〜1 の端で止まった分は、動かなかったことにする(履歴の合計と今の値を合わせるため)
+        dt, dk = new_t - trust, new_k - closeness
+        if abs(dt) < 1e-9 and abs(dk) < 1e-9 and not milestone:
+            return None
+        c.execute(
+            "INSERT INTO affect_state(character_id, trust, closeness, updated_at) "
+            "VALUES (?, ?, ?, ?) ON CONFLICT(character_id) DO UPDATE SET "
+            "trust = excluded.trust, closeness = excluded.closeness, "
+            "updated_at = excluded.updated_at",
+            (character_id, new_t, new_k, to_iso(now)),
+        )
+        eid = uuid.uuid4().hex
+        c.execute(
+            "INSERT INTO relationship_events(id, character_id, at, d_trust, d_closeness, "
+            "trust_after, closeness_after, reason, source, episode_id, message_id, milestone) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                eid,
+                character_id,
+                to_iso(now),
+                dt,
+                dk,
+                new_t,
+                new_k,
+                reason,
+                source,
+                episode_id,
+                message_id,
+                milestone,
+            ),
+        )
+        return {
+            "id": eid,
+            "d_trust": round(dt, 4),
+            "d_closeness": round(dk, 4),
+            "trust": round(new_t, 4),
+            "closeness": round(new_k, 4),
+            "reason": reason,
+            "milestone": milestone,
+        }
 
     def _save_sleep(
         self, c: sqlite3.Connection, character_id: str, sleep: SleepState, now: datetime
@@ -307,6 +404,7 @@ class AffectEngine:
                 found = rules.appraise_time(ctx)
                 if text:
                     found += rules.appraise_text(text, ctx)
+                found = self._scale_by_relation(c, character_id, found)
                 fired: set[str] = set()
                 for a in found:
                     # 同じルールから2つの気持ち(喜び＋寂しさ など)が出ることがあるので、
@@ -326,6 +424,19 @@ class AffectEngine:
                             message_id=message_id,
                         )
                     )
+                if text and (last is None or last < self._day_start(now, p)):
+                    # その日初めて話しかけてくれた:親しさをほんの少し(ルール。1日1回)
+                    self._change_relation(
+                        c,
+                        character_id,
+                        p,
+                        now,
+                        0.0,
+                        relationship.FIRST_OF_DAY,
+                        reason="今日も話しかけてくれた",
+                        source="rule:first_of_day",
+                        message_id=message_id,
+                    )
                 state = body.touch(state, now, p)
                 assert state.sleep is not None
                 self._save_sleep(c, character_id, state.sleep, now)
@@ -339,6 +450,119 @@ class AffectEngine:
             log.exception("気持ちの記録に失敗しました(会話は続けます)")
             return []
         return made
+
+    def _scale_by_relation(
+        self, c: sqlite3.Connection, character_id: str, found: list[Appraisal]
+    ) -> list[Appraisal]:
+        """関係で、きっかけの強さを変える(relationship.py)。
+
+        - 嫉妬: 親しいほど強い
+        - きつい言葉の悲しみ・拗ね: 信頼しているほど弱い(悪意がないと分かっている)
+        """
+        trust, closeness = self._relation(c, character_id)
+        out: list[Appraisal] = []
+        for a in found:
+            if a.kind == "jealousy":
+                a = replace(a, strength=a.strength * relationship.jealousy_scale(closeness))
+            elif a.rule == "harsh":
+                a = replace(a, strength=a.strength * relationship.harsh_scale(trust))
+            out.append(a)
+        return out
+
+    def active(self, character_id: str | None) -> bool:
+        """このキャラに疑似感情があるか(キャラなし・無効・Pack が無いなら False)。"""
+        return character_id is not None and self._params(character_id) is not None
+
+    def on_break(
+        self,
+        character_id: str | None,
+        judged: BreakAffect,
+        episode_id: str | None = None,
+        message_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        """会話の区切りの判定(記憶づくりに相乗り。judge.py)を記録する。
+
+        - 気持ち: 1件ずつ記録する(感じやすさを掛け、ホルモンを出す。ルールの気持ちと同じ扱い)。
+          同じ種類・相手の気持ちがすでにあれば、読むときに 1−Π(1−i) でまとまる(上書きしない)
+        - 関係: 信頼・親しさを動かし、理由・節目と一緒に履歴へ
+        どの出来事の判定かを episode_id で残す。記録したものを返す(キャラなしなら None)。
+        """
+        p = self._params(character_id)
+        if p is None or character_id is None or judged.empty:
+            return None
+        now = self._clock()
+        with self._db() as c:
+            if message_id and self._judged_before(c, character_id, message_id):
+                # 同じ会話をもう一度判定した(記憶の作り直し)。気持ちも関係も二重には動かさない
+                return None
+            p = self._with_drift(c, character_id, p)
+            state = self._load(c, character_id)
+            made = []
+            for e in judged.emotions:
+                a = Appraisal("extract", e.kind, e.intensity, e.reason, e.target)
+                row = self._record(
+                    c, character_id, a, p, state, now, source="extract", message_id=message_id
+                )
+                c.execute(
+                    "UPDATE affect_feelings SET episode_id = ? WHERE id = ?",
+                    (episode_id, row["id"]),
+                )
+                made.append(row)
+            changed = self._change_relation(
+                c,
+                character_id,
+                p,
+                now,
+                judged.trust,
+                judged.closeness,
+                reason=judged.reason or (judged.milestone or ""),
+                source="extract",
+                episode_id=episode_id,
+                message_id=message_id,
+                milestone=judged.milestone,
+            )
+        return {"feelings": made, "relationship": changed}
+
+    @staticmethod
+    def _judged_before(c: sqlite3.Connection, character_id: str, message_id: str) -> bool:
+        for table in ("affect_feelings", "relationship_events"):
+            row = c.execute(
+                f"SELECT 1 FROM {table} WHERE character_id = ? AND message_id = ? "  # noqa: S608
+                "AND source = 'extract' LIMIT 1",
+                (character_id, message_id),
+            ).fetchone()
+            if row:
+                return True
+        return False
+
+    def relationship(self, character_id: str, limit: int = 20) -> dict[str, Any]:
+        """今の信頼・親しさと、最近の変化の履歴(新しい順)。"""
+        with self._db() as c:
+            trust, closeness = self._relation(c, character_id)
+            rows = c.execute(
+                "SELECT * FROM relationship_events WHERE character_id = ? AND status = 'active' "
+                "ORDER BY at DESC LIMIT ?",
+                (character_id, limit),
+            ).fetchall()
+        return {
+            "trust": round(trust, 4),
+            "closeness": round(closeness, 4),
+            "history": [
+                {
+                    "id": r["id"],
+                    "at": r["at"],
+                    "d_trust": round(float(r["d_trust"]), 4),
+                    "d_closeness": round(float(r["d_closeness"]), 4),
+                    "trust": round(float(r["trust_after"]), 4),
+                    "closeness": round(float(r["closeness_after"]), 4),
+                    "reason": r["reason"],
+                    "source": r["source"],
+                    "milestone": r["milestone"],
+                    "episode_id": r["episode_id"],
+                }
+                for r in rows
+            ],
+        }
 
     def on_activity(self, character_id: str | None) -> None:
         """発言の中身を見ずに「起きている」ことだけを記録する(PR1 からの呼び方。on_turn と同じ)。"""
@@ -449,6 +673,10 @@ class AffectEngine:
             fs = self._feelings(c, character_id)
         return now, p, state, body.levels(state, now, p), feelings.current(fs, now)
 
+    def _relation_of(self, character_id: str) -> tuple[float, float]:
+        with self._db() as c:
+            return self._relation(c, character_id)
+
     def inner_state(self, character_id: str | None, name: str) -> tuple[str, dict[str, Any]] | None:
         """このターンの内面メモ(プロンプトに入れる文)と、観測ログに残す要約。
 
@@ -463,7 +691,8 @@ class AffectEngine:
             log.exception("気持ちを読めませんでした(内面メモなしで返答します)")
             return None
         pad = feelings.pad_summary(body.body_pad(lv, p), cur)
-        text = memo.compose(name, lv, p, cur)
+        rel = self._relation_of(character_id)
+        text = memo.compose(name, lv, p, cur, rel)
         summary = {
             "pad": [round(x, 3) for x in pad],
             "hormones": {k: round(v, 3) for k, v in lv.items()},
@@ -473,6 +702,7 @@ class AffectEngine:
             ],
             # 脳波モード(返答の直前なので、たいてい β。声の速さ・ささやきの判断の記録として)
             "waves": self._mood(now, p, state, lv, cur)["waves"],
+            "relationship": {"trust": round(rel[0], 3), "closeness": round(rel[1], 3)},
         }
         return text, summary
 
@@ -558,7 +788,8 @@ class AffectEngine:
                 }
                 for f in cur
             ],
-            "memo": memo.compose(name or character_id, lv, p, cur),
+            "memo": memo.compose(name or character_id, lv, p, cur, self._relation_of(character_id)),
+            "relationship": self.relationship(character_id, limit=10),
             "mood": self._mood(now, p, state, lv, cur),
             "last_active_at": to_iso(state.sleep.at) if state.sleep else None,
             "active_pulses": len(live),

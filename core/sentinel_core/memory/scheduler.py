@@ -27,6 +27,7 @@ import time
 from collections.abc import Callable
 
 from sentinel_core.character.registry import CharacterRegistry
+from sentinel_core.emotion.engine import AffectEngine
 from sentinel_core.llm.client import LLMClient, LLMUnavailableError
 from sentinel_core.memory import graph
 from sentinel_core.memory.budget import estimate_message_tokens
@@ -127,12 +128,17 @@ class MemoryScheduler:
         # 埋め込みづくりも同時に1つだけ(記憶づくりの後と、記憶の窓で直した後の両方から呼ばれる)
         self._index_lock = asyncio.Lock()
         self._index_task: asyncio.Task[tuple[int, int]] | None = None
+        self._affect: AffectEngine | None = None  # 疑似感情の係。attach_affect でつなぐ
         self._organizer: Organizer | None = None  # 記憶の整理係(段階5)。attach_organizer でつなぐ
 
     @property
     def lock(self) -> asyncio.Lock:
         """GPU を使う記憶の仕事の鍵。整理係にも渡し、記憶づくりと同時に動かないようにする。"""
         return self._lock
+
+    def attach_affect(self, engine: AffectEngine) -> None:
+        """疑似感情の係をつなぐ。記憶づくりのついでに、気持ちと関係の変化も判定する(ADR 0118)。"""
+        self._affect = engine
 
     def attach_organizer(self, organizer: Organizer) -> None:
         self._organizer = organizer
@@ -416,6 +422,8 @@ class MemoryScheduler:
                     name,
                     model,
                     known_entities=self._lt.known_entity_names(),
+                    # キャラがいて疑似感情があるときだけ、気持ちと関係の判定を相乗りさせる
+                    with_affect=self._affect is not None and self._affect.active(character_id),
                 )
             except ExtractionError as e:
                 record("failed", str(e), int((time.monotonic() - t0) * 1000))
@@ -435,6 +443,13 @@ class MemoryScheduler:
             )
             for k, v in counts.items():
                 total[k] += v
+            if self._affect and result.affect:
+                # 区切りの気持ちと関係の変化を、疑似感情の係に渡す(出来事とつなぐ)
+                last_user = next((m.id for m in reversed(chunk) if m.role == "user"), None)
+                try:
+                    self._affect.on_break(character_id, result.affect, result.episode_id, last_user)
+                except Exception:  # 気持ちの記録の失敗で、記憶づくりを止めない
+                    log.exception("区切りの気持ちを記録できませんでした")
             log.info("記憶を作りました: %s %s", session_id, counts)
         return total
 

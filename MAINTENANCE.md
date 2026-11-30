@@ -212,6 +212,21 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8765/v1/affect" -Headers $h | ConvertTo
     whisper: 125
 ```
 
+### 区切りの判定と関係性(PR4。`emotion/judge.py`・`emotion/relationship.py`)
+
+| 調整するもの | 場所 | 今の値 | 見直す目安 |
+|---|---|---|---|
+| 記憶係への指示(気持ち・関係) | `judge.PROMPT` | 気持ち 0〜4個、関係 ±0.05 | 気持ちが毎回強すぎる → 「ふつうの雑談なら 0.3 以下」を強める。記憶づくりの質が落ちたら、まず相乗りを疑う |
+| 1回・1日の変化の上限 | `relationship.STEP_MAX` / `DAY_MAX` | 0.05 / 0.1 | 関係の動きが速すぎる・遅すぎる |
+| その日初めて話したときの親しさ | `relationship.FIRST_OF_DAY` | +0.005 | |
+| 親しさ → オキシトシン基準点 | `relationship.OXYTOCIN_PER_CLOSENESS` | 0.25 | 親しくなるにつれ寂しさ・嫉妬が強すぎる → 下げる |
+| 親しさ → 嫉妬の強さ / 信頼 → きつい言葉の傷つき | `relationship.jealousy_scale` / `harsh_scale` | 初期値で 1 倍 | |
+| 間柄の言葉(内面メモ) | `relationship.stage_words` | 親しさ 0.35 / 0.6 で3段階 | 振る舞いが急に変わる → 段の境目を見直す |
+| 強い気持ちの出来事を大事にする | `judge.VIVID` / `IMPORTANCE_BOOST` | 0.5 超で +0.1 | |
+
+- 関係は時間では減らさない。下げたいときは PR6 の気持ちタブで判定を取り消す(数値は直接書き換えない)
+- 記憶を作り直しても、同じ会話の判定で気持ち・関係が二重に動かないようにしてある(発言 ID で見分ける)
+
 `POST /v1/affect/feel`(`{"kind":"loneliness","strength":0.6}`)で気持ちを手で起こせる。ターンごとの記録は DB の `turn_logs.affect`(JSON)と `affect_feelings`
 
 ---

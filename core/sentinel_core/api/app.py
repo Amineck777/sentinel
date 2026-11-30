@@ -237,6 +237,8 @@ def create_app(
         interval_seconds=float(affect_cfg["mood_interval_seconds"]),
     )
     app.state.chat.attach_affect(app.state.affect, app.state.mood)
+    # 記憶づくりのついでに、気持ちと関係の変化も判定する(ADR 0118 PR4)
+    app.state.memory.attach_affect(app.state.affect)
 
     guard = make_http_guard(token)
     app.include_router(system.router, prefix="/v1", dependencies=[Depends(guard)])

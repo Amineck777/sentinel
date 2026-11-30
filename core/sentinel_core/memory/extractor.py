@@ -20,6 +20,7 @@ from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from typing import Any
 
+from sentinel_core.emotion import judge
 from sentinel_core.llm.client import LLMClient
 from sentinel_core.memory.graph import ENTITY_KINDS, name_keys, normalize_when
 from sentinel_core.memory.longterm import (
@@ -108,6 +109,7 @@ def build_messages(
     assistant_name: str,
     now: datetime | None = None,
     known_entities: Sequence[str] = (),
+    with_affect: bool = False,
 ) -> tuple[list[dict[str, str]], dict[str, str]]:
     """記憶係に渡す messages と、「F番号 → 事実の本物の ID」の対応表を作る。
 
@@ -137,7 +139,11 @@ def build_messages(
         + "\n\n## 会話\n"
         + "\n".join(convo_lines)
     )
-    system = EXTRACTOR_SYSTEM.replace("{assistant}", assistant_name)
+    system = EXTRACTOR_SYSTEM
+    if with_affect:
+        # キャラがいるときだけ、気持ちと関係の判定を相乗りさせる(疑似感情 PR4、emotion/judge.py)
+        system += judge.PROMPT
+    system = system.replace("{assistant}", assistant_name)
     return [{"role": "system", "content": system}, {"role": "user", "content": user}], fact_ids
 
 
@@ -148,10 +154,14 @@ async def extract(
     assistant_name: str,
     model: str | None,
     known_entities: Sequence[str] = (),
+    with_affect: bool = False,
 ) -> Extraction:
-    """LLM に記憶を取り出させる。読み取れなければ ExtractionError。"""
+    """LLM に記憶を取り出させる。読み取れなければ ExtractionError。
+
+    with_affect なら、キャラの気持ちと関係の変化も同じ呼び出しで書かせる(Extraction.affect)。
+    """
     messages, fact_ids = build_messages(
-        pending, known_facts, assistant_name, known_entities=known_entities
+        pending, known_facts, assistant_name, known_entities=known_entities, with_affect=with_affect
     )
     # JSON だけを返させる指定が使えるクライアント(OpenAICompatClient)ならそれを使う。
     # 無ければ(テスト用のモックなど)ふつうのストリームを集めて読む
@@ -160,7 +170,11 @@ async def extract(
         text = await complete_json(messages, model=model)
     else:
         text = "".join([d async for d in llm.stream_chat(messages, model=model)])
-    return parse(text, pending, fact_ids, assistant_name)
+    result = parse(text, pending, fact_ids, assistant_name)
+    if with_affect:
+        # 気持ちの欄は壊れていても捨てるだけ(記憶づくりは続ける)
+        result.affect = judge.parse(_load_json(text).get("affect"), known_entities)
+    return result
 
 
 def parse(

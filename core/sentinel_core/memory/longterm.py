@@ -27,6 +27,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from sentinel_core.emotion import judge
+from sentinel_core.emotion.judge import BreakAffect
 from sentinel_core.memory import graph
 from sentinel_core.memory.store import now_iso
 
@@ -95,6 +97,10 @@ class Extraction:
     facts: list[NewFact] = field(default_factory=list)
     corrections: list[Correction] = field(default_factory=list)
     entities: list[NewEntity] = field(default_factory=list)
+    # キャラの気持ちと関係の変化(疑似感情 PR4、emotion/judge.py)。キャラなし・読めなければ None
+    affect: BreakAffect | None = None
+    # 保存した出来事の ID(save_extraction が書き込む)。気持ち・関係の履歴を出来事につなぐため
+    episode_id: str | None = None
 
 
 @dataclass
@@ -277,6 +283,7 @@ class LongTermStore:
                         c, eid, session_id, character_id, messages, result, model, now
                     )
                 counts["episodes"] = 1
+            result.episode_id = eid
             # 似た事実がすでにあれば足さない(会話のまとまりごとに同じ事実が何度も出るため)。
             # 代わりに既存の方を「再確認した」として、更新日時と確かさを上げる
             known = [
@@ -413,10 +420,17 @@ class LongTermStore:
         now: str,
     ) -> None:
         assert result.episode is not None
+        # 区切りの判定(疑似感情)があれば、出来事に気持ちの形(PAD)を付け、
+        # 強い気持ちが動いた出来事は少し大事にし、関係の節目なら種類を milestone にする
+        emotions = result.affect.emotions if result.affect else []
+        pad = judge.episode_pad(emotions)
+        importance = judge.boosted_importance(result.episode.importance, emotions)
+        kind = "milestone" if result.affect and result.affect.milestone else "normal"
         c.execute(
             "INSERT INTO episodes(id,character_id,session_id,started_at,ended_at,summary,"
-            "importance,source_message_ids,extractor_model,created_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            "importance,source_message_ids,extractor_model,created_at,"
+            "pad_valence,pad_arousal,pad_dominance,kind) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 eid,
                 character_id,
@@ -424,10 +438,14 @@ class LongTermStore:
                 messages[0].created_at,
                 messages[-1].created_at,
                 result.episode.summary,
-                result.episode.importance,
+                importance,
                 json.dumps(result.episode.source_message_ids),
                 model,
                 now,
+                pad[0] if pad else None,
+                pad[1] if pad else None,
+                pad[2] if pad else None,
+                kind,
             ),
         )
         graph.index_text(c, "episode", eid, result.episode.summary)
