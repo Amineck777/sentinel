@@ -30,6 +30,7 @@
 | 20 | [フロントに単体テストを入れる](20-frontend-tests.md) | Vitest、計算だけの部品から書く、外とのつながりを偽物にする(vi.mock)、偽の時計、npm 10 でつまずいたこと | 04, 07, 11 |
 | 21 | [重い処理を会話の流れから外す](21-heavy-work-off-the-loop.md) | イベントループが止まるとき、止まりの測り方、`asyncio.to_thread`、接続を呼び出しごとに開くと安全な理由、CPU の時間は減らないこと | 15, 16 |
 | 22 | [大きなクラスを Mixin で複数ファイルに分ける](22-split-big-class-with-mixins.md) | 外から見た形を変えない分け方(graph・longterm・感情の係)、共通の土台クラス(StoreBase・2段の EngineBase/StateStore)、graph.py をパッケージにして再エクスポート、Mixin と層の一方向化、MRO の TypeError、`__all__`、AST で中身の一致を確かめる | 10, 21 |
+| 23 | [複雑な関数を段階に分ける(思い出し)](23-split-complex-functions.md) | 複雑度、段階ごとの関数、途中の状態を dataclass に、「種類 → 決まり」の表、クロージャを小さなクラスに、先に順番のテスト、古いコードと比べる差分テスト、時計と uuid で結果が揺れること | 14, 22 |
 
 ## ノートの書き方(自分用ルール)
 
@@ -88,3 +89,5 @@ Claude Code では `/learn-note` で下書きを作れます(`.claude/skills/lea
 | Mixin | クラスの一部分だけを持つ部品クラス。複数を親に並べて1つのクラスにまとめる。`MemoryGraph` の `ViewsMixin` など |
 | 再エクスポート(re-export) | 他のファイルから import した名前を、自分の名前として外に出し直すこと。`memory/graph/__init__.py` が使う |
 | `__all__` | モジュールが公開する名前の文字列リスト。mypy strict では、再エクスポートした名前をここに書かないと外から使えない扱いになる |
+| 差分テスト | 同じ入力を古いコードと新しいコードに与え、結果が同じかを比べる確かめ方。動きを変えないリファクタリングで使う |
+| 複雑度(McCabe) | 関数の中の分かれ道(if・for・and など)の数 + 1。大きいほど追いにくい。`scripts/arch_health.py` は 15 を超えたら知らせる |
