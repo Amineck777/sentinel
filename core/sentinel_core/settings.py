@@ -141,6 +141,8 @@ DEFAULTS: dict[str, Any] = {
         # 睡眠圧が、起きている間に 1 へ近づく速さ / 眠っている間に 0 へ戻る速さ(時定数、時間)
         "sleep_rise_hours": 16,
         "sleep_fall_hours": 4,
+        # 気分(脳波モード)を画面へ知らせる間隔(秒)。0 で知らせない(休んでいる間の記憶の整理も止まる)
+        "mood_interval_seconds": 60,
     },
     "app": {"language": "ja"},
 }

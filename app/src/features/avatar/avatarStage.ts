@@ -55,6 +55,8 @@ const FPS: Record<AvatarState, number> = {
   thinking: 30,
   speaking: 60,
   sleeping: 10,
+  drowsy: 15,
+  excited: 30,
   error: 15,
 };
 
@@ -65,6 +67,9 @@ const POSE: Record<AvatarState, { headX: number; headZ: number; spineX: number }
   thinking: { headX: -0.08, headZ: 0.13, spineX: 0 },
   speaking: { headX: 0, headZ: 0, spineX: 0.02 },
   sleeping: { headX: 0.32, headZ: 0.1, spineX: 0.06 },
+  // うとうと: 少しうつむいて首をかしげる / 高揚: 少し顔を上げて背筋を伸ばす
+  drowsy: { headX: 0.16, headZ: 0.07, spineX: 0.04 },
+  excited: { headX: -0.05, headZ: 0, spineX: -0.015 },
   error: { headX: 0.14, headZ: -0.04, spineX: 0.03 },
 };
 
@@ -410,8 +415,15 @@ export class AvatarStage {
       for (const e of EMOTIONS) {
         if (e !== "neutral") targets.set(e, e === emotion ? weight : 0);
       }
-      // 2) 瞬き(居眠り中は閉じたまま)
-      const eyes = sleeping ? (sinceState < 2.4 ? 0.55 * yawn : 1) : this.blinkWeight();
+      // 2) 瞬き(居眠り中は閉じたまま。うとうと中は半分閉じて、ときどき重たげにさらに閉じる)
+      const drowsyEyes = 0.45 + 0.15 * Math.max(0, Math.sin(t * 0.7));
+      const eyes = sleeping
+        ? sinceState < 2.4
+          ? 0.55 * yawn
+          : 1
+        : this.state === "drowsy"
+          ? Math.max(drowsyEyes, this.blinkWeight())
+          : this.blinkWeight();
       targets.set("blink", eyes);
       // 3) 口
       const mouth = this.mouthWeights();
@@ -457,9 +469,10 @@ export class AvatarStage {
       else nod = 0.11 * Math.sin(Math.PI * q);
     }
 
-    // 呼吸(居眠り中はゆっくり深く)と、呼吸とずらした周期の体の揺れ
-    const sleeping = this.state === "sleeping";
-    const breath = Math.sin(t * (sleeping ? 0.9 : 1.6)) * (sleeping ? 0.025 : 0.015);
+    // 呼吸(居眠り・うとうと中はゆっくり深く、高揚は少し速く)と、呼吸とずらした周期の体の揺れ
+    const slow = this.state === "sleeping" || this.state === "drowsy";
+    const rate = slow ? 0.9 : this.state === "excited" ? 2.2 : 1.6;
+    const breath = Math.sin(t * rate) * (slow ? 0.025 : 0.015);
     const sway = Math.sin(t * 0.83) * 0.018 + Math.sin(t * 0.37) * 0.008;
 
     const chest = h.getNormalizedBoneNode("chest");
@@ -479,6 +492,8 @@ export class AvatarStage {
       target.set(-0.7, 0.8);
     } else if (this.state === "sleeping" || this.state === "error") {
       target.set(0, -0.6);
+    } else if (this.state === "drowsy") {
+      target.set(0, -0.3); // ぼんやり少し下を見る
     } else {
       // 待機中は 20〜60 秒に 1 回、2 秒ほどよそ見する(窓の外を見るような仕草)
       if (this.state === "idle" && t >= this.nextGlanceAt) {

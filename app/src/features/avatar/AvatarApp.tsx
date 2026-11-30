@@ -19,7 +19,7 @@ import {
 } from "../settings/shellSettings";
 import { AvatarStage, EMOTIONS, type Emotion, type ModelInfo } from "./avatarStage";
 import { Bubble } from "./Bubble";
-import { sendCue, type AvatarState } from "./cueChannel";
+import { sendCue, type CueState } from "./cueChannel";
 import { useAvatarBehavior } from "./useAvatarBehavior";
 import { HIT_CLASS, useClickThrough } from "./useClickThrough";
 
@@ -42,7 +42,7 @@ const EMOTION_LABEL: Record<Emotion, string> = {
   relaxed: "やすらぎ",
   surprised: "おどろき",
 };
-const STATE_LABEL: Record<Exclude<AvatarState, "sleeping">, string> = {
+const STATE_LABEL: Record<CueState, string> = {
   idle: "待機",
   listening: "聞いている",
   thinking: "考え中",
@@ -316,6 +316,28 @@ export function AvatarApp() {
                 </button>
               ))}
               <button onClick={() => behavior.sleepNow()}>居眠り</button>
+              {/* 気分(疑似感情)の試験。待機中だけ見た目が変わる。次の気分の知らせ(1分ごと)で戻る */}
+              <button
+                onClick={() =>
+                  sendCue({ kind: "mood", avatar: "drowsy", face: "neutral", strength: 0 })
+                }
+              >
+                うとうと
+              </button>
+              <button
+                onClick={() =>
+                  sendCue({ kind: "mood", avatar: "excited", face: "joy", strength: 0.4 })
+                }
+              >
+                高揚
+              </button>
+              <button
+                onClick={() =>
+                  sendCue({ kind: "mood", avatar: null, face: "sorrow", strength: 0.4 })
+                }
+              >
+                寂しげ
+              </button>
               <button
                 onClick={() =>
                   sendCue({ kind: "bubble", text: "お呼びでしょうか、マスター。", final: true })

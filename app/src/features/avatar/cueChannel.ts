@@ -8,19 +8,33 @@
  * アバター窓が後から開いた・読み直されたときは hello を送り、チャット窓が今の状態を送り直す。
  */
 
-/** アバターの状態。sleeping(居眠り)はアバター窓が自分で決めるので、ここからは送らない */
-export type AvatarState = "idle" | "listening" | "thinking" | "speaking" | "sleeping" | "error";
+/**
+ * アバターの状態。sleeping(居眠り)・drowsy(うとうと)・excited(高揚)は「待機中の様子」で、
+ * アバター窓が自分で決める(居眠りの時間と、コアから届く気分 mood。ADR 0118)。state の合図では送らない
+ */
+export type AvatarState =
+  "idle" | "listening" | "thinking" | "speaking" | "sleeping" | "drowsy" | "excited" | "error";
+
+/** 待機中の様子(気分から決まる状態) */
+export type MoodState = "sleeping" | "drowsy" | "excited";
+/** チャット窓が state の合図で送る状態 */
+export type CueState = Exclude<AvatarState, MoodState>;
 
 /** コアが返す感情の名前(core/sentinel_core/expression.py の EMOTIONS) */
 export type CoreEmotion = "neutral" | "joy" | "fun" | "sorrow" | "angry" | "surprised";
 
 export type AvatarCue =
-  | { kind: "state"; state: Exclude<AvatarState, "sleeping">; detail?: string }
+  | { kind: "state"; state: CueState; detail?: string }
   /** 声なしで返事を見せる吹き出し。final になったら数秒後に消える */
   | { kind: "bubble"; text: string; final: boolean }
   | { kind: "emotion"; emotion: CoreEmotion }
   /** 小さくうなずく(送信した瞬間の「はい」) */
-  | { kind: "nod" };
+  | { kind: "nod" }
+  /**
+   * 疑似感情の気分(ADR 0118)。avatar は待機中の様子(null ならふつうの待機)、
+   * face・strength は待機中の顔。会話の出来事ではないので、居眠りの時間は数え直さない
+   */
+  | { kind: "mood"; avatar: MoodState | null; face: CoreEmotion; strength: number };
 
 const CUE_EVENT = "avatar://cue";
 const HELLO_EVENT = "avatar://hello";

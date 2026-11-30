@@ -6,12 +6,20 @@
  *   > thinking(送ってから最初の返事が来るまで) > listening(マスターが入力中) > idle
  *
  * 居眠り(sleeping)は「操作が無い時間」をアバター窓が数えて自分で決める。
+ * 疑似感情の気分(うとうと・高揚・待機中の顔)は、コアの mood イベントをそのまま渡す(ADR 0118)。
  * 声がオンのときの吹き出し・口パク・表情は、声と同じタイミングで lipsyncChannel から届くので、
  * ここでは「声が出ないとき」の吹き出しと表情だけを送る。
  */
-import { onHello, sendCue, type AvatarCue, type AvatarState, type CoreEmotion } from "./cueChannel";
+import {
+  onHello,
+  sendCue,
+  type AvatarCue,
+  type CoreEmotion,
+  type CueState,
+  type MoodState,
+} from "./cueChannel";
 
-type BaseState = Exclude<AvatarState, "sleeping">;
+type BaseState = CueState;
 
 export class AvatarDirector {
   private connectionError: string | null = null;
@@ -25,6 +33,7 @@ export class AvatarDirector {
   private lastState: BaseState | null = null;
   private lastDetail: string | undefined;
   private bubbleTimer: number | undefined;
+  private lastMood: AvatarCue | null = null;
   private readonly unlisten: () => void;
 
   constructor() {
@@ -32,6 +41,7 @@ export class AvatarDirector {
     this.unlisten = onHello(() => {
       this.lastState = null;
       this.update();
+      if (this.lastMood) sendCue(this.lastMood);
     });
   }
 
@@ -74,6 +84,12 @@ export class AvatarDirector {
     this.streaming = true;
     this.bubble(false);
     this.update();
+  }
+
+  /** コアから気分が届いた。アバター窓へそのまま渡す(開き直したときのために覚えておく) */
+  mood(avatar: MoodState | null, face: CoreEmotion, strength: number): void {
+    this.lastMood = { kind: "mood", avatar, face, strength };
+    sendCue(this.lastMood);
   }
 
   emotion(emotion: CoreEmotion): void {

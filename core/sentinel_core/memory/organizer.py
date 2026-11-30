@@ -262,15 +262,19 @@ class Organizer:
         return datetime.now(UTC) - last >= self._interval
 
     async def run(self, trigger: str = "manual") -> dict[str, Any]:
-        """整理を1回動かす。trigger が idle なら、前回から時間が空いていないときは動かない。
+        """整理を1回動かす。trigger が idle / rest なら、前回から時間が空いていないときは動かない。
+
+        idle = 無操作が organize_idle_minutes 続いた。rest = エヴァが休んでいる
+        (脳波モードが δ/θ。emotion/ticker.py)。どちらも「勝手に動く」ので同じ扱いにする。
 
         戻り値: {"status": done|cancelled|failed|skipped, "counts": {...}}
         """
-        if not self._enabled and trigger == "idle":
+        automatic = trigger in ("idle", "rest")
+        if not self._enabled and automatic:
             return {"status": "skipped", "reason": "disabled"}
         if self._is_busy():
             return {"status": "skipped", "reason": "busy"}
-        if trigger == "idle" and not self.due():
+        if automatic and not self.due():
             return {"status": "skipped", "reason": "not_due"}
         async with self._lock:
             model = self._chat_model()

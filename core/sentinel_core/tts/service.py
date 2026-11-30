@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from sentinel_core.character.registry import CharacterRegistry
@@ -52,18 +52,59 @@ class _Job:
     emotion: str = "neutral"  # この文の表情(アバター用。expression.py)
 
 
-class Utterance:
-    """1ターン分の読み上げ。閉じた文を受け取って合成待ちに積む。"""
+# Pack の voice.emotion_styles に書ける名前(ADR 0118 §5)。値は同じ話者のスタイル ID
+#   normal: ふだんの声(この ID を選んでいるときだけ、スタイルを切り替える)
+#   sorrow: 悲しみ・寂しさの文 / whisper: まどろみ・深夜 / angry: 怒りの文(書かなければ使わない)
+STYLE_KEYS = ("normal", "sorrow", "whisper", "angry")
 
-    def __init__(self, service: SpeechService, turn: int, session_id: str, voice: VoiceParams):
+
+def pick_speaker(
+    base: int | None, styles: dict[str, int], emotion: str, whisper: bool
+) -> int | None:
+    """文ごとの声のスタイル。悲しみ > 怒り > ささやき > ふだん の順に選ぶ。
+
+    画面で別の声(別の話者)を選んでいるときは切り替えない(スタイル ID はその話者のものではないため)。
+    """
+    if base is None or styles.get("normal") != base:
+        return base
+    if emotion == "sorrow" and "sorrow" in styles:
+        return styles["sorrow"]
+    if emotion == "angry" and "angry" in styles:
+        return styles["angry"]
+    if whisper and "whisper" in styles:
+        return styles["whisper"]
+    return base
+
+
+class Utterance:
+    """1ターン分の読み上げ。閉じた文を受け取って合成待ちに積む。
+
+    styles・whisper は疑似感情の気分から(声のスタイルの切り替え。無ければいつもの声のまま)。
+    """
+
+    def __init__(
+        self,
+        service: SpeechService,
+        turn: int,
+        session_id: str,
+        voice: VoiceParams,
+        styles: dict[str, int] | None = None,
+        whisper: bool = False,
+    ):
         self._service = service
         self._turn = turn
         self._session_id = session_id
         self._voice = voice
+        self._styles = styles or {}
+        self._whisper = whisper
         self._seq = 0
 
     def say(self, text: str, emotion: str = "neutral") -> None:
-        job = _Job(self._turn, self._session_id, self._seq, text, self._voice, emotion=emotion)
+        speaker = pick_speaker(self._voice.speaker, self._styles, emotion, self._whisper)
+        voice = (
+            self._voice if speaker == self._voice.speaker else replace(self._voice, speaker=speaker)
+        )
+        job = _Job(self._turn, self._session_id, self._seq, text, voice, emotion=emotion)
         self._service.enqueue(job)
         self._seq += 1
 
@@ -164,14 +205,39 @@ class SpeechService:
 
     # --- 返答の読み上げ ---
 
-    def begin(self, session_id: str) -> Utterance | None:
-        """新しいターンの読み上げを始める。声がオフなら None(何もしない)。"""
+    def emotion_styles(self) -> dict[str, int]:
+        """今のキャラの Pack の voice.emotion_styles(書き間違いの値は無視する)。"""
+        pack = self._characters.active_pack()
+        raw = (pack.voice if pack else {}).get("emotion_styles") or {}
+        if not isinstance(raw, dict):
+            return {}
+        out: dict[str, int] = {}
+        for k, v in raw.items():
+            if k in STYLE_KEYS and isinstance(v, int) and not isinstance(v, bool):
+                out[k] = v
+        return out
+
+    def begin(self, session_id: str, mood: dict[str, Any] | None = None) -> Utterance | None:
+        """新しいターンの読み上げを始める。声がオフなら None(何もしない)。
+
+        mood は疑似感情の気分(emotion/engine.py の mood)。話す速さ(±5%)とささやきに使う。
+        """
         if not (self._engine and self.enabled):
             return None
         self._turn += 1
         if self._worker is None or self._worker.done():
             self._worker = asyncio.get_running_loop().create_task(self._run())
-        return Utterance(self, self._turn, session_id, self.voice())
+        voice = self.voice()
+        if mood:
+            voice = replace(voice, speed=voice.speed * float(mood.get("speed", 1.0)))
+        return Utterance(
+            self,
+            self._turn,
+            session_id,
+            voice,
+            styles=self.emotion_styles(),
+            whisper=bool(mood and mood.get("whisper")),
+        )
 
     def enqueue(self, job: _Job) -> None:
         self._queue.put_nowait(job)

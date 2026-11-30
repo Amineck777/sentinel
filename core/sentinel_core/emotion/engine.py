@@ -26,7 +26,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sentinel_core.emotion import body, feelings, memo, rules
+from sentinel_core.emotion import body, feelings, memo, rules, waves
 from sentinel_core.emotion.body import BodyParams, BodyState, Pulse, SleepState
 from sentinel_core.emotion.feelings import Feeling
 from sentinel_core.emotion.rules import Appraisal, Context
@@ -471,8 +471,53 @@ class AffectEngine:
                 {"kind": f.kind, "target": f.target, "intensity": round(f.intensity, 3)}
                 for f in cur[: memo.MAX_FEELINGS]
             ],
+            # 脳波モード(返答の直前なので、たいてい β。声の速さ・ささやきの判断の記録として)
+            "waves": self._mood(now, p, state, lv, cur)["waves"],
         }
         return text, summary
+
+    def _mood(
+        self,
+        now: datetime,
+        p: BodyParams,
+        state: BodyState,
+        lv: Mapping[str, float],
+        cur: list[feelings.Current],
+    ) -> dict[str, Any]:
+        last = state.sleep.at if state.sleep else None
+        idle_min = (now - last).total_seconds() / 60 if last else None
+        w = waves.compute(lv, p, now, idle_min)
+        pad = feelings.pad_summary(body.body_pad(lv, p), cur)
+        face, strength = feelings.idle_face(pad, cur)
+        if w.dominant == "gamma" and face == "neutral":
+            face, strength = "joy", 0.35  # 高揚:目を輝かせる
+        return {
+            "waves": w.to_json(),
+            # アバターの状態(待機中だけ使う)。None なら今までどおり
+            "avatar": MODE_OF.get(w.dominant),
+            "idle_face": face,
+            "idle_face_strength": round(strength, 3),
+            # 文ごとの表情の推測が「ふつう」のとき寄せる顔(強い気持ちがあるときだけ)
+            "bias_face": feelings.bias_face(cur),
+            # 声をささやきにするか(まどろみ・眠り、またはマスターの就寝時間帯)
+            "whisper": w.dominant in ("theta", "delta") or body.in_night(now, p),
+            "speed": round(w.speed, 3),
+            "idle_minutes": None if idle_min is None else round(idle_min, 1),
+        }
+
+    def mood(self, character_id: str | None) -> dict[str, Any] | None:
+        """今の脳波モードと、アバター・声への指示。キャラなし・無効なら None。"""
+        p = self._params(character_id)
+        if p is None or character_id is None:
+            return None
+        try:
+            now, p, state, lv, cur = self._read(character_id, p)
+        except sqlite3.Error:
+            log.exception("気分を読めませんでした")
+            return None
+        return {"character_id": character_id, "at": to_iso(now)} | self._mood(
+            now, p, state, lv, cur
+        )
 
     def snapshot(self, character_id: str | None, name: str | None = None) -> dict[str, Any] | None:
         """今の体の状態と気持ち。キャラなし・無効なら None。"""
@@ -514,9 +559,14 @@ class AffectEngine:
                 for f in cur
             ],
             "memo": memo.compose(name or character_id, lv, p, cur),
+            "mood": self._mood(now, p, state, lv, cur),
             "last_active_at": to_iso(state.sleep.at) if state.sleep else None,
             "active_pulses": len(live),
         }
+
+
+# 一番強い帯 → アバターの状態(待機中だけ。会話中は聞く・考える・話すが優先)
+MODE_OF = {"delta": "sleeping", "theta": "drowsy", "gamma": "excited"}
 
 
 def _set_point(name: str, p: BodyParams) -> float:

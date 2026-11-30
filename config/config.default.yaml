@@ -66,5 +66,6 @@ affect:                               # 疑似感情(docs/adr/0118)。性格は�
   sleep_gap_minutes: 60               # 夜にこの分数以上会話が途切れたら、そこから先は眠っていたとみなす
   sleep_rise_hours: 16                # 起きている間に睡眠圧がたまる速さ(時定数、時間)
   sleep_fall_hours: 4                 # 眠っている間に睡眠圧が抜ける速さ(時定数、時間)
+  mood_interval_seconds: 60           # 気分(脳波モード)をアバターへ知らせる間隔(秒)。0 で止める
 app:
   language: "ja"
