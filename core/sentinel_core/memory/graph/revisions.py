@@ -237,35 +237,59 @@ def _revert(c: sqlite3.Connection, batch: Batch, rev: sqlite3.Row) -> None:
     before = None if rev["before_json"] is None else json.loads(rev["before_json"])
     after = None if rev["after_json"] is None else json.loads(rev["after_json"])
     current = snapshot(c, item_type, item_id)
-    if before is None:  # 作ったものを取り消す = 消す
-        if current is None:
-            return  # すでに無い
-        if any(current.get(k) != after.get(k) for k in _KEY_FIELDS if after and k in after):
-            raise ConflictError(_conflict_text(item_type, current))
-        target: dict[str, Any] | None = None
-    elif after is None:  # 消したものを取り消す = 戻す(段階1では起きない。将来の削除のため)
-        if current is not None:
-            raise ConflictError(_conflict_text(item_type, current))
-        target = before
-    else:
-        if current is None:
-            raise ConflictError("取り消す記憶が、もうありません(完全に削除された可能性があります)")
-        changed = [k for k in after if k not in _SKIP_FIELDS and before.get(k) != after.get(k)]
-        if any(current.get(k) != after.get(k) for k in changed):
-            raise ConflictError(_conflict_text(item_type, current))
-        target = dict(current)
-        for k in changed:
-            target[k] = before.get(k)
+    if before is None and current is None:
+        return  # 作ったものを取り消す。ただし、すでに無い
+    target = _revert_target(item_type, before, after, current)
     if target is None and item_type != "edge":
-        # 点を消すときは、ほかの操作で張られた線も外す(端の無い線を残さない)。
-        # 外した線もこの取り消しの中で記録するので、取り消しを取り消せば線も戻る
-        for e in c.execute(
-            "SELECT id FROM mem_edges WHERE src=? OR dst=?", (item_id, item_id)
-        ).fetchall():
-            with tracked(c, batch, "unlink", "edge", e["id"]):
-                c.execute("DELETE FROM mem_edges WHERE id=?", (e["id"],))
+        _unlink_all(c, batch, item_id)
     with tracked(c, batch, "undo", item_type, item_id):
         _write_row(c, item_type, item_id, target)
+
+
+def _revert_target(
+    item_type: str,
+    before: dict[str, Any] | None,
+    after: dict[str, Any] | None,
+    current: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """取り消したあとの行(None なら消す)。取り消す列が後から変わっていたら ConflictError。
+
+    - 作ったもの(before が無い)を取り消す → 消す。
+      見分けに使う列(_KEY_FIELDS)が後から変わっていたら止める
+    - 消したもの(after が無い)を取り消す → 戻す(段階1では起きない。将来の削除のため)
+    - 直したものを取り消す → 変わった列だけ before に戻す。ほかの列は今のまま
+    """
+    if before is None:
+        if current is not None and any(
+            current.get(k) != after.get(k) for k in _KEY_FIELDS if after and k in after
+        ):
+            raise ConflictError(_conflict_text(item_type, current))
+        return None
+    if after is None:
+        if current is not None:
+            raise ConflictError(_conflict_text(item_type, current))
+        return before
+    if current is None:
+        raise ConflictError("取り消す記憶が、もうありません(完全に削除された可能性があります)")
+    changed = [k for k in after if k not in _SKIP_FIELDS and before.get(k) != after.get(k)]
+    if any(current.get(k) != after.get(k) for k in changed):
+        raise ConflictError(_conflict_text(item_type, current))
+    target = dict(current)
+    for k in changed:
+        target[k] = before.get(k)
+    return target
+
+
+def _unlink_all(c: sqlite3.Connection, batch: Batch, item_id: str) -> None:
+    """点を消すときは、ほかの操作で張られた線も外す(端の無い線を残さない)。
+
+    外した線もこの取り消しの中で記録するので、取り消しを取り消せば線も戻る。
+    """
+    for e in c.execute(
+        "SELECT id FROM mem_edges WHERE src=? OR dst=?", (item_id, item_id)
+    ).fetchall():
+        with tracked(c, batch, "unlink", "edge", e["id"]):
+            c.execute("DELETE FROM mem_edges WHERE id=?", (e["id"],))
 
 
 def _conflict_text(item_type: str, row: dict[str, Any]) -> str:
