@@ -50,7 +50,7 @@ LLM の出力は崩れることがあるので、読むときに捨てるもの:
 
 指示には「すでに知っているもの」の名前(よく出る順に40個)も見せ、同じものは同じ名前で書かせる。
 
-### 名寄せ(`core/sentinel_core/memory/graph.py` の `name_keys` / `upsert_entity`)
+### 名寄せ(`core/sentinel_core/memory/graph/links.py` の `name_keys` / `upsert_entity`)
 
 名前を「鍵」の形にそろえて比べる。鍵が一致したときだけ同じものにする。
 

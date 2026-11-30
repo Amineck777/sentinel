@@ -28,7 +28,7 @@ Sigma.js(WebGL)で描き、ForceAtlas2(力学の配置)で関係の近いもの�
 | `mentions` | 出来事 → その会話で作った・再確認した・直した事実 | 同じ記憶づくりの中 | 同じ会話で出てきた |
 | `similar_to` | 事実・出来事どうし(キャラをまたぐ) | 埋め込みを作った直後 | 意味が近い(距離 x) |
 
-- 書き込みは全部グラフの係(`core/sentinel_core/memory/graph.py` の `link_precedes` / `link_mentions`)を通るので、
+- 書き込みは全部グラフの係(`core/sentinel_core/memory/graph/links.py` の `link_precedes` / `link_mentions`)を通るので、
   線も「変更の記録」に入り、記憶づくりを取り消すと線も消える
 - 意味が近い線は `longterm.py` の `link_similar`。埋め込みの距離が `similar_max_distance`(0.4)以下の
   近い順 `similar_max_links`(3)本まで。すでに何かの線がある組には張らない(線が二重にならない)

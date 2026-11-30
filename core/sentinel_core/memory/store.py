@@ -170,7 +170,7 @@ CREATE TABLE IF NOT EXISTS memory_embeddings (
 
 # 版7: 記憶のグラフの土台(記憶のグラフ化 設計書 v0.1 の段階1)。
 # - mem_nodes: グラフの点。事実・出来事と同じ id の行を作り、グラフとしての共通の列を持つ
-#   (中身の正は facts / episodes のまま。そろえるのは memory/graph.py の役目)。
+#   (中身の正は facts / episodes のまま。そろえるのは memory/graph/ の役目)。
 #   origin は確かさの区別: stated(本人が言った)/ extracted(LLM が会話から取り出した)/
 #   inferred(LLM の推測)/ confirmed(マスターが確かめた・直した)
 # - mem_edges: グラフの線(関係)。段階1では「新しい版が古い版を置き換える」(supersedes)だけ

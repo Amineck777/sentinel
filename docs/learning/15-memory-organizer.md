@@ -75,7 +75,7 @@ GPU を使うので:
 
 整理係を動かした記録は `mem_organize_runs`(いつ・きっかけ・モデル・件数・止めた理由)。
 
-### 決めたとき(`graph.py` の `decide_proposal`)
+### 決めたとき(`memory/graph/proposals.py` の `decide_proposal`)
 
 | 選んだもの | 事実 | もの |
 |---|---|---|

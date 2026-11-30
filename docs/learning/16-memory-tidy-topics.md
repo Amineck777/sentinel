@@ -53,7 +53,7 @@
 ### しまった記憶の扱い(DB 版12)
 
 `facts` / `episodes` に `archived_at`(しまった日時)を足した。**行の status は active のまま**で、
-グラフの点(`mem_nodes`)の status だけを `archived` にする(`graph.py` の `node_status`)。
+グラフの点(`mem_nodes`)の status だけを `archived` にする(`memory/graph/dates.py` の `node_status`)。
 
 | 場面 | 使っている記憶 | しまった記憶 |
 |---|---|---|
@@ -67,7 +67,7 @@
 status に `archived` を足さなかったのは、SQLite では表の CHECK(`status IN (...)`)を後から変えられず、
 表を作り直すことになるから。印の列を1つ足すだけなら、移行は `ALTER TABLE ADD COLUMN` で済む。
 検索は行の status(active)を見るのでそのまま探せ、たどる・描くは点の status を見るので外れる。
-この「2か所の status」は、書き込みを必ず `graph.py` に通す(`sync_node`)ことでそろえている。
+この「2か所の status」は、書き込みを必ず グラフの係(`memory/graph/`)に通す(`revisions.py` の `sync_node`)ことでそろえている。
 
 ### 2. 弱い推測の見直し(`_weak_edges`)
 
