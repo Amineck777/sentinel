@@ -53,45 +53,41 @@ class EditsMixin:
         if item_type == "entity":
             return self._edit_entity(batch, item_id, changes)
         with connect(self._path) as c:
-            row = snapshot(c, item_type, item_id)
-            if row is None:
-                raise NotFoundError("その記憶は見つかりません")
-            if row["status"] != "active":
-                raise GraphError(
-                    "忘れた・置き換え済みの記憶は直せません。先に「思い出す」で戻してください"
-                )
-            text_col = TEXT_COLUMN[item_type]
-            new_text = changes.get(text_col)
-            target = item_id
-            if item_type == "fact" and new_text is not None and new_text != row["content"]:
-                if changed:
-                    since = changes.get("valid_from") or local_day(now_iso())
-                else:
-                    since = changes.get("valid_from", row["valid_from"])
-                target = self._new_version(c, batch, row, new_text, since, changed)
-                origin: str | None = None
-            elif new_text is not None and new_text != row[text_col]:
-                origin = "confirmed"  # 出来事の文を直した = 確かめた
-            else:
-                origin = None
-            sets = {k: v for k, v in changes.items() if k != text_col}
-            if target != item_id:
-                sets.pop("valid_from", None)  # 新しい版を作るときに入れた
-            if item_type == "episode" and new_text is not None:
-                sets["summary"] = new_text
+            row = _active_row(c, item_type, item_id)
+            new_text = changes.get(TEXT_COLUMN[item_type])
+            target, origin = self._edit_text(
+                c, batch, item_type, item_id, row, new_text, changes, changed
+            )
+            sets = _edit_sets(item_type, changes, new_text, new_version=target != item_id)
             if sets or origin:
-                with tracked(c, batch, "edit", item_type, target, origin=origin):
-                    if sets:
-                        if item_type == "fact":
-                            sets["updated_at"] = now_iso()
-                        cols = ", ".join(f"{k}=:{k}" for k in sets)
-                        c.execute(
-                            f"UPDATE {TABLES[item_type]} SET {cols} WHERE id=:id",
-                            {**sets, "id": target},
-                        )
-                        if "summary" in sets:
-                            index_text(c, item_type, target, sets["summary"])
+                _apply_edit(c, batch, item_type, target, sets, origin)
         return {"batch_id": batch.id, "item_id": target}
+
+    def _edit_text(
+        self,
+        c: sqlite3.Connection,
+        batch: Batch,
+        item_type: str,
+        item_id: str,
+        row: dict[str, Any],
+        new_text: str | None,
+        changes: dict[str, Any],
+        changed: bool,
+    ) -> tuple[str, str | None]:
+        """文を直したときの扱い。(書き込む先の ID, ノードの origin)を返す。
+
+        事実の文が変わったら新しい版を作り、その ID を返す。出来事の文が変わったら
+        「確かめた」(confirmed)にする。文が変わらなければ、そのまま。
+        """
+        if item_type == "fact" and new_text is not None and new_text != row["content"]:
+            if changed:
+                since = changes.get("valid_from") or local_day(now_iso())
+            else:
+                since = changes.get("valid_from", row["valid_from"])
+            return self._new_version(c, batch, row, new_text, since, changed), None
+        if new_text is not None and new_text != row[TEXT_COLUMN[item_type]]:
+            return item_id, "confirmed"  # 出来事の文を直した = 確かめた
+        return item_id, None
 
     def _edit_entity(self, batch: Batch, item_id: str, changes: dict[str, Any]) -> dict[str, Any]:
         """ものを直す(名前・種類・別名・重要度)。行をそのまま直す(変更前は履歴に残る)。
@@ -317,3 +313,48 @@ def _judge_edge(c: sqlite3.Connection, batch: Batch, edge_id: str, correct: bool
                 "UPDATE mem_edges SET status='rejected', updated_at=? WHERE id=?",
                 (now_iso(), edge_id),
             )
+
+
+def _active_row(c: sqlite3.Connection, item_type: str, item_id: str) -> dict[str, Any]:
+    """直してよい(使っている)記憶の行。無ければ NotFoundError、忘れた・古い版なら GraphError。"""
+    row = snapshot(c, item_type, item_id)
+    if row is None:
+        raise NotFoundError("その記憶は見つかりません")
+    if row["status"] != "active":
+        raise GraphError("忘れた・置き換え済みの記憶は直せません。先に「思い出す」で戻してください")
+    return row
+
+
+def _edit_sets(
+    item_type: str, changes: dict[str, Any], new_text: str | None, new_version: bool
+) -> dict[str, Any]:
+    """行に書く列(文以外)。新しい版を作ったときは「いつから」を版の側で入れてあるので外す。"""
+    text_col = TEXT_COLUMN[item_type]
+    sets = {k: v for k, v in changes.items() if k != text_col}
+    if new_version:
+        sets.pop("valid_from", None)  # 新しい版を作るときに入れた
+    if item_type == "episode" and new_text is not None:
+        sets["summary"] = new_text
+    return sets
+
+
+def _apply_edit(
+    c: sqlite3.Connection,
+    batch: Batch,
+    item_type: str,
+    target: str,
+    sets: dict[str, Any],
+    origin: str | None,
+) -> None:
+    """列を書き換える(変更の記録を残す)。出来事の文を変えたら、検索の索引も直す。"""
+    with tracked(c, batch, "edit", item_type, target, origin=origin):
+        if sets:
+            if item_type == "fact":
+                sets["updated_at"] = now_iso()
+            cols = ", ".join(f"{k}=:{k}" for k in sets)
+            c.execute(
+                f"UPDATE {TABLES[item_type]} SET {cols} WHERE id=:id",
+                {**sets, "id": target},
+            )
+            if "summary" in sets:
+                index_text(c, item_type, target, sets["summary"])

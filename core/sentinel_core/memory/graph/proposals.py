@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -79,90 +80,15 @@ class ProposalsMixin(HistoryMixin):
         - hold: 保留(あとで決める)
         承認(keep_*)の変更は変更の記録に残り、取り消すと提案は未決に戻る。
         """
-        if action not in ("keep_a", "keep_b", "changed", "confirm", "remove", "reject", "hold"):
+        if action not in _DECIDE:
             raise GraphError(
                 "action は keep_a / keep_b / changed / confirm / remove / reject / hold の"
                 "どれかです"
             )
         with connect(self._path) as c:
             p = c.execute("SELECT * FROM mem_proposals WHERE id=?", (proposal_id,)).fetchone()
-            if p is None or p["status"] == "clear":
-                raise NotFoundError("その提案は見つかりません")
-            if p["status"] in ("approved", "rejected"):
-                raise GraphError(
-                    "この提案は、もう決めてあります。先に「戻す」で未決に戻してください"
-                )
-            edge = p["item_type"] == "edge"
-            pair_action = action in ("keep_a", "keep_b", "changed")
-            edge_action = action in ("confirm", "remove")
-            if (edge and pair_action) or (not edge and edge_action):
-                raise GraphError(
-                    "関係の見直しは confirm / remove、組の提案は keep_a / keep_b で決めます"
-                )
-            if action == "changed" and (p["kind"] != "conflict" or p["item_type"] != "fact"):
-                raise GraphError("「変わった」は、事実の食い違いの提案だけで選べます")
-            now = now_iso()
-            if action in ("confirm", "remove"):
-                # 弱い推測の見直し(段階5): 合っている → 確認済み / 違う → 却下(線を外す)
-                why = (
-                    "見直しの提案: 推測の関係を確かめた"
-                    if action == "confirm"
-                    else "見直しの提案: 推測の関係を外した"
-                )
-                batch = Batch("master", why)
-                _judge_edge(c, batch, p["a_id"], action == "confirm")
-                c.execute(
-                    "UPDATE mem_proposals SET status='approved', decided_at=?, batch_id=? "
-                    "WHERE id=?",
-                    (now, batch.id, proposal_id),
-                )
-                return {
-                    "proposal_id": proposal_id,
-                    "status": "approved",
-                    "batch_id": batch.id,
-                    "item_id": p["a_id"],
-                }
-            if action in ("reject", "hold"):
-                status = "rejected" if action == "reject" else "held"
-                c.execute(
-                    "UPDATE mem_proposals SET status=?, decided_at=? WHERE id=?",
-                    (status, now if status == "rejected" else None, proposal_id),
-                )
-                return {"proposal_id": proposal_id, "status": status, "batch_id": None}
-            keep, drop = (p["a_id"], p["b_id"]) if action == "keep_a" else (p["b_id"], p["a_id"])
-            rows = {}
-            for i in (keep, drop):
-                row = snapshot(c, p["item_type"], i)
-                if row is None or row["status"] != "active":
-                    raise GraphError(
-                        "どちらかの記憶が、提案のあとで変わっています(直した・忘れた)。"
-                        "この提案は「違う」で閉じてください"
-                    )
-                rows[i] = row
-            if action == "changed":
-                keep, drop = _newer_first(rows[p["a_id"]], rows[p["b_id"]])
-                why = "提案を承認: 状況が変わった(前の方も、その時は正しかった)"
-            elif p["kind"] == "merge":
-                why = "提案を承認: 同じこととしてまとめた"
-            else:
-                why = "提案を承認: 食い違いの片方を正しいとした"
-            batch = Batch("master", why)
-            if action == "changed":
-                _change_fact(c, batch, rows[keep], rows[drop], why)
-            elif p["item_type"] == "entity":
-                _merge_entity(c, batch, keep, drop, why)
-            else:
-                _supersede_fact(c, batch, keep, drop, why)
-            c.execute(
-                "UPDATE mem_proposals SET status='approved', decided_at=?, batch_id=? WHERE id=?",
-                (now, batch.id, proposal_id),
-            )
-        return {
-            "proposal_id": proposal_id,
-            "status": "approved",
-            "batch_id": batch.id,
-            "item_id": keep,
-        }
+            _check_decision(p, action)
+            return _DECIDE[action](c, p, action, now_iso())
 
     def reopen_proposal(self, proposal_id: str) -> dict[str, Any]:
         """決めた・保留した提案を未決に戻す。承認したものは、その変更を取り消してから戻す。"""
@@ -289,3 +215,101 @@ def _proposal_edge(c: sqlite3.Connection, edge_id: str) -> dict[str, Any] | None
         (edge_id,),
     ).fetchone()
     return None if row is None else dict(row)
+
+
+def _check_decision(p: sqlite3.Row | None, action: str) -> None:
+    """その提案に、その決め方を選べるか。選べなければ GraphError(無ければ NotFoundError)。"""
+    if p is None or p["status"] == "clear":
+        raise NotFoundError("その提案は見つかりません")
+    if p["status"] in ("approved", "rejected"):
+        raise GraphError("この提案は、もう決めてあります。先に「戻す」で未決に戻してください")
+    edge = p["item_type"] == "edge"
+    pair_action = action in ("keep_a", "keep_b", "changed")
+    edge_action = action in ("confirm", "remove")
+    if (edge and pair_action) or (not edge and edge_action):
+        raise GraphError("関係の見直しは confirm / remove、組の提案は keep_a / keep_b で決めます")
+    if action == "changed" and (p["kind"] != "conflict" or p["item_type"] != "fact"):
+        raise GraphError("「変わった」は、事実の食い違いの提案だけで選べます")
+
+
+def _decide_edge(c: sqlite3.Connection, p: sqlite3.Row, action: str, now: str) -> dict[str, Any]:
+    """弱い推測の見直し(段階5): 合っている → 確認済み / 違う → 却下(線を外す)。"""
+    why = (
+        "見直しの提案: 推測の関係を確かめた"
+        if action == "confirm"
+        else "見直しの提案: 推測の関係を外した"
+    )
+    batch = Batch("master", why)
+    _judge_edge(c, batch, p["a_id"], action == "confirm")
+    _approve(c, p["id"], now, batch.id)
+    return {
+        "proposal_id": p["id"],
+        "status": "approved",
+        "batch_id": batch.id,
+        "item_id": p["a_id"],
+    }
+
+
+def _decide_close(c: sqlite3.Connection, p: sqlite3.Row, action: str, now: str) -> dict[str, Any]:
+    """違う(reject。もう提案しない)・保留(hold。あとで決める)。記憶は変えない。"""
+    status = "rejected" if action == "reject" else "held"
+    c.execute(
+        "UPDATE mem_proposals SET status=?, decided_at=? WHERE id=?",
+        (status, now if status == "rejected" else None, p["id"]),
+    )
+    return {"proposal_id": p["id"], "status": status, "batch_id": None}
+
+
+def _decide_pair(c: sqlite3.Connection, p: sqlite3.Row, action: str, now: str) -> dict[str, Any]:
+    """組の提案を承認する: 片方を残す(keep_a / keep_b)か、状況が変わった(changed)。"""
+    keep, drop = (p["a_id"], p["b_id"]) if action == "keep_a" else (p["b_id"], p["a_id"])
+    rows = {}
+    for i in (keep, drop):
+        row = snapshot(c, p["item_type"], i)
+        if row is None or row["status"] != "active":
+            raise GraphError(
+                "どちらかの記憶が、提案のあとで変わっています(直した・忘れた)。"
+                "この提案は「違う」で閉じてください"
+            )
+        rows[i] = row
+    if action == "changed":
+        keep, drop = _newer_first(rows[p["a_id"]], rows[p["b_id"]])
+        why = "提案を承認: 状況が変わった(前の方も、その時は正しかった)"
+    elif p["kind"] == "merge":
+        why = "提案を承認: 同じこととしてまとめた"
+    else:
+        why = "提案を承認: 食い違いの片方を正しいとした"
+    batch = Batch("master", why)
+    if action == "changed":
+        _change_fact(c, batch, rows[keep], rows[drop], why)
+    elif p["item_type"] == "entity":
+        _merge_entity(c, batch, keep, drop, why)
+    else:
+        _supersede_fact(c, batch, keep, drop, why)
+    _approve(c, p["id"], now, batch.id)
+    return {
+        "proposal_id": p["id"],
+        "status": "approved",
+        "batch_id": batch.id,
+        "item_id": keep,
+    }
+
+
+def _approve(c: sqlite3.Connection, proposal_id: str, now: str, batch_id: str) -> None:
+    """提案を承認済みにする。取り消すと未決に戻せるように、変更の操作(batch)を覚える。"""
+    c.execute(
+        "UPDATE mem_proposals SET status='approved', decided_at=?, batch_id=? WHERE id=?",
+        (now, batch_id, proposal_id),
+    )
+
+
+# 決め方 → 処理。この表に無い決め方はエラー
+_DECIDE: dict[str, Callable[[sqlite3.Connection, sqlite3.Row, str, str], dict[str, Any]]] = {
+    "keep_a": _decide_pair,
+    "keep_b": _decide_pair,
+    "changed": _decide_pair,
+    "confirm": _decide_edge,
+    "remove": _decide_edge,
+    "reject": _decide_close,
+    "hold": _decide_close,
+}
