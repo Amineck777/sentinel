@@ -227,6 +227,20 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8765/v1/affect" -Headers $h | ConvertTo
 - 関係は時間では減らさない。下げたいときは PR6 の気持ちタブで判定を取り消す(数値は直接書き換えない)
 - 記憶を作り直しても、同じ会話の判定で気持ち・関係が二重に動かないようにしてある(発言 ID で見分ける)
 
+### 自身の事実と長期の揺らぎ(PR5。`emotion/judge.py`・`emotion/allostasis.py`)
+
+| 調整するもの | 場所 | 今の値 | 見直す目安 |
+|---|---|---|---|
+| 自身の事実の数・長さ | `judge.MAX_SELF_FACTS` / `MAX_SELF_FACT_CHARS` | 1回 2個まで / 80字 | 似た事実が増えすぎる → 1個に |
+| 自身の事実の確かさ・大事さ | `longterm._save_self_facts` | 推測・0.6 / 0.4 | |
+| 揺らぎの上限 | `allostasis.MAX` | +0.1(コルチゾールの基準点) | |
+| ストレスとして数え始める量・効き方 | `allostasis.FLOOR` / `GAIN` | 0.02 / 1.5 | ふつうの日でも張りつめる → FLOOR を上げる |
+| 近づく速さ | `allostasis.HALF_LIFE_DAYS` | 7日 | |
+| 見直す間隔 | `allostasis.UPDATE_EVERY_HOURS` | 6時間 | |
+
+- 自身の事実は `facts.subject = self`(そのキャラの事実)。記憶の窓に出るので、人格の設定とずれたものは「忘れる」で消す。固定枠には入らず、話題が合ったときだけ「あなた自身について」として思い出す
+- 長期の揺らぎは内面メモに「最近ずっと張りつめている」と出る(+0.04 以上)。`GET /v1/affect` の `allostasis` で値を見られる
+
 `POST /v1/affect/feel`(`{"kind":"loneliness","strength":0.6}`)で気持ちを手で起こせる。ターンごとの記録は DB の `turn_logs.affect`(JSON)と `affect_feelings`
 
 ---

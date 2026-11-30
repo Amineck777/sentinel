@@ -26,7 +26,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sentinel_core.emotion import body, feelings, memo, relationship, rules, waves
+from sentinel_core.emotion import allostasis, body, feelings, memo, relationship, rules, waves
 from sentinel_core.emotion.body import BodyParams, BodyState, Pulse, SleepState
 from sentinel_core.emotion.feelings import Feeling
 from sentinel_core.emotion.judge import BreakAffect
@@ -114,7 +114,7 @@ class AffectEngine:
         """保存してある長期の揺らぎを性質に重ねる。
 
         - 親しさ: 高いほどオキシトシンの基準点が上がる(絆。PR4、relationship.py)
-        - 長期の揺らぎ(アロスタシス): PR5 で作る。今は空のまま
+        - 長期の揺らぎ(アロスタシス、PR5): 保存した drift(コルチゾールの基準点のずれ)
         """
         row = c.execute(
             "SELECT drift, closeness FROM affect_state WHERE character_id = ?", (character_id,)
@@ -444,12 +444,47 @@ class AffectEngine:
                     "UPDATE affect_state SET streak_start = ? WHERE character_id = ?",
                     (to_iso(streak_start), character_id),
                 )
+                self._update_allostasis(c, character_id, p, state, now)
                 self._prune(c, character_id, state, now)
                 self._prune_feelings(c, character_id, now)
         except sqlite3.Error:
             log.exception("気持ちの記録に失敗しました(会話は続けます)")
             return []
         return made
+
+    def _update_allostasis(
+        self,
+        c: sqlite3.Connection,
+        character_id: str,
+        p: BodyParams,
+        state: BodyState,
+        now: datetime,
+    ) -> None:
+        """長期の揺らぎを見直す(数時間に1回。allostasis.py)。
+
+        直近24時間のストレスの量から「目指す揺らぎ」を決め、前回からの日数分だけ近づける。
+        保存するのはコルチゾールの揺らぎだけ(親しさによるオキシトシンのずれは、毎回計算する)。
+        """
+        row = c.execute(
+            "SELECT drift, drift_at FROM affect_state WHERE character_id = ?", (character_id,)
+        ).fetchone()
+        if row is None:
+            return
+        last = from_iso(row["drift_at"]) if row["drift_at"] else None
+        if last is not None and now - last < timedelta(hours=allostasis.UPDATE_EVERY_HOURS):
+            return
+        stored = {k: float(v) for k, v in json.loads(row["drift"] or "{}").items()}
+        days = (now - last).total_seconds() / 86400 if last else 0.0
+        goal = allostasis.target(allostasis.daily_stress(state, now, p))
+        new = allostasis.step(stored.get("cortisol", 0.0), goal, days)
+        if new >= 1e-4:
+            stored["cortisol"] = round(new, 5)
+        else:
+            stored.pop("cortisol", None)
+        c.execute(
+            "UPDATE affect_state SET drift = ?, drift_at = ? WHERE character_id = ?",
+            (json.dumps(stored), to_iso(now), character_id),
+        )
 
     def _scale_by_relation(
         self, c: sqlite3.Connection, character_id: str, found: list[Appraisal]
@@ -790,6 +825,8 @@ class AffectEngine:
             ],
             "memo": memo.compose(name or character_id, lv, p, cur, self._relation_of(character_id)),
             "relationship": self.relationship(character_id, limit=10),
+            # 長期の揺らぎ(何日もストレスが続くと、コルチゾールの基準点が少し上がる。PR5)
+            "allostasis": {"cortisol": round(p.drift.get("cortisol", 0.0), 4)},
             "mood": self._mood(now, p, state, lv, cur),
             "last_active_at": to_iso(state.sleep.at) if state.sleep else None,
             "active_pulses": len(live),

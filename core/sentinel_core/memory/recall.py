@@ -183,6 +183,7 @@ class Recaller:
         )
         rows = self._lt.get_items([k for k, _ in candidates])
         facts: list[dict[str, Any]] = []
+        own: list[dict[str, Any]] = []  # キャラ自身について(疑似感情 PR5。subject=self)
         episodes: list[dict[str, Any]] = []
         why: dict[str, dict[str, Any]] = {}
         used = 0
@@ -196,10 +197,13 @@ class Recaller:
             if path is not None and n_related >= self._related_max:
                 continue
             entry: dict[str, Any] = row
+            is_own = key[0] == "fact" and row.get("subject") == "self"
             if key[0] == "fact":
                 if row["id"] in fixed_ids or _expired(row, today):
                     continue
-                if len(facts) >= MAX_RECALLED_FACTS:
+                if is_own and row.get("source_character_id") != character_id:
+                    continue  # 別のキャラ自身のことは思い出さない
+                if len(facts) + len(own) >= MAX_RECALLED_FACTS:
                     continue
                 text = row["content"]
             elif key[0] == "entity":
@@ -217,7 +221,7 @@ class Recaller:
             cost = estimate_tokens(text) + 8  # 日付などの分を少し足す
             if used + cost > self._recall_tokens:
                 continue  # 長すぎる1件は飛ばし、短いものが入る余地を残す
-            (episodes if key[0] == "episode" else facts).append(entry)
+            (episodes if key[0] == "episode" else own if is_own else facts).append(entry)
             used += cost
             trace: dict[str, Any] = {
                 "item_type": key[0],
@@ -246,13 +250,14 @@ class Recaller:
 
         debug["fixed"] = [f["content"] for f in fixed]
         debug["facts"] = [f["content"] for f in facts]
+        debug["self_facts"] = [f["content"] for f in own]
         debug["episodes"] = [e["summary"] for e in episodes]
         # 状況が変わった事実には、1つ前の版を添える(段階6。「前は勉強中だった」と話せるように)
         previous = self._lt.previous_changes(
             [f["id"] for f in fixed + facts if f.get("kind") != "entity" and "valid_to" in f]
         )
-        block = format_block(fixed + facts, episodes, today, previous)
-        ids = [r["id"] for r in fixed + facts + episodes]
+        block = format_block(fixed + facts, episodes, today, previous, own)
+        ids = [r["id"] for r in fixed + facts + own + episodes]
         traces = [
             why.get(i) or {"item_type": "fact", "item_id": i, "slot": "fixed", "score": None}
             for i in ids
@@ -409,13 +414,14 @@ def format_block(
     episodes: list[dict[str, Any]],
     today: date,
     previous: dict[str, str] | None = None,
+    own: list[dict[str, Any]] | None = None,
 ) -> str | None:
     """思い出した記憶を、人格の文の後ろに足す形にする。何も無ければ None。
 
     事実に「いつから」があれば(2026年10月から)、状況が変わる前の版があれば
     (以前は「…」)を後ろに付ける(段階6)。
     """
-    if not facts and not episodes:
+    if not facts and not episodes and not own:
         return None
     lines: list[str] = []
     if facts:
@@ -430,6 +436,12 @@ def format_block(
                 notes.append(f"以前は「{_clip(before)}」")
             tail = f"({'。'.join(notes)})" if notes else ""
             lines.append(f"- {mark}{f['content']}{tail}")
+    if own:
+        # キャラ自身について、これまでの会話で分かってきたこと(疑似感情 PR5)。人格の設定が優先
+        if lines:
+            lines.append("")
+        lines.append("## あなた自身について、これまでの会話で分かってきたこと")
+        lines += [f"- {f['content']}" for f in own]
     if episodes:
         if lines:
             lines.append("")

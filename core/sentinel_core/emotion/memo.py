@@ -36,6 +36,8 @@ def body_words(lv: Mapping[str, float], p: BodyParams) -> list[str]:
         return lv[name] - (p.specs[name].set_point + p.drift.get(name, 0.0))
 
     words: list[str] = []
+    if p.drift.get("cortisol", 0.0) >= 0.04:
+        words.append("最近ずっと張りつめている")  # 長期の揺らぎ(PR5、allostasis.py)
     if lv["sleep_pressure"] >= 0.65 or lv["melatonin"] >= 0.5:
         words.append("少し眠い")
     if dev("cortisol") >= 0.15:
