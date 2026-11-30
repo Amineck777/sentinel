@@ -431,6 +431,35 @@ ALTER TABLE affect_state ADD COLUMN streak_start TEXT;
 ALTER TABLE turn_logs ADD COLUMN affect TEXT
 """
 
+# 版16: 疑似感情の関係性と、会話の区切りの判定(ADR 0118 PR4)
+# - affect_state.trust / closeness: 信頼と親しさ(0〜1。初期 0.5 / 0.3)。今の値
+# - relationship_events: 信頼・親しさの変化1回ずつ(変化量・変化後の値・理由・出どころ・節目)。
+#   status は active / undone(PR6 の取り消し)。1日の上限はここを足して確かめる
+# - episodes.kind: normal / milestone(関係の節目)
+# - affect_feelings.episode_id: 区切りの判定で生まれた気持ちが、どの出来事のものか
+_V16 = """
+ALTER TABLE affect_state ADD COLUMN trust REAL NOT NULL DEFAULT 0.5;
+ALTER TABLE affect_state ADD COLUMN closeness REAL NOT NULL DEFAULT 0.3;
+CREATE TABLE IF NOT EXISTS relationship_events (
+  id TEXT PRIMARY KEY,
+  character_id TEXT NOT NULL,
+  at TEXT NOT NULL,
+  d_trust REAL NOT NULL DEFAULT 0,
+  d_closeness REAL NOT NULL DEFAULT 0,
+  trust_after REAL NOT NULL,
+  closeness_after REAL NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT '',
+  episode_id TEXT,
+  message_id TEXT,
+  milestone TEXT,
+  status TEXT NOT NULL DEFAULT 'active'
+);
+CREATE INDEX IF NOT EXISTS idx_relationship_events_char ON relationship_events(character_id, at);
+ALTER TABLE episodes ADD COLUMN kind TEXT NOT NULL DEFAULT 'normal';
+ALTER TABLE affect_feelings ADD COLUMN episode_id TEXT
+"""
+
 MIGRATIONS: list[str] = [
     _V1,
     _V2,
@@ -447,6 +476,7 @@ MIGRATIONS: list[str] = [
     _V13,
     _V14,
     _V15,
+    _V16,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 
