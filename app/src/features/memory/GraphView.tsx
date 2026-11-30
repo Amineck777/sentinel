@@ -4,8 +4,7 @@ import type Graph from "graphology";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Sigma from "sigma";
 import type { NodeHoverDrawingFunction } from "sigma/rendering";
-import type { CoreInfo } from "../../api/client";
-import { errText } from "./MemoryApp";
+import { errText, type CoreInfo } from "../../api/client";
 import {
   INACTIVE_COLOR,
   INFERRED_COLOR,

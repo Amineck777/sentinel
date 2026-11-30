@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import type { CoreInfo } from "../../api/client";
+import { errText, type CoreInfo } from "../../api/client";
 import { GraphView, type Highlight } from "./GraphView";
 import { KIND_NAME } from "./graphModel";
-import { errText } from "./MemoryApp";
 import {
   EDGE_SHORT,
   SLOT_LABEL,

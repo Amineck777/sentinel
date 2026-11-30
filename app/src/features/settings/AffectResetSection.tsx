@@ -7,7 +7,7 @@
  * (ブラウザの confirm() は使わない。Tauri の窓で止まることがあるため)
  */
 import { useState } from "react";
-import { api, resolveCore } from "../../api/client";
+import { api, errText, resolveCore } from "../../api/client";
 
 type ResetDone = { feelings: number; pulses: number; relationship_events: number };
 
@@ -31,8 +31,8 @@ export function AffectResetSection(props: { characterName: string }) {
       );
       setAsking(false);
     } catch (e) {
-      // 汎用モード(キャラなし)だと 409。キャラの Pack が無いと 404
-      setError(`戻せませんでした: ${e instanceof Error ? e.message : String(e)}`);
+      // 汎用モード(キャラなし)だと 409、キャラの Pack が無いと 404。どちらもコアの説明が文になる
+      setError(`戻せませんでした: ${errText(e)}`);
     } finally {
       setBusy(false);
     }

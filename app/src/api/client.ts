@@ -58,6 +58,12 @@ export async function resolveCore(): Promise<CoreInfo> {
   };
 }
 
+/**
+ * コアの API を呼ぶ。失敗したら、コアの説明(detail)をそのままエラー文にして投げる。
+ *
+ * 以前は「500 /path」だけを投げる api() と、記憶の窓用に detail を読む call() の2つがあった
+ * (設計の健康診断 2026-11-30 の M2)。どの画面でも「なぜ失敗したか」が日本語で見えるよう、1つにした。
+ */
 export async function api<T>(core: CoreInfo, path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${core.baseUrl}/v1${path}`, {
     ...init,
@@ -67,8 +73,34 @@ export async function api<T>(core: CoreInfo, path: string, init?: RequestInit): 
       ...(init?.headers ?? {}),
     },
   });
-  if (!res.ok) throw new Error(`${res.status} ${path}`);
+  if (!res.ok) throw new Error(await errorText(res, path));
   return res.json() as Promise<T>;
+}
+
+/**
+ * コアのエラー応答を1つの文にする。
+ *  - {detail: "..."}(HTTPException)なら、その文
+ *  - {detail: [{msg}]}(入力の検査に落ちた)なら、msg を「 / 」でつないだ文
+ *  - 本文が JSON でない(コアが落ちている等)なら、状態コードとパス
+ */
+export async function errorText(res: Response, path: string): Promise<string> {
+  try {
+    const body = (await res.json()) as { detail?: unknown };
+    if (typeof body.detail === "string") return body.detail;
+    if (Array.isArray(body.detail)) {
+      return body.detail
+        .map((d: { msg?: string }) => (d.msg ?? "").replace(/^Value error, /, ""))
+        .join(" / ");
+    }
+  } catch {
+    // 本文が JSON でない
+  }
+  return `コアがエラーを返しました(${res.status} ${path})`;
+}
+
+/** catch した値を画面に出す文にする(Error ならその文、それ以外は文字列にしたもの) */
+export function errText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
 }
 
 export function openStream(core: CoreInfo, onEvent: (e: StreamEvent) => void): () => void {

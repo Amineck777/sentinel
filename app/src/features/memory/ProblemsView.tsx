@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import type { CoreInfo } from "../../api/client";
-import { errText } from "./MemoryApp";
+import { errText, type CoreInfo } from "../../api/client";
 import { call, localTime, type Problems } from "./memoryApi";
 
 /**
