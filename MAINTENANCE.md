@@ -166,14 +166,30 @@ $r.debug.vector_hits | Format-Table text, distance
 | ノルアドレナリン | 0.3 | 5分 | 1 | |
 
 - 気質(何もないときの PAD)は P 0.2 / A −0.2 / D 0.1
-- 体の PAD の係数(`emotion/body.py` の `body_pad`)は目安。PR2 で気持ちの PAD と合わせたときに見直す
-- **人格の一貫性テスト**:PR2 で内面メモがプロンプトに入ったら、smoke_test の口調が崩れていないか確かめる
+- 体の PAD の係数(`emotion/body.py` の `body_pad`)は目安
+
+### 気持ち(PR2。`emotion/feelings.py`・`emotion/rules.py`・`emotion/memo.py`)
+
+| 調整するもの | 場所 | 今の値 | 見直す目安 |
+|---|---|---|---|
+| 気持ちの半減期・形(PAD)・感じやすさ・分泌 | `feelings.py` の `KINDS` | 喜び15分、寂しさ2時間 など | 寂しさが長引きすぎる → 半減期を下げる。気持ちでホルモンがほとんど動かない → `secretes` を上げる |
+| 気持ちを PAD 要約に足す重み | `feelings.pad_summary` の `weight` | 0.6 | 表情が気持ちに振られすぎ → 下げる |
+| 言葉の手がかりと強さ | `rules.py` の `WORD_RULES` | 「ありがとう」感謝 0.5 など | 外れが多い言葉を消す・足す。`turn_logs.affect` と `affect_feelings` を見て決める |
+| 間を空ける時間 | `rules.py` の `cooldown_min` / `COOLDOWN_MIN` | 10分(「ただいま」60分、「おはよう」4時間) | 同じ気持ちが何度も重なる → 上げる |
+| 時刻のきっかけ | `rules.appraise_time` | 6時間ぶり・1日ぶり・7日ぶり、3時間話し続け | |
+| 返答の感情タグの重み | `rules.TAG_WEIGHT` | 0.3 | 自分のタグで気分が振れすぎ → 下げる |
+| 内面メモに書く気持ちの数・最小の強さ | `memo.py` の `MAX_FEELINGS` / `MIN_INTENSITY` | 3 / 0.08 | プロンプトが長い → 数を減らす |
+
+- **人格の一貫性テスト**:内面メモを入れたので、口調(丁寧語・「マスター」)が崩れていないか smoke_test で確かめる。崩れるなら memo.py の念押しの文を強める
+- 薄れきった気持ちは 48時間たったら消す(その日の分は気持ちタブで見せるため残す)
 
 ### 確認用 API
 
 ```powershell
 Invoke-RestMethod -Uri "http://127.0.0.1:8765/v1/affect" -Headers $h | ConvertTo-Json -Depth 4
 ```
+
+`POST /v1/affect/feel`(`{"kind":"loneliness","strength":0.6}`)で気持ちを手で起こせる。ターンごとの記録は DB の `turn_logs.affect`(JSON)と `affect_feelings`
 
 ---
 

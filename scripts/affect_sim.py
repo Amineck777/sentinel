@@ -20,10 +20,13 @@
     {"start": "2026-12-01T06:00", "hours": 48, "step_minutes": 10,
      "events": [
        {"day": 0, "time": "07:10", "type": "talk", "minutes": 20},
-       {"day": 0, "time": "12:30", "type": "pulse", "hormone": "dopamine", "amount": 0.3}
+       {"day": 0, "time": "12:30", "type": "feel", "kind": "pride", "strength": 0.4},
+       {"day": 0, "time": "18:10", "type": "pulse", "hormone": "cortisol", "amount": 0.25}
      ]}
     - talk: その間1分ごとに会話した扱い(睡眠圧がたまり、眠りが途切れる)
-    - pulse: ホルモンの上げ下げ(PR2 からは気持ちが出す分を、ここでは手で書く)
+    - feel: 気持ちを1件起こす(実機と同じく、感じやすさを掛けて、ホルモンを出す)。
+      kind は feelings.py の KINDS(joy, worry, loneliness など)
+    - pulse: ホルモンを手で上げ下げする
     - 時刻はこの PC の時間帯で読む
 """
 
@@ -41,7 +44,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "core"))
 
-from sentinel_core.emotion import body  # noqa: E402
+from sentinel_core.emotion import body, feelings  # noqa: E402
 
 # 組み込みの筋書き。数値を変えたら、まずこれで線の形を見る
 BUILTIN: dict[str, Any] = {
@@ -51,30 +54,12 @@ BUILTIN: dict[str, Any] = {
     "events": [
         {"day": 0, "time": "07:10", "type": "talk", "minutes": 15},  # 朝の挨拶
         {"day": 0, "time": "12:30", "type": "talk", "minutes": 20},
-        # 昼に褒められた
-        {
-            "day": 0,
-            "time": "12:40",
-            "type": "pulse",
-            "hormone": "dopamine",
-            "amount": 0.3,
-        },
-        {
-            "day": 0,
-            "time": "12:40",
-            "type": "pulse",
-            "hormone": "oxytocin",
-            "amount": 0.2,
-        },
+        # 昼に褒められた(誇りと照れ)
+        {"day": 0, "time": "12:40", "type": "feel", "kind": "pride", "strength": 0.4},
+        {"day": 0, "time": "12:40", "type": "feel", "kind": "shy", "strength": 0.3},
         {"day": 0, "time": "18:00", "type": "talk", "minutes": 30},
-        # 夕方の小さなストレス
-        {
-            "day": 0,
-            "time": "18:10",
-            "type": "pulse",
-            "hormone": "cortisol",
-            "amount": 0.25,
-        },
+        # 夕方:マスターが疲れて帰ってきた(心配)。驚きは手でホルモンを動かす例
+        {"day": 0, "time": "18:10", "type": "feel", "kind": "worry", "strength": 0.5},
         {
             "day": 0,
             "time": "18:10",
@@ -85,14 +70,8 @@ BUILTIN: dict[str, Any] = {
         {"day": 0, "time": "22:00", "type": "talk", "minutes": 210},  # 夜更かし(〜1:30)
         {"day": 1, "time": "08:30", "type": "talk", "minutes": 15},  # 翌朝(少し寝坊)
         {"day": 1, "time": "20:00", "type": "talk", "minutes": 60},
-        # 穏やかな会話
-        {
-            "day": 1,
-            "time": "20:10",
-            "type": "pulse",
-            "hormone": "serotonin",
-            "amount": 0.15,
-        },
+        # 穏やかな会話でお礼を言われた
+        {"day": 1, "time": "20:10", "type": "feel", "kind": "gratitude", "strength": 0.5},
     ],
 }
 
@@ -120,6 +99,19 @@ def _load_params(pack: Path | None) -> body.BodyParams:
     return body.params_from(manifest.get("affect") or {})
 
 
+def _feel(
+    state: body.BodyState, at: datetime, p: body.BodyParams, ev: dict[str, Any], n: int
+) -> feelings.Feeling:
+    """気持ちを1件起こす(engine.py の _record と同じ計算:感じやすさを掛け、ホルモンを出す)。"""
+    kind = str(ev["kind"])
+    spec = feelings.KINDS[kind]
+    g = feelings.gain(kind, body.levels(state, at, p), p)
+    intensity = max(0.0, min(1.0, float(ev["strength"]) * g))
+    for hormone, per in spec.secretes.items():
+        state.pulses.append(body.make_pulse(hormone, per * intensity, at, p, source="sim"))
+    return feelings.Feeling(f"sim{n}", kind, intensity, at, spec.half_life_min, ev.get("target"))
+
+
 def simulate(scenario: dict[str, Any], params: body.BodyParams) -> list[dict[str, Any]]:
     """筋書きを流し、step_minutes ごとの値の行を返す。"""
     start = _parse_start(scenario.get("start"))
@@ -133,13 +125,14 @@ def simulate(scenario: dict[str, Any], params: body.BodyParams) -> list[dict[str
         if ev["type"] == "talk":
             for i in range(int(ev.get("minutes", 1))):
                 actions.append((at + timedelta(minutes=i), "talk", ev))
-        elif ev["type"] == "pulse":
-            actions.append((at, "pulse", ev))
+        elif ev["type"] in ("pulse", "feel"):
+            actions.append((at, ev["type"], ev))
         else:
             raise ValueError(f"知らない出来事の種類です: {ev['type']!r}")
     actions.sort(key=lambda a: a[0])
 
     state = body.BodyState()
+    felt: list[feelings.Feeling] = []
     rows: list[dict[str, Any]] = []
     t = start
     i = 0
@@ -149,14 +142,19 @@ def simulate(scenario: dict[str, Any], params: body.BodyParams) -> list[dict[str
             at, kind, ev = actions[i]
             if kind == "talk":
                 state = body.touch(state, at, params)
+            elif kind == "feel":
+                felt.append(_feel(state, at, params, ev, len(felt)))
             else:
                 hormone, amount = str(ev["hormone"]), float(ev["amount"])
                 state.pulses.append(body.make_pulse(hormone, amount, at, params, source="sim"))
             i += 1
         lv = body.levels(state, t, params)
-        pad = body.body_pad(lv, params)
+        cur = feelings.current(felt, t)
+        # 表情と声に使う PAD(体 + 気持ち)。実機の GET /v1/affect の pad と同じ
+        pad = feelings.pad_summary(body.body_pad(lv, params), cur)
         row: dict[str, Any] = {"time": t.strftime("%m-%d %H:%M")}
         row.update({name: round(lv[name], 3) for name in body.HORMONES})
+        row["feelings"] = " ".join(f"{c.label}{c.intensity:.2f}" for c in cur)
         row.update({"P": round(pad[0], 3), "A": round(pad[1], 3), "D": round(pad[2], 3)})
         rows.append(row)
         t += step
@@ -187,7 +185,7 @@ def write_png(rows: list[dict[str, Any]], path: Path) -> None:
         ax2.plot(xs, [r[key] for r in rows], label=key)
     ax2.axhline(0, color="gray", linewidth=0.5)
     ax2.set_ylim(-1, 1)
-    ax2.set_ylabel("PAD (body only)")
+    ax2.set_ylabel("PAD (body + feelings)")
     ax2.legend(loc="upper right", fontsize=8)
     ax2.set_xticks(ticks, [rows[k]["time"] for k in ticks], rotation=45, fontsize=8)
     fig.tight_layout()

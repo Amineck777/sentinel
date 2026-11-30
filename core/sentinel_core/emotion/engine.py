@@ -3,9 +3,12 @@
 計算は body.py(DB に触らない)に任せ、ここは「DB から状態を読む → 計算 → 保存」だけを行う。
 記憶の graph.py と同じく、疑似感情の表(affect_*)に書くのはこのクラスだけにする。
 
-- on_activity: マスターが話しかけた(エヴァが起きている)ことを記録する。睡眠圧を確定させる
-- pulse:       出来事でホルモンを上げ下げする(PR2 からは気持ちが呼ぶ。今は確認用 API から)
-- snapshot:    今の体の状態(ホルモン7つ・PAD)を返す。読むときに経過時間から計算する
+- on_activity: 発言を見ずに「起きている」ことだけ記録する(on_turn と同じ)
+- on_turn:     マスターの発言(と時刻)から気持ちを生み、ホルモンを出す。睡眠圧も確定させる
+- on_reply:    エヴァが返答に書いた感情タグを、弱い気持ちとして残す
+- inner_state: 内面メモ(プロンプトに入れる文)と、観測ログ用の要約
+- pulse:       ホルモンを手で上げ下げする(確認用 API から)
+- snapshot:    今の体の状態と気持ちを返す。読むときに経過時間から計算する
 
 キャラごとに状態を持つ。汎用モード(キャラなし)では何もしない(ADR 0118 §1)。
 """
@@ -19,12 +22,14 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sentinel_core.emotion import body
+from sentinel_core.emotion import body, feelings, memo, rules
 from sentinel_core.emotion.body import BodyParams, BodyState, Pulse, SleepState
+from sentinel_core.emotion.feelings import Feeling
+from sentinel_core.emotion.rules import Appraisal, Context
 
 log = logging.getLogger("sentinel.affect")
 
@@ -134,26 +139,257 @@ class AffectEngine:
         if gone:
             c.executemany("DELETE FROM affect_pulses WHERE id = ?", [(g,) for g in gone])
 
+    def _feelings(self, c: sqlite3.Connection, character_id: str) -> list[Feeling]:
+        return [
+            Feeling(
+                id=r["id"],
+                kind=r["kind"],
+                intensity=float(r["intensity"]),
+                at=from_iso(r["at"]),
+                half_life_min=float(r["half_life_min"]),
+                target=r["target"],
+                reason=r["reason"],
+                source=r["source"],
+            )
+            for r in c.execute(
+                "SELECT * FROM affect_feelings WHERE character_id = ? AND status = 'active' "
+                "ORDER BY at",
+                (character_id,),
+            )
+        ]
+
+    def _prune_feelings(self, c: sqlite3.Connection, character_id: str, now: datetime) -> None:
+        """薄れきって 48 時間たった気持ちを消す(気持ちタブで、その日の分は見せるため残す)。"""
+        horizon = now - timedelta(hours=48)
+        gone = [
+            (f.id,)
+            for f in self._feelings(c, character_id)
+            if f.at < horizon and feelings.intensity_now(f, now) < feelings.FADED
+        ]
+        if gone:
+            c.executemany("DELETE FROM affect_feelings WHERE id = ?", gone)
+
+    def _cooled(self, c: sqlite3.Connection, character_id: str, rule: str, now: datetime) -> bool:
+        """そのルールが前に当たってから、間を空ける時間がたったか。"""
+        row = c.execute(
+            "SELECT max(at) AS last FROM affect_feelings "
+            "WHERE character_id = ? AND source = ? AND status = 'active'",
+            (character_id, "rule:" + rule),
+        ).fetchone()
+        if not row or not row["last"]:
+            return True
+        minutes = (now - from_iso(row["last"])).total_seconds() / 60
+        return minutes >= rules.cooldown_of(rule)
+
+    def _record(
+        self,
+        c: sqlite3.Connection,
+        character_id: str,
+        a: Appraisal,
+        p: BodyParams,
+        state: BodyState,
+        now: datetime,
+        *,
+        source: str,
+        message_id: str | None,
+    ) -> dict[str, Any]:
+        """きっかけ1つから気持ちを1件作り、その気持ちが出すホルモンも記録する。
+
+        強さ = きっかけの強さ × 体の感じやすさ(今のホルモンの値で決まる)。
+        出したパルスは state にも足すので、同じターンの次のきっかけの感じやすさに効く。
+        """
+        lv = body.levels(state, now, p)
+        kind = feelings.KINDS[a.kind]
+        g = feelings.gain(a.kind, lv, p)
+        intensity = max(0.0, min(1.0, a.strength * g))
+        fid = uuid.uuid4().hex
+        c.execute(
+            "INSERT INTO affect_feelings(id, character_id, kind, intensity, half_life_min, at, "
+            "target, reason, source, message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                fid,
+                character_id,
+                a.kind,
+                intensity,
+                kind.half_life_min,
+                to_iso(now),
+                a.target,
+                a.reason,
+                source,
+                message_id,
+            ),
+        )
+        for hormone, per in kind.secretes.items():
+            x = body.make_pulse(
+                hormone, per * intensity, now, p, source=f"feeling:{a.kind}", id=uuid.uuid4().hex
+            )
+            state.pulses.append(x)
+            c.execute(
+                "INSERT INTO affect_pulses(id, character_id, hormone, amount, half_life_min, at, "
+                "source, emotion_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    x.id,
+                    character_id,
+                    x.hormone,
+                    x.amount,
+                    x.half_life_min,
+                    to_iso(x.at),
+                    x.source,
+                    fid,
+                ),
+            )
+        return {
+            "id": fid,
+            "kind": a.kind,
+            "intensity": round(intensity, 3),
+            "gain": round(g, 3),
+            "target": a.target,
+            "reason": a.reason,
+            "source": source,
+        }
+
+    def _known_people(self, c: sqlite3.Connection) -> list[str]:
+        """記憶にある人物の名前(嫉妬の相手を見つけるため)。記憶の表がまだ無くても動くように。"""
+        try:
+            return [
+                r["label"]
+                for r in c.execute(
+                    "SELECT label FROM mem_nodes WHERE kind = 'person' AND status = 'active'"
+                )
+            ]
+        except sqlite3.Error:
+            return []
+
     # --- 外から呼ぶもの ---
 
-    def on_activity(self, character_id: str | None) -> None:
-        """マスターが話しかけた。睡眠圧を今の値で確定させる(起きていた時間の分だけたまる)。
+    def on_turn(
+        self,
+        character_id: str | None,
+        text: str | None,
+        message_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """ターンの始まり(マスターの発言、または起動時の挨拶)。
 
-        失敗しても会話は止めない(疑似感情は会話の付け足しなので)。
+        1. 前に話してからの時間・時刻・話し続けている時間から、きっかけを探す(久しぶり・深夜など)
+        2. 発言があれば、言葉の手がかりからもきっかけを探す(ありがとう・疲れた など)
+        3. 間を空ける時間がたったルールだけ、気持ちにする(感じやすさを掛け、ホルモンを出す)
+        4. 「起きている」ことを記録する(睡眠圧を確定し、話し続けている区間を更新)
+        生まれた気持ちの一覧を返す。失敗しても会話は止めない(空の一覧を返す)。
         """
         p = self._params(character_id)
         if p is None or character_id is None:
-            return
+            return []
         now = self._clock()
+        made: list[dict[str, Any]] = []
         try:
             with self._db() as c:
+                p = self._with_drift(c, character_id, p)
                 state = self._load(c, character_id)
+                row = c.execute(
+                    "SELECT streak_start FROM affect_state WHERE character_id = ?",
+                    (character_id,),
+                ).fetchone()
+                last = state.sleep.at if state.sleep else None
+                gap_h = (now - last).total_seconds() / 3600 if last else None
+                # 30分以上空いたら、話し続けている区間はそこで切れたとみなす
+                continuing = gap_h is not None and gap_h < 0.5
+                streak_start = (
+                    from_iso(row["streak_start"])
+                    if continuing and row and row["streak_start"]
+                    else now
+                )
+                ctx = Context(
+                    gap_hours=gap_h,
+                    late_night=body.in_night(now, p),
+                    streak_hours=(now - streak_start).total_seconds() / 3600,
+                    known_people=self._known_people(c) if text else (),
+                )
+                found = rules.appraise_time(ctx)
+                if text:
+                    found += rules.appraise_text(text, ctx)
+                fired: set[str] = set()
+                for a in found:
+                    # 同じルールから2つの気持ち(喜び＋寂しさ など)が出ることがあるので、
+                    # 間を空ける判定はこのターンで最初に見たときだけ行う
+                    if a.rule not in fired and not self._cooled(c, character_id, a.rule, now):
+                        continue
+                    fired.add(a.rule)
+                    made.append(
+                        self._record(
+                            c,
+                            character_id,
+                            a,
+                            p,
+                            state,
+                            now,
+                            source="rule:" + a.rule,
+                            message_id=message_id,
+                        )
+                    )
                 state = body.touch(state, now, p)
                 assert state.sleep is not None
                 self._save_sleep(c, character_id, state.sleep, now)
+                c.execute(
+                    "UPDATE affect_state SET streak_start = ? WHERE character_id = ?",
+                    (to_iso(streak_start), character_id),
+                )
                 self._prune(c, character_id, state, now)
+                self._prune_feelings(c, character_id, now)
         except sqlite3.Error:
-            log.exception("体の層の記録に失敗しました(会話は続けます)")
+            log.exception("気持ちの記録に失敗しました(会話は続けます)")
+            return []
+        return made
+
+    def on_activity(self, character_id: str | None) -> None:
+        """発言の中身を見ずに「起きている」ことだけを記録する(PR1 からの呼び方。on_turn と同じ)。"""
+        self.on_turn(character_id, None)
+
+    def on_reply(
+        self, character_id: str | None, tags: list[str], message_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """エヴァが返答に書いた感情タグを、弱い気持ちとして記録する(自己申告なので弱く)。"""
+        p = self._params(character_id)
+        if p is None or character_id is None or not tags:
+            return []
+        now = self._clock()
+        made: list[dict[str, Any]] = []
+        try:
+            with self._db() as c:
+                p = self._with_drift(c, character_id, p)
+                state = self._load(c, character_id)
+                for a in rules.appraise_tags(tags):
+                    made.append(
+                        self._record(
+                            c, character_id, a, p, state, now, source=a.rule, message_id=message_id
+                        )
+                    )
+        except sqlite3.Error:
+            log.exception("気持ちの記録に失敗しました(会話は続けます)")
+            return []
+        return made
+
+    def feel(
+        self,
+        character_id: str,
+        kind: str,
+        strength: float,
+        *,
+        target: str | None = None,
+        reason: str = "",
+        source: str = "manual",
+    ) -> dict[str, Any] | None:
+        """気持ちを1件、手で起こす(確認用 API。PR4 からは区切りの LLM 判定もここを通る)。"""
+        if kind not in feelings.KINDS:
+            raise ValueError(f"知らない気持ちの種類です: {kind!r}")
+        p = self._params(character_id)
+        if p is None:
+            return None
+        now = self._clock()
+        with self._db() as c:
+            p = self._with_drift(c, character_id, p)
+            state = self._load(c, character_id)
+            a = Appraisal(source, kind, strength, reason, target)
+            return self._record(c, character_id, a, p, state, now, source=source, message_id=None)
 
     def pulse(
         self,
@@ -203,17 +439,49 @@ class AffectEngine:
             "source": x.source,
         }
 
-    def snapshot(self, character_id: str | None) -> dict[str, Any] | None:
-        """今の体の状態。キャラなし・無効なら None。"""
-        p = self._params(character_id)
-        if p is None or character_id is None:
-            return None
+    def _read(
+        self, character_id: str, p: BodyParams
+    ) -> tuple[datetime, BodyParams, BodyState, dict[str, float], list[feelings.Current]]:
         now = self._clock()
         with self._db() as c:
             p = self._with_drift(c, character_id, p)
             state = self._load(c, character_id)
-        lv = body.levels(state, now, p)
-        pad = body.body_pad(lv, p)
+            fs = self._feelings(c, character_id)
+        return now, p, state, body.levels(state, now, p), feelings.current(fs, now)
+
+    def inner_state(self, character_id: str | None, name: str) -> tuple[str, dict[str, Any]] | None:
+        """このターンの内面メモ(プロンプトに入れる文)と、観測ログに残す要約。
+
+        name はキャラの表示名。キャラなし・無効・読めないときは None(メモなしで返答する)。
+        """
+        p = self._params(character_id)
+        if p is None or character_id is None:
+            return None
+        try:
+            now, p, state, lv, cur = self._read(character_id, p)
+        except sqlite3.Error:
+            log.exception("気持ちを読めませんでした(内面メモなしで返答します)")
+            return None
+        pad = feelings.pad_summary(body.body_pad(lv, p), cur)
+        text = memo.compose(name, lv, p, cur)
+        summary = {
+            "pad": [round(x, 3) for x in pad],
+            "hormones": {k: round(v, 3) for k, v in lv.items()},
+            "feelings": [
+                {"kind": f.kind, "target": f.target, "intensity": round(f.intensity, 3)}
+                for f in cur[: memo.MAX_FEELINGS]
+            ],
+        }
+        return text, summary
+
+    def snapshot(self, character_id: str | None, name: str | None = None) -> dict[str, Any] | None:
+        """今の体の状態と気持ち。キャラなし・無効なら None。"""
+        p = self._params(character_id)
+        if p is None or character_id is None:
+            return None
+        now, p, state, lv, cur = self._read(character_id, p)
+        bpad = body.body_pad(lv, p)
+        pad = feelings.pad_summary(bpad, cur)
         live = [
             x
             for x in state.pulses
@@ -224,15 +492,28 @@ class AffectEngine:
             "character_id": character_id,
             "at": to_iso(now),
             "hormones": {
-                name: {
-                    "label": body.LABELS[name],
-                    "value": round(lv[name], 3),
+                name_: {
+                    "label": body.LABELS[name_],
+                    "value": round(lv[name_], 3),
                     # 基準点(リズムで決まるものは昼の値)。値との差が「今の揺れ」
-                    "set_point": round(_set_point(name, p), 3),
+                    "set_point": round(_set_point(name_, p), 3),
                 }
-                for name in body.HORMONES
+                for name_ in body.HORMONES
             },
+            # pad = 表情と声に使う要約(体＋気持ち)。pad_body = 体の層だけの PAD
             "pad": {"P": round(pad[0], 3), "A": round(pad[1], 3), "D": round(pad[2], 3)},
+            "pad_body": {"P": round(bpad[0], 3), "A": round(bpad[1], 3), "D": round(bpad[2], 3)},
+            "feelings": [
+                {
+                    "kind": f.kind,
+                    "label": f.label,
+                    "target": f.target,
+                    "intensity": round(f.intensity, 3),
+                    "reasons": list(f.reasons),
+                }
+                for f in cur
+            ],
+            "memo": memo.compose(name or character_id, lv, p, cur),
             "last_active_at": to_iso(state.sleep.at) if state.sleep else None,
             "active_pulses": len(live),
         }

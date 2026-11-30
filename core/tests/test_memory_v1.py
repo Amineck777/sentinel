@@ -192,8 +192,12 @@ def test_file_mode_sends_persona_file_as_system(tmp_path: Path):
         assert c.post("/v1/characters/eva/activate", headers=H).json()["ok"]
         _turn(c, "ただいま")
     messages = llm.calls[0]
-    # 人格の文だけを送る(SENTINEL の土台プロンプトは足さない)
-    assert messages[0] == {"role": "system", "content": "あなたはエヴァです。"}
+    # 人格の文を先頭に送る(SENTINEL の土台プロンプトは足さない)。
+    # その後ろには疑似感情の内面メモが続く(ADR 0118 PR2)
+    assert messages[0]["role"] == "system"
+    assert messages[0]["content"].startswith("あなたはエヴァです。\n\n## ")
+    assert "の今の内側" in messages[0]["content"]
+    assert "SENTINEL" not in messages[0]["content"]
     assert messages[-1] == {"role": "user", "content": "ただいま"}
 
 
