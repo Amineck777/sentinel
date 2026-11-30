@@ -13,6 +13,7 @@ from typing import Any
 import yaml
 
 from sentinel_core.character.persona import compose_system_fragment
+from sentinel_core.emotion.body import params_from
 
 
 @dataclass
@@ -32,6 +33,9 @@ class CharacterPack:
     # コアがこれに記憶を足して system として送る(ADR 0116)。Modelfile の SYSTEM も
     # 同じファイルから作る(scripts/build_modelfile.py)ので、人格の文の正は1か所になる
     system_text: str | None = None
+    # 疑似感情の性格(ADR 0118 §1)。character.yaml の affect: 欄そのまま(書かなければ空 = 標準の値)。
+    # 中身の意味は emotion/body.py の params_from
+    affect: dict[str, Any] = field(default_factory=dict)
 
 
 # character.yaml の llm.system_prompt に書ける値
@@ -59,6 +63,10 @@ def load_pack(root: Path) -> CharacterPack:
         if mode == "model" and not model:
             raise ValueError("llm.system_prompt: model には llm.model(モデル名)が必要です")
         system_text = _read_system_file(root, llm) if mode == "file" else None
+        affect = manifest.get("affect") or {}
+        if not isinstance(affect, dict):
+            raise ValueError("affect: は項目の並び(set_points: など)で書いてください")
+        params_from(affect)  # 書き間違い(知らないホルモン名・範囲外)はここで不正 Pack にする
         return CharacterPack(
             id=cid,
             display_name=name,
@@ -68,6 +76,7 @@ def load_pack(root: Path) -> CharacterPack:
             model=str(model) if model else None,
             use_model_system=mode == "model",
             system_text=system_text,
+            affect=affect,
         )
     except Exception as e:  # 不正Packでも起動は止めない(§16.3)
         return CharacterPack(id=root.name, display_name=root.name, valid=False, error=str(e))

@@ -1,6 +1,6 @@
 # 0107. 感情は PAD の内部状態とラベルの表出に分ける
 
-- 状態: Proposed
+- 状態: Accepted(2026-11-30。中身は ADR 0118 で具体化・拡張した。PAD は表情と声のための要約になった)
 - 日付: 2026-11-22
 - 関連: 統合ロードマップ v1.2(`/mnt/project-files/roadmap/integrated-roadmap-and-tech-selection.md`) C6、VT ADR-0004
 

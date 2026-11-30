@@ -59,5 +59,12 @@ memory:                               # 会話の記憶(docs/adr/0116)
   organize_topics_enabled: true       # 話題のまとまりを見つけて名前を付けるか(グラフの色分けに使う)
   organize_topic_min_size: 4          # この数以上の記憶が集まったまとまりだけを話題にする
   organize_topic_max: 12              # 名前を付ける話題の数の上限(大きい順)
+affect:                               # 疑似感情(docs/adr/0118)。性格はキャラ Pack の affect: 欄、ここは生活リズム
+  enabled: true                       # false なら体の層も気持ちも持たない
+  wake_time: "07:00"                  # マスターの起床の目安。コルチゾールの朝の山の時刻
+  bed_time: "24:00"                   # 就寝の目安。この2時間前からメラトニン(夜の眠気)が上がる
+  sleep_gap_minutes: 60               # 夜にこの分数以上会話が途切れたら、そこから先は眠っていたとみなす
+  sleep_rise_hours: 16                # 起きている間に睡眠圧がたまる速さ(時定数、時間)
+  sleep_fall_hours: 4                 # 眠っている間に睡眠圧が抜ける速さ(時定数、時間)
 app:
   language: "ja"

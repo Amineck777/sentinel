@@ -9,16 +9,18 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from sentinel_core import __version__
 from sentinel_core.agent.service import ChatService
-from sentinel_core.api.http import characters, chat, memory, memory_window, system, voice
+from sentinel_core.api.http import affect, characters, chat, memory, memory_window, system, voice
 from sentinel_core.api.ws import stream
 from sentinel_core.auth import TOKEN_HEADER, make_http_guard
 from sentinel_core.character.registry import CharacterRegistry
+from sentinel_core.emotion.engine import AffectEngine, params_resolver
 from sentinel_core.events import EventHub
 from sentinel_core.llm.client import LLMClient
 from sentinel_core.llm.openai_compat import OpenAICompatClient
@@ -210,6 +212,21 @@ def create_app(
         app.state.memory, app.state.recall if mem_cfg.get("recall_enabled", True) else None
     )
 
+    # 疑似感情(ADR 0118)。性格はキャラ Pack の affect: 欄、生活リズムは設定の affect.
+    affect_cfg = settings.data["affect"]
+    registry: CharacterRegistry = app.state.characters
+
+    def affect_of(character_id: str) -> dict[str, Any] | None:
+        pack = registry.get(character_id)
+        return pack.affect if pack else None  # Pack が無い・壊れている → 体の層を持たない
+
+    app.state.affect = AffectEngine(
+        store.path,
+        params_resolver(affect_of, affect_cfg),
+        enabled=bool(affect_cfg["enabled"]),
+    )
+    app.state.chat.attach_affect(app.state.affect)
+
     guard = make_http_guard(token)
     app.include_router(system.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(chat.router, prefix="/v1", dependencies=[Depends(guard)])
@@ -217,5 +234,6 @@ def create_app(
     app.include_router(voice.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(memory.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(memory_window.router, prefix="/v1", dependencies=[Depends(guard)])
+    app.include_router(affect.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(stream.router, prefix="/v1")  # WSはハンドラ内でトークン検証
     return app

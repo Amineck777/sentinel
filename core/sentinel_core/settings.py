@@ -128,6 +128,20 @@ DEFAULTS: dict[str, Any] = {
         "organize_topic_min_size": 4,
         "organize_topic_max": 12,
     },
+    # 疑似感情(ADR 0118)。性格(ホルモンの基準点など)はキャラ Pack の affect: 欄、ここは生活リズム
+    "affect": {
+        # 疑似感情を動かすか。false なら体の層も気持ちも持たない(返答は今までどおり)
+        "enabled": True,
+        # マスターの起床・就寝の目安(HH:MM)。メラトニン(夜の眠気)とコルチゾールの朝の山の時刻
+        "wake_time": "07:00",
+        "bed_time": "24:00",
+        # 夜(就寝〜起床)に会話がこの分数以上途切れたら、そこから先エヴァは眠っていたとみなす。
+        # 昼に会話が空いても眠らない(起きて待っている)
+        "sleep_gap_minutes": 60,
+        # 睡眠圧が、起きている間に 1 へ近づく速さ / 眠っている間に 0 へ戻る速さ(時定数、時間)
+        "sleep_rise_hours": 16,
+        "sleep_fall_hours": 4,
+    },
     "app": {"language": "ja"},
 }
 

@@ -18,6 +18,7 @@ from typing import Any
 
 from sentinel_core.agent.prompts import PROMPT_VERSION, build_system, persona_hash
 from sentinel_core.character.registry import CharacterRegistry
+from sentinel_core.emotion.engine import AffectEngine
 from sentinel_core.events import EventHub
 from sentinel_core.expression import TurnExpression
 from sentinel_core.llm.client import LLMClient, LLMUnavailableError
@@ -84,11 +85,17 @@ class ChatService:
         self._memory: MemoryScheduler | None = None
         # 長期記憶を思い出す係(memory/recall.py)。None なら思い出さない(短期記憶だけ)
         self._recall: Recaller | None = None
+        # 疑似感情の係(emotion/engine.py。ADR 0118)。None なら持たない
+        self._affect: AffectEngine | None = None
 
     def attach_memory(self, scheduler: MemoryScheduler, recaller: Recaller | None = None) -> None:
         """記憶づくりの予約係をつなぐ(予約係もこのクラスの「生成中か」を参照するので、後から渡す)。"""
         self._memory = scheduler
         self._recall = recaller
+
+    def attach_affect(self, engine: AffectEngine) -> None:
+        """疑似感情の係をつなぐ。マスターが話しかけるたびに「起きている」ことを知らせる。"""
+        self._affect = engine
 
     def is_generating(self) -> bool:
         """どこかのセッションで返答を生成中か。生成中は GPU を記憶づくりに使わせない。"""
@@ -107,6 +114,9 @@ class ChatService:
         mid = self._store.add_message(sid, "user", content, character_id=self._characters.active_id)
         if self._memory:
             self._memory.on_user_activity()  # 記憶づくりを止めて、GPU を会話に回す
+        if self._affect:
+            # 話しかけられた = エヴァも起きている。睡眠圧(疲れ)を今の値で確定させる
+            self._affect.on_activity(self._characters.active_id)
         self._spawn(self._generate(sid))
         return sid, mid
 

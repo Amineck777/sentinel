@@ -376,6 +376,34 @@ ALTER TABLE facts ADD COLUMN valid_from TEXT;
 ALTER TABLE facts ADD COLUMN valid_to TEXT
 """
 
+# 版14: 疑似感情の体の層(ADR 0118 §1・§9)。
+# - affect_state: キャラごとに1行。睡眠圧の最後の記録(pressure と、その時刻 = 最後に会話した
+#   時刻)と、長期の揺らぎ(基準点のずれ。JSON。PR5 で使う)
+# - affect_pulses: 出来事によるホルモンの一時的な上げ下げ。amount は効きやすさを掛けたあとの量。
+#   emotion_id はそのパルスを出した気持ち(PR2。取り消すときに一緒に打ち消すため)。
+#   status は active / undone。効き終わったものは engine.py が捨てる(48時間分は線を描くため残す)
+_V14 = """
+CREATE TABLE IF NOT EXISTS affect_state (
+  character_id TEXT PRIMARY KEY,
+  sleep_pressure REAL,
+  sleep_at TEXT,
+  drift TEXT NOT NULL DEFAULT '{}',
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS affect_pulses (
+  id TEXT PRIMARY KEY,
+  character_id TEXT NOT NULL,
+  hormone TEXT NOT NULL,
+  amount REAL NOT NULL,
+  half_life_min REAL NOT NULL,
+  at TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT '',
+  emotion_id TEXT,
+  status TEXT NOT NULL DEFAULT 'active'
+);
+CREATE INDEX IF NOT EXISTS idx_affect_pulses_char ON affect_pulses(character_id, at)
+"""
+
 MIGRATIONS: list[str] = [
     _V1,
     _V2,
@@ -390,6 +418,7 @@ MIGRATIONS: list[str] = [
     _V11,
     _V12,
     _V13,
+    _V14,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 

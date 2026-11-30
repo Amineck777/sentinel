@@ -54,6 +54,17 @@ llm:
   lora_path: null              # "lora/adapter" にするとLv3有効化(§17.4)
                                # ※有効化前にFC evalゲート(-3pt以内)を必ず通すこと
 
+# --- 疑似感情の性格(ADR 0118)。すべて省略できる(省略したものは標準の値) ---
+# affect:
+#   set_points:                # ホルモンの基準点(0〜1)。落ち着く場所
+#     serotonin: 0.65          # 安定。高いほど苛立ち・不安を感じにくい
+#   reactivity:                # 出来事での動きやすさ(1 が標準。小さいほど動じにくい)
+#     cortisol: 0.6            # ストレス
+#   half_lives:                # 元へ戻る速さ(分)
+#     cortisol: 360
+#   temperament: {P: 0.2, A: -0.2, D: 0.1}   # 何もないときの 快・覚醒・支配(−1〜1)
+# 書けるホルモン: dopamine serotonin oxytocin cortisol noradrenaline
+
 # --- 台帳(§19.4)---
 notes: |
   用途: 私的利用限定。

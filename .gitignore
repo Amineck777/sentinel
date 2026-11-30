@@ -23,6 +23,8 @@ app/src-tauri/binaries/*
 *.db-shm
 *.db.bak-*
 logs/
+# 疑似感情のシミュレーターの出力(scripts/affect_sim.py。使い捨て)
+sim_out/
 
 # --- Character Pack・学習成果物(仕様 §19.3: 私的学習物はリポジトリへ含めない)---
 # character_pack_template/ は雛形なので含める。実データのPackは {APP_DATA} 側にあるが多重防御

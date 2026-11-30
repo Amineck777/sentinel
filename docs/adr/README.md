@@ -10,7 +10,7 @@
 | [0104](0104-zenoh-for-brain-bus.md) | Brain Bus の伝送に Zenoh を採用する(2028年) | Proposed |
 | [0105](0105-sqlite-memory.md) | 記憶は SQLite(FTS5 + sqlite-vec)に統一し、一次記録と二次記録を分ける | Proposed |
 | [0106](0106-persona-spec-is-source.md) | 人格の正は人格仕様書と学習データ、LoRA は派生物とする | Proposed |
-| [0107](0107-pad-emotion.md) | 感情は PAD の内部状態とラベルの表出に分ける | Proposed |
+| [0107](0107-pad-emotion.md) | 感情は PAD の内部状態とラベルの表出に分ける(0118 で拡張) | Accepted |
 | [0108](0108-stock-tts-voices.md) | 音声は既製話者を既定とし、学習型TTSは権利の明確な音源に限る | Proposed |
 | [0109](0109-three-vrm-avatar.md) | アバターは three-vrm で描画し、VTube Studio 連携を廃止する | Proposed |
 | [0110](0110-deprioritize-distribution.md) | 配布(S2〜S4)の優先度を下げ、OSS公開は 2031年と 2036年に手法のみとする | Proposed |
@@ -21,5 +21,6 @@
 | [0115](0115-bundle-voicevox-core.md) | VOICEVOX CORE をコアに同梱し、アプリ無しで声を出す(ENGINE は選択肢として残す) | Accepted |
 | [0116](0116-conversation-memory-v1.md) | 会話の記憶 v1:原文から「出来事」と「マスターの事実」を会話の区切りで作り、固定枠＋ハイブリッド検索で思い出す | Accepted |
 | [0117](0117-memory-graph-on-sqlite.md) | 記憶のグラフは SQLite の表(ノード・エッジ・変更の記録)で作り、書き込みを1か所に集めて取り消せるようにする | Accepted |
+| [0118](0118-pseudo-emotion-and-relationship.md) | 疑似感情 v1:体の層(疑似ホルモンと脳波モード)の上に、1件ずつの気持ちと関係性を載せる | Accepted |
 
 Proposed はロードマップで決めた方針で、作者の確認後に Accepted に変える。
