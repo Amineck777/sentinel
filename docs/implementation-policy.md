@@ -54,31 +54,33 @@ dev モードではstdin監視を無効化する(ターミナルのstdinで誤�
 
 ## 4. リポジトリ内の実装状態マップ
 
-コアのパッケージ構成は仕様 §5.1 に揃えている(`api/http/`+`api/ws/`分割、
-生成ロジックは `agent/` に隔離=Phase 3 で LangGraph `graph.py` へ差し替える点)。
+2026-11-30 時点。コアのパッケージ構成は仕様 §5.1 から始まり、記憶・感情・声を足して育った。
+会話の生成は `agent/` に隔離してある(エージェント基盤は ADR 0102 で Pydantic AI の予定。道具の呼び出しと一緒に入れる)。
+構造の計測と評価は設計の健康診断(`docs/health/`)を参照。
 
-| 領域 | 状態 | 対応ファイル |
-|---|---|---|
-| コア起動・ハンドシェイク・認証 | ✅ 実装済 | `core/sentinel_core/__main__.py`, `auth.py` |
-| チャットAPI(受付のみの薄いルーター) | ✅ 実装済 | `api/http/chat.py` |
-| 会話ターン生成(EX-01・Phase 3差し替え点) | ✅ 実装済 | `agent/service.py`, `agent/prompts.py` |
-| WSストリーミング+イベントハブ | ✅ 実装済 | `api/ws/stream.py`, `events.py` |
-| OpenAI互換LLMクライアント(Ollama) | ✅ 実装済(**未接続時はオフライン応答を通知で表示**=LLMなしでもUI開発可。履歴には保存しない) | `llm/client.py`(抽象), `llm/openai_compat.py` |
-| 会話永続化(ME-01/02の土台) | ✅ 実装済(SQLite: sessions/messages/kv。`user_version` で版管理し、移行前に自動退避) | `memory/store.py` |
-| Character Packロード(CH-01/02=口調Lv1) | ✅ 実装済(ロード=pack / 口調合成=persona / 走査・切替=registry) | `character/pack.py`, `character/persona.py`, `character/registry.py`, `api/http/characters.py` |
-| Tauriシェル(sidecar・トレイ・ホットキー) | ✅ 2026-11-22 Windows実機で `tauri dev`(dev コア接続・ホットキー・トレイ)と `tauri build`(sidecar 自動起動)を確認。CI で clippy(Windows) | `app/src-tauri/src/*.rs` |
-| チャットUI+ステータスレール | ✅ 実装済(接続=useCore / 会話=useChat / 表示コンポーネント3分割) | `app/src/features/chat/` |
-| Function Calling・承認ゲート(AC-06) | ⬜ Phase 2(hubに`approval_required`イベント型だけ予約済み) | — |
-| RAG / LangGraph / MCP | ⬜ Phase 3 | — |
-| 音声(STT/TTS) | ⬜ Phase 4 / Track X2 | — |
-| PyInstaller sidecar化 | ✅ Windows で生成・起動を確認(2026-11-22)。CI で Windows/Linux の起動スモーク | `scripts/build_sidecar.py`, `scripts/smoke_sidecar.py` |
+| 領域 | 状態 | 対応ファイル | 決定 |
+|---|---|---|---|
+| コア起動・ハンドシェイク・認証 | ✅ | `__main__.py`, `auth.py`, `logging_setup.py` | 0101 |
+| チャット API・WS ストリーム・イベントハブ | ✅ | `api/http/chat.py`, `api/ws/stream.py`, `events.py` | — |
+| 会話ターンの生成(記憶・感情・声を束ねる) | ✅ | `agent/service.py`, `agent/prompts.py` | 0102(予定) |
+| LLM クライアント(OpenAI 互換・Ollama。未接続なら通知だけ出して保存しない) | ✅ | `llm/client.py`(抽象), `llm/openai_compat.py` | — |
+| Character Pack(ロード・口調・切替・Pack ごとのモデル) | ✅ | `character/` | 0111, 0112 |
+| DB(版管理・移行前の自動複製。アプリ全体の表をここで定義) | ✅ | `memory/store.py` | 0105 |
+| 会話の記憶 v1(出来事・事実・固定枠・ハイブリッド検索) | ✅ 2026-11-29 | `memory/extractor.py`, `longterm.py`, `recall.py`, `scheduler.py`, `embedder.py` | 0116 |
+| 記憶のグラフ(もの・推測・整理係・話題・時間)と記憶の窓 | ✅ 2026-11-30 | `memory/graph.py`, `inferrer.py`, `organizer.py`, `topics.py`, `api/http/memory_window.py`, `app/src/features/memory/` | 0117 |
+| 疑似感情・関係性 | ✅ 2026-11-30 | `emotion/`, `api/http/affect.py`, 記憶の窓の「気持ち」 | 0107, 0118 |
+| 声(VOICEVOX CORE 同梱 / ENGINE)と口パク | ✅ | `tts/`, `api/http/voice.py`, `app/src/features/voice/` | 0108, 0113, 0115 |
+| アバター窓(透明・状態・表情・吹き出し・衣装) | ✅ | `app/src/features/avatar/`, `app/src-tauri/src/avatar.rs`, `outfit.rs` | 0109, 0114 |
+| Tauri シェル(sidecar・トレイ・ホットキー・窓・設定) | ✅ Windows 実機で確認(2026-11-22)。CI で clippy(Windows) | `app/src-tauri/src/*.rs` | — |
+| チャット UI・設定画面 | ✅ | `app/src/features/chat/`, `settings/` | — |
+| PyInstaller sidecar 化 | ✅ Windows で生成・起動を確認(2026-11-22)。CI で Windows/Linux の起動スモーク | `scripts/build_sidecar.py`, `scripts/smoke_sidecar.py` | 0110 |
+| 道具の呼び出し・承認ゲート(AC-06) | ⬜ ロードマップ v1.4 §6.0 の順で(hub に `approval_required` だけ予約済み) | — | — |
+| Web 検索と検索結果を使った返事 | ⬜ 次の機能(リファクタリングの後) | — | — |
+| 音声入力(STT) | ⬜ | — | — |
 
 **テストでのLLM差し替え:** `create_app(..., llm=モック)` のDI引数で行う
 (アプリ生成後の `app.state.llm` 差し替えは `ChatService` が参照を掴んでいるため効かない)。
-
-> **注:** Rust/TypeScript部分は本環境ではコンパイル未検証(Rustツールチェーン・
-> GUI環境が必要)。Python部分はテスト実行済み。初回 `tauri dev` で型・API名の
-> 微修正が発生し得る前提でレビューすること。
+TTS・埋め込みも同じく `create_app(..., tts=, embedder=)` で差し替える。
 
 ## 5. 開発→配布のビルドパイプライン
 
@@ -138,7 +140,7 @@ tsc+viteビルド成功。**未検証:** Rust/Tauri部分のコンパイル(要�
 
 | # | 割り切り | 見直し条件 |
 |---|---|---|
-| 4 | 同期SQLiteをイベントループ上で直接実行(クエリが軽微なため) | RAG導入(Phase 3)で重いクエリが入る時に`asyncio.to_thread`/aiosqlite化 |
+| 4 | 同期SQLiteをイベントループ上で直接実行(クエリが軽微なため) | 記憶の検索・整理係が入り、重みが増した。健康診断 2026-11-30 の H1(計測してから、重い所だけ `asyncio.to_thread`) |
 | 5 | アクティブキャラがプロセスグローバル(`CharacterRegistry._active`) | セッション毎キャラが必要になったら`sessions.character_id`へ紐づけ直す |
 | 6 | EventHubは全WS接続へファンアウト(UI側で`session_id`フィルタ) | 複数ウィンドウ・承認イベント(Phase 2)導入時にセッション購読制へ |
 | 7 | ~~オフライン応答・エラー文言もassistantメッセージとして履歴保存される~~ | ✅ 解消(2026-11-22)。案内文は `notice` で表示し保存しない。モデルが生成した文だけを保存(§10) |
@@ -155,19 +157,21 @@ tsc+viteビルド成功。**未検証:** Rust/Tauri部分のコンパイル(要�
 3. ✅ **パッケージマネージャは npm に統一**(2026-07-08)— 実体が`package-lock.json`
    だったためnpmを採用。Makefile・README・tauri.conf.json・CIすべてnpm表記に統一。
    仕様§4の「pnpm」からの意図的な逸脱として記録(uv化はPhase 2以降に検討)
-4. **ログ基盤** — コアはuvicorn既定ログのみ。マスクフィルタ(仕様§13)を挟む前提の
-   `logging`設定を機能追加より先に
+4. 🔶 **ログ基盤** — uvicorn のロガーにトークンのマスクを挟んだ(`logging_setup.py`、2026-11-22)。
+   ファイルへの保存や回転はまだ
 5. **CSP** — `tauri.conf.json`の`"csp": null`は開発用。配布ビルド(S2)前に必ず設定
-6. **ADR運用開始**(仕様 付録A)— 0001(2プロセス構成)〜0003(SQLite)は既に決定済みの内容
-   なので、`docs/adr/`に起票して既成事実化しておく
+6. ✅ **ADR運用開始**(仕様 付録A)— `docs/adr/` に 0101〜(2026-11-22〜)
+7. ✅ **設計の健康診断** — `scripts/arch_health.py` と `docs/health/`(2026-11-30)。大きな機能やリファクタリングの区切りごとに測って比べる
+8. ✅ **PR の型** — `.github/pull_request_template.md`(2026-11-30)。Windows での確認結果を PR に残す
 
 ## 8. 次の実装ステップ(このコードベースからの継続)
 
-1. **Phase 2:** `tools/registry.py`+`files.py`(read系のみ)→ `plan_or_respond`を
-   Function Calling対応に。承認ゲートは`hub`の`approval_required`イベント+
-   `POST /v1/approvals/{id}` を先に固定(UIと同時に)
-2. **Track X0:** Character管理UI(一覧・切替は実装済API `/v1/characters` を叩くだけ)
-3. ~~**CI:** GitHub Actionsで `make test` + sidecarスモーク(§5)~~ ✅ 導入済み
+2026-11-30 時点。順番はロードマップ v1.4 §6.0 が正。
+
+1. **今:** リファクタリングと運用の見直し(健康診断 `docs/health/2026-11-30.md` の計画の順)
+2. **次:** Web 検索と、検索結果を使った返事
+3. その後: 評価セットと人格の一貫性テスト → 人格の「内面は独立」の更新 → 道具の呼び出しと承認ゲート(タイマー・リマインダー・メモ。読むだけから)
+   → 自分から話しかける → 音声入力 → 夜の振り返り → エヴァの LoRA
 
 ## 9. 不具合修正の記録(2026-11-22)
 
@@ -179,7 +183,7 @@ tsc+viteビルド成功。**未検証:** Rust/Tauri部分のコンパイル(要�
 | B2 | debug ビルドは sidecar を起動しないのに、画面は `get_core_info` の値を待つため、`make tauri-dev` が10秒でタイムアウトする | debug ビルドの `get_core_info` は dev コアの固定値(8765 / dev-token、環境変数 `SENTINEL_DEV_PORT` / `SENTINEL_DEV_TOKEN` で上書き)を返す |
 | B2b | `externalBin` が基本設定にあり、sidecar 未ビルドだとビルドスクリプトが失敗する | `tauri.bundle.conf.json` に分離し、`make bundle` だけで重ねる |
 | B2c | Rust がコンパイルできなかった(`sidecar.spawn()?` のエラー型不一致、`shutdown_core` のロックガードの寿命) | 修正。debug/release とも `cargo check`・clippy 通過 |
-| B3 | ホットキーの押下と離上の両方で表示を切り替えるため、開いた直後に閉じる。Alt+Space は Windows のウィンドウメニューと衝突。登録失敗で起動ごと失敗する | 押下時のみ切替。既定を Ctrl+Shift+Space(失敗時 Ctrl+Alt+Space)にし、`SENTINEL_HOTKEY` で上書き可能。登録できなくても起動は続ける |
+| B3 | ホットキーの押下と離上の両方で表示を切り替えるため、開いた直後に閉じる。Alt+Space は Windows のウィンドウメニューと衝突。登録失敗で起動ごと失敗する | 押下時のみ切替。既定を Ctrl+Shift+Space(失敗時 Ctrl+Alt+Space)にし、`SENTINEL_HOTKEY` で上書き可能。登録できなくても起動は続ける。**その後 ADR 0114 で既定を Alt+Space に戻した**(登録できれば Windows のウィンドウメニューより優先。使えなければ Ctrl+Shift+Space → Ctrl+Alt+Space) |
 | B4 | uvicorn が WS の URL を `?token=` ごとログに出し、Rust 側が stderr に出力していた | uvicorn のロガーにマスクフィルタ |
 | B5 | アイコンが 32×32 の png のみで、Windows ビルドに必要な `icon.ico` がない | `tauri icon` で一式を生成(元画像 `icons/app-icon.png`) |
 

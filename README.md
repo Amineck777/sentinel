@@ -1,16 +1,22 @@
 # SENTINEL
 
-ローカルLLMパーソナルアシスタント(仕様書 v3.0 準拠のリファレンス実装・Phase 1相当)。
+デスクトップに常駐する、ローカル LLM のパーソナルアシスタント。主人格(エヴァ)と会話し、記憶し、気持ちを持ち、声とアバターで応える。
+仕様書 v3.0 から始まり、今の方針は統合ロードマップと ADR(`docs/adr/`)が正。
 
 あとで調整・見直すこと(記憶の検索のしきい値など)は [MAINTENANCE.md](MAINTENANCE.md)(手入れ帳)に、
 まだ作っていない将来の拡張案は機能ごとに [FUTURE_IDEAS.md](FUTURE_IDEAS.md) にまとめている。
 
 ## 何が動くか
 
-- ストリーミングチャット(FastAPI + WS + Ollama/OpenAI互換)
-- **Ollama未起動でも動く**(オフライン応答へ自動フォールバック → UI開発を止めない)
-- 会話のSQLite永続化 / Character Pack のロード・切替(口調Lv1)
-- Tauriデスクトップ:トレイ常駐・ホットキー(既定 Ctrl+Shift+Space、`SENTINEL_HOTKEY` で変更可)で表示切替・sidecar自動起動(リリースビルド)
+- **会話:** ストリーミングチャット(FastAPI + WS + Ollama/OpenAI 互換)。Ollama が止まっていても画面は動く(警告の通知を出す)
+- **人格:** Character Pack の読み込み・切替。主人格は Ollama のモデル(例: `eva`)に持たせる(ADR 0111・0112)
+- **記憶:** 会話の区切りで「出来事」と「マスターの事実」を作り、キーワードと意味の検索で思い出す(ADR 0116)。
+  記憶のグラフ(人・もの・関係・推測・整理係の提案・話題・時間)と、一覧・編集・元に戻すための**記憶の窓**(ADR 0117)
+- **疑似感情:** 疑似ホルモンと脳波モードの体の層、1件ずつの気持ち、信頼と親しさの関係性。返事の口調・表情・声に出る(ADR 0118)
+- **声:** VOICEVOX CORE を同梱して読み上げ、口パクを合わせる(ADR 0113・0115)
+- **アバター:** 透明な別窓に VRM を常駐させる。状態(待機・考え中・話す・居眠り)、表情、吹き出し、衣装の切替(ADR 0109・0114)
+- **デスクトップ:** トレイ常駐、ホットキー(既定 Alt+Space。使えなければ Ctrl+Shift+Space → Ctrl+Alt+Space。`SENTINEL_HOTKEY` で変更可)、
+  配布ビルドでは sidecar(コアの単体実行ファイル)を自動起動
 
 ## クイックスタート(S1: 開発モード)
 
@@ -20,7 +26,7 @@
 make setup        # 依存インストール
 make core-dev     # ターミナル1: コア起動(8765/dev-token)
 make ui-dev       # ターミナル2: ブラウザで http://localhost:5173
-# Ollamaを使う場合: ollama serve + ollama pull qwen2.5:7b-instruct
+# Ollama を使う場合: ollama serve。モデルは config.yaml の llm.chat_model か Pack の llm.model
 ```
 
 Character Pack は `{APP_DATA}/sentinel/characters/` にPackフォルダを置くと
@@ -74,32 +80,41 @@ cd app; npm run tauri dev
 ```
 `npm run dev` が別に動いていると `Port 5173 is already in use` で止まるので、先に止める。
 
-## アバター(試作)
+## アバター
 
-three-vrm で VRM モデルを表示し、表情・まばたき・口パクを試すページ。詳しくは `docs/learning/04-avatar-prototype.md`。
+three-vrm で VRM モデルを表示する。詳しくは `docs/learning/04-avatar-prototype.md`・`07-avatar-desktop-ui.md`・`18-avatar-outfit.md`。
 
-**モデルの指定(初回だけ):** メモ帳で `app\.env.local` を作り、1行書く(区切りは `/`)。
-```
-SENTINEL_AVATAR_VRM=C:/path/to/model.vrm
-```
-このファイルと `*.vrm` は `.gitignore` 済み。**モデルはリポジトリに入れない**(配布規約で再配布禁止のものがあるため。CI でも検査する)。
-指定しなくても、画面に `.vrm` をドロップすれば読める。
-
-**ブラウザで:** `cd app; npm run dev` → http://localhost:5173/avatar.html
-(右のパネルで表情・まばたき・口パク。ドラッグで回転、ホイールで拡大)
+**モデルはリポジトリに入れない**(配布規約で再配布禁止のものがあるため。`*.vrm` は `.gitignore` 済みで、CI でも検査する)。
+私的なモデルはリポジトリの外(例: `persona_private\avatars\`)に置く。
 
 **デスクトップ窓で:** `cd app; npm run tauri dev` → チャット窓の右上の**歯車(設定)**を開き、
 「モデル(.vrm)」でファイルを選んで「アバターを表示する」をオンにする。
-(透明・枠なし・最前面。キャラを掴むと窓ごと移動、ダブルクリックで表情・口パクの試験パネル)
-設定は次回の起動でも残る。トレイの SENTINEL アイコンからも「アバターを表示/隠す」「設定…」を選べる。
+透明・枠なし・最前面で、透明な部分のクリックは下のアプリへ通る。キャラを掴むと窓ごと移動、ダブルクリックで表情・口パクの試験パネル。
+トレイの SENTINEL アイコンからも「アバターを表示/隠す」「設定…」を選べる。
+
+**ブラウザで試す:** `cd app; npm run dev` → http://localhost:5173/avatar.html(画面に `.vrm` をドロップ。
+または `app\.env.local` に `SENTINEL_AVATAR_VRM=C:/path/to/model.vrm` の1行。このファイルも `.gitignore` 済み)
 
 ## 設定画面
 
-チャット窓の右上の歯車から開く(トレイの「設定…」でも可)。今変えられるのはアバターの表示・最前面・モデルファイル。
-接続状態とホットキーは確認のみ(LLM の接続先はコアの `config.yaml`、ホットキーは環境変数 `SENTINEL_HOTKEY`)。
-保存先は `%APPDATA%\dev.yuto.sentinel\shell-settings.json`。
+チャット窓の右上の歯車から開く(トレイの「設定…」でも可)。
 
-## 学習ノートと Claude Code スキル
+| 節 | 変えられるもの | 保存先 |
+|---|---|---|
+| アバター | 表示・最前面・モデル・クリック透過・吹き出し・カーソルを見る・表情の強さ・居眠りまでの時間・チャットを横に出す、衣装(部位ごとの表示) | `%APPDATA%\dev.yuto.sentinel\shell-settings.json` |
+| 声 | 読み上げ・話者・速さ・高さ・試し聞き | コアの DB |
+| 気持ち | 疑似感情と関係性の初期化(確認つき) | コアの DB |
+| 接続・ホットキー | 確認のみ | — |
+
+使いながら調整する値(記憶の検索のしきい値、感情の半減期など)は画面に出さず、`{APP_DATA}/sentinel/config.yaml` に書く。
+一覧と見直しの目安は [MAINTENANCE.md](MAINTENANCE.md)(手入れ帳)。
+
+## 記憶の窓
+
+チャット窓の上の帯にあるボタンから開く。タブは 一覧・グラフ・参照履歴・提案・気持ち・変更の記録・不具合の記録。
+記憶の確認・直し・忘れる・元に戻す、整理係の提案の承認、エヴァの気持ちと関係性の移り変わりを見る。
+
+## 文書・Claude Code スキル・PR の決まり
 
 - `docs/health/` … 設計の健康診断(定期的に構造を測り、直す順番を決める。`scripts/arch_health.py`)
 - `docs/learning/` … なぜこう作ったか・何でつまずいたかを残す学習ノート(読む順番は README)
@@ -108,24 +123,32 @@ SENTINEL_AVATAR_VRM=C:/path/to/model.vrm
   - `/windows-verify` Windows 実機での確認手順
   - `/learn-note` 変更を学習ノートにまとめる
   - `/adr` 設計判断を ADR として記録する
+- `.github/pull_request_template.md` … PR の型。**Windows での確認結果は PR の「Windows での確認」欄に書いてからマージする**
+  (確かめなかったときは「未確認(理由)」)
 
 ## 構成
 
 ```
-core/                     Pythonコア … テスト済み
+core/                     Python コア(FastAPI。sidecar として配布)… テスト済み
   sentinel_core/
-    __main__.py           起動・ハンドシェイク・stdin監視
-    api/http/ api/ws/     ルーター(受付のみ)/ WSストリーム
-    agent/                会話生成(Phase 3でLangGraphへ差し替える点)
-    character/            Character Pack(pack=ロード/persona=口調合成/registry=切替)
-    llm/ memory/          LLM抽象+OpenAI互換 / SQLite永続化
-    events.py             WSイベントハブ
+    __main__.py           起動・ハンドシェイク・stdin 監視
+    api/http/ api/ws/     ルーター(受付のみ)/ WS ストリーム
+    agent/                会話の1ターンを作る(記憶・感情・声をここで束ねる)
+    character/            Character Pack(pack=ロード / persona=口調合成 / registry=切替)
+    llm/                  LLM の抽象 + OpenAI 互換クライアント
+    memory/               DB(store)、記憶づくり・思い出し・記憶のグラフ・整理係・話題
+    emotion/              疑似感情(体・気持ち・ルール・脳波・区切りの判定・関係性)
+    tts/                  読み上げ(VOICEVOX CORE / ENGINE)
+    expression.py         返事の感情タグの取り出し
+    events.py             WS イベントハブ
 app/                      Tauri 2 + React UI
-  src/features/chat/      useCore・useChat + StatusRail/MessageLog/Composer
-  src/features/avatar/    アバター試作(three-vrm の描画・表情・口パク)
+  src/features/chat/      チャット窓
+  src/features/avatar/    アバター窓(three-vrm の描画・状態・表情・口パク)
+  src/features/memory/    記憶の窓
+  src/features/voice/     声の再生と設定
   src/features/settings/  設定画面(右上の歯車)
-  src-tauri/              トレイ/ホットキー/sidecar管理
-character_pack_template/  Packの雛形(characters/へコピーして使う)
-scripts/                  dev起動・sidecarビルド
-docs/                     実装方針・仕様書(spec/)・(今後)ADR
+  src-tauri/              トレイ / ホットキー / 窓の管理 / sidecar 管理 / シェル設定
+character_pack_template/  Pack の雛形(characters/ へコピーして使う)
+scripts/                  dev 起動・sidecar ビルド・Pack の導入・VOICEVOX CORE の導入・感情のシミュレーター・設計の健康診断
+docs/                     実装方針・仕様書(spec/)・ADR(adr/)・学習ノート(learning/)・健康診断(health/)
 ```
