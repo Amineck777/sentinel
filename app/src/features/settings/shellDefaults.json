@@ -1,0 +1,13 @@
+{
+  "avatarVisible": false,
+  "avatarAlwaysOnTop": true,
+  "avatarModelPath": null,
+  "avatarClickThrough": true,
+  "avatarBubble": true,
+  "avatarBubbleSeconds": 6,
+  "avatarFollowCursor": true,
+  "avatarEmotionStrength": 0.45,
+  "avatarSleepMinutes": 10,
+  "chatBesideAvatar": true,
+  "avatarHiddenParts": {}
+}

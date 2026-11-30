@@ -3,6 +3,7 @@
  * ブラウザ開発では Tauri が無いので、設定は読めない(null)。
  */
 import { useCallback, useEffect, useState } from "react";
+import shellDefaults from "./shellDefaults.json";
 
 export type ShellSettings = {
   avatarVisible: boolean;
@@ -26,20 +27,13 @@ export type ShellSettings = {
   avatarHiddenParts: Record<string, string[]>;
 };
 
-/** Rust 側(src-tauri/src/settings.rs)の既定値と同じ。ブラウザ開発ではこれで動く */
-export const DEFAULT_SHELL_SETTINGS: ShellSettings = {
-  avatarVisible: false,
-  avatarAlwaysOnTop: true,
-  avatarModelPath: null,
-  avatarClickThrough: true,
-  avatarBubble: true,
-  avatarBubbleSeconds: 6,
-  avatarFollowCursor: true,
-  avatarEmotionStrength: 0.45,
-  avatarSleepMinutes: 10,
-  chatBesideAvatar: true,
-  avatarHiddenParts: {},
-};
+/**
+ * 既定値。Rust 側(src-tauri/src/settings.rs の Default)が正で、shellDefaults.json はその写し。
+ * Rust の値を変えたら JSON も直す(食い違うと cargo test の frontend_defaults_match が落ちる)。
+ * Tauri では起動直後に Rust から本当の設定が届くまでの仮の値、ブラウザ開発ではこれで動く。
+ * 項目が足りないと、ここで型の検査に落ちる
+ */
+export const DEFAULT_SHELL_SETTINGS: ShellSettings = shellDefaults;
 
 /** そのモデルで隠している部位。設定に無ければ空(=全部表示) */
 export function hiddenPartsOf(settings: ShellSettings, modelPath: string | null): string[] {

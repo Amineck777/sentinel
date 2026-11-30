@@ -43,6 +43,8 @@ pub struct ShellSettings {
     pub avatar_hidden_parts: BTreeMap<String, Vec<String>>,
 }
 
+/// 既定値はここが正。フロントの写し(app/src/features/settings/shellDefaults.json)と
+/// 同じであることを、下の tests::frontend_defaults_match で確かめる
 impl Default for ShellSettings {
     fn default() -> Self {
         Self {
@@ -170,4 +172,46 @@ pub fn read_avatar_model(
         .ok_or("モデルが設定されていません")?;
     let bytes = std::fs::read(&path).map_err(|e| format!("{path} を読めません: {e}"))?;
     Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// フロントの既定値の写し(shellDefaults.json)が、Rust の既定値と同じか。
+    /// 値を変えるときは両方を直す(設計の健康診断 2026-11-30 の M5)
+    #[test]
+    fn frontend_defaults_match() {
+        let text = include_str!("../../src/features/settings/shellDefaults.json");
+
+        // 1) 項目の名前が同じか。serde(default) があるので、JSON に足りない項目があっても
+        //    読めてしまう。だから値を比べる前に、名前の一覧を比べる
+        let json: serde_json::Value = serde_json::from_str(text).expect("JSON として読めない");
+        let ours = serde_json::to_value(ShellSettings::default()).expect("JSON にできない");
+        let names = |v: &serde_json::Value| {
+            let mut keys: Vec<String> = v
+                .as_object()
+                .expect("オブジェクトでない")
+                .keys()
+                .cloned()
+                .collect();
+            keys.sort();
+            keys
+        };
+        assert_eq!(
+            names(&json),
+            names(&ours),
+            "shellDefaults.json の項目が Rust と違う"
+        );
+
+        // 2) 値が同じか。f32(表情の強さ 0.45)は JSON の数に直すと 0.449999… になるので、
+        //    JSON を構造体に読んでから比べる
+        let parsed: ShellSettings =
+            serde_json::from_str(text).expect("ShellSettings として読めない");
+        assert_eq!(
+            parsed,
+            ShellSettings::default(),
+            "shellDefaults.json の値が Rust と違う"
+        );
+    }
 }

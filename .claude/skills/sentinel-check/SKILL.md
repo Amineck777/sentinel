@@ -22,7 +22,7 @@ CI(`.github/workflows/ci.yml`)と同じ検査を手元で回す。CI で初め�
 |---|---|---|
 | Python | `core/`(venv 有効化) | `python -m pytest tests -q` / `python -m ruff check sentinel_core tests` / `python -m ruff format --check sentinel_core tests` / `python -m mypy` |
 | フロント | `app/` | `npm test`(Vitest) / `npm run lint` / `npm run format:check` / `npm run build` |
-| Rust | `app/src-tauri/` | `cargo fmt --check` / `cargo clippy -- -D warnings` / `cargo clippy --release -- -D warnings` |
+| Rust | `app/src-tauri/` | `cargo fmt --check` / `cargo clippy -- -D warnings` / `cargo clippy --release -- -D warnings` / `cargo test` |
 | sidecar | リポジトリ直下 | `python scripts/build_sidecar.py` → `python scripts/smoke_sidecar.py` |
 
 自動整形してよいときは `make fmt`(または `ruff format` / `npm run format` / `cargo fmt`)。
