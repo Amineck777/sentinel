@@ -12,7 +12,7 @@ three.js ではマテリアルの `visible` を `false` にすると、そのマ
 これを「部位を隠す」として使う。形(メッシュ)は消さないので、すぐ元に戻せて重さも変わらない。
 
 ```
-モデルを読む ─→ マテリアル名を集める(avatarStage.ts collectParts)
+モデルを読む ─→ マテリアル名を集める(outfit.ts collectParts)
                  「Tops」「Tops (Outline)」→ 部位「Tops」にまとめる
      │
      ├─→ Rust に報告(report_avatar_parts)─→ 設定画面が一覧を表示
@@ -24,7 +24,7 @@ three.js ではマテリアルの `visible` を `false` にすると、そのマ
 
 ## しくみ
 
-### 1. 部位を集める(`app/src/features/avatar/avatarStage.ts`)
+### 1. 部位を集める(`app/src/features/avatar/outfit.ts`。M3 で `avatarStage.ts` から分けた。ノート 25)
 
 - モデルを読んだら、シーンの中のメッシュをすべてたどり、マテリアルを名前ごとに集める
 - 1つのメッシュが複数のマテリアルを持つことがある(`mesh.material` が配列)。three.js は
