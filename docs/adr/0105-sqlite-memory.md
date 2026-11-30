@@ -1,6 +1,6 @@
 # 0105. 記憶は SQLite(FTS5 + sqlite-vec)に統一し、一次記録と二次記録を分ける
 
-- 状態: Proposed
+- 状態: Accepted(2026-11-30。作者が確認)
 - 日付: 2026-11-22
 - 関連: 統合ロードマップ v1.2(`/mnt/project-files/roadmap/integrated-roadmap-and-tech-selection.md`) C3・C13、§5
 

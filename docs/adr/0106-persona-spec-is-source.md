@@ -1,6 +1,6 @@
 # 0106. 人格の正は人格仕様書と学習データ、LoRA は派生物とする
 
-- 状態: Proposed
+- 状態: Accepted(2026-11-30。作者が確認)
 - 日付: 2026-11-22
 - 関連: 統合ロードマップ v1.2(`/mnt/project-files/roadmap/integrated-roadmap-and-tech-selection.md`) C5、VT ADR-0002
 

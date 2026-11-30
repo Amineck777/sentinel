@@ -1,6 +1,6 @@
 # 0108. 音声は既製話者を既定とし、学習型TTSは権利の明確な音源に限る
 
-- 状態: Proposed
+- 状態: Accepted(2026-11-30。作者が確認)
 - 日付: 2026-11-22
 - 関連: 統合ロードマップ v1.2(`/mnt/project-files/roadmap/integrated-roadmap-and-tech-selection.md`) C7、仕様書 §18・§19
 
@@ -18,3 +18,6 @@ VT は VOICEVOX、仕様書の Track X2 はキャラ声の学習、10年戦略�
 
 ## 結果
 口パクは VOICEVOX の音声クエリのモーラ情報から作る。
+
+## その後
+- 声の出し方(差し込み口と VOICEVOX ENGINE)は ADR 0113、CORE の同梱は ADR 0115 で決めた。エヴァの声は既製話者の暁記ミタマ(クレジット表記が必要)で、この ADR の方針どおり
