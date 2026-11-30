@@ -115,8 +115,9 @@ class ChatService:
         if self._memory:
             self._memory.on_user_activity()  # 記憶づくりを止めて、GPU を会話に回す
         if self._affect:
-            # 話しかけられた = エヴァも起きている。睡眠圧(疲れ)を今の値で確定させる
-            self._affect.on_activity(self._characters.active_id)
+            # 話しかけられた = エヴァも起きている(睡眠圧を確定)。
+            # あわせて、言葉と時刻から気持ちを生む(ありがとう→感謝、久しぶり→喜び など)
+            self._affect.on_turn(self._characters.active_id, content, mid)
         self._spawn(self._generate(sid))
         return sid, mid
 
@@ -131,6 +132,9 @@ class ChatService:
         sid = self._resolve_session(session_id)
         if self._memory:
             self._memory.on_user_activity()  # 挨拶の生成中も GPU を譲ってもらう
+        if self._affect:
+            # 起動時の挨拶。言葉は無いが、時刻と「前に会ってから」で気持ちが生まれる(久しぶり など)
+            self._affect.on_turn(self._characters.active_id, None)
         self._spawn(self._generate(sid, cue=greeting_cue()))
         return sid
 
@@ -188,6 +192,8 @@ class ChatService:
         system, recalled, query_id = await self._with_memory(
             persona, history, cue, pack is not None
         )
+        # 内面メモ(今の体の調子と気持ちを言葉で)。人格の文と記憶の間に入れる(ADR 0118 §6)
+        system, affect_log = self._with_affect(system, persona, pack)
         if system is not None:
             messages.append({"role": "system", "content": system})
         messages += [{"role": m["role"], "content": m["content"]} for m in history]
@@ -248,6 +254,10 @@ class ChatService:
             if full
             else None
         )
+        if self._affect and mid and expr.tags:
+            # エヴァが自分で書いた感情タグを、弱い気持ちとして残す(自己申告なので弱く)
+            with contextlib.suppress(Exception):
+                self._affect.on_reply(character_id, expr.tags, mid)
         # 返答できなかったターンも、失敗の記録として観測ログには残す
         self._log_turn(
             session_id=session_id,
@@ -262,6 +272,7 @@ class ChatService:
             first_token_ms=first_token_ms,
             total_ms=int((time.monotonic() - t0) * 1000),
             error=error,
+            affect=affect_log,
         )
         if mid is None:
             return
@@ -306,6 +317,27 @@ class ChatService:
             return persona, None, query_id
         return persona + "\n\n" + result.block, result, query_id
 
+    def _with_affect(
+        self, system: str | None, persona: str | None, pack: Any
+    ) -> tuple[str | None, dict[str, Any] | None]:
+        """内面メモを人格の文のすぐ後ろ(記憶の前)に差し込む。(system の文, 観測ログ用の要約)。
+
+        - キャラなし・system を送らないモード・疑似感情オフでは入れない
+        - 読めなくても会話は止めない(メモなしで返答する)
+        """
+        if self._affect is None or pack is None or system is None or persona is None:
+            return system, None
+        try:
+            got = self._affect.inner_state(self._characters.active_id, pack.display_name)
+        except Exception:
+            log.exception("内面メモを作れませんでした(メモなしで返答します)")
+            return system, None
+        if got is None:
+            return system, None
+        memo_text, summary = got
+        # system は「人格 + (記憶)」。人格の直後に入れ、記憶はその後ろに続ける
+        return persona + "\n\n" + memo_text + system[len(persona) :], summary
+
     def _log_turn(
         self,
         *,
@@ -321,6 +353,7 @@ class ChatService:
         first_token_ms: int | None,
         total_ms: int,
         error: str | None,
+        affect: dict[str, Any] | None = None,
     ) -> None:
         """自己観測ログを1件書く。ログの失敗で会話を止めないよう、例外は握りつぶす。"""
         # 推論サーバーが返したトークン数(返さないサーバーや失敗時は None)
@@ -347,4 +380,6 @@ class ChatService:
                 prompt_tokens=usage.get("prompt_tokens"),
                 completion_tokens=usage.get("completion_tokens"),
                 error=error,
+                # そのターンの体の調子と気持ち(数値)。言葉の内面メモが何から来たかを後で追える
+                affect=affect,
             )

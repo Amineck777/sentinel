@@ -404,6 +404,33 @@ CREATE TABLE IF NOT EXISTS affect_pulses (
 CREATE INDEX IF NOT EXISTS idx_affect_pulses_char ON affect_pulses(character_id, at)
 """
 
+# 版15: 疑似感情の気持ち(ADR 0118 §3・§4・§9)。
+# - affect_feelings: 気持ち1件ずつ。intensity は生まれたときの強さ(感じやすさを掛けたあと)で、
+#   読むときに半減期で薄れさせる。target は向かう相手の名前(PR4 で記憶グラフのノード ID も持つ)。
+#   source は rule:ルール名 / tag:感情タグ / manual / extract。
+#   status は active / undone(PR6 の取り消し)
+# - affect_state.streak_start: 休みなく話し続けている区間の始まり(長い作業の心配に使う)
+# - turn_logs.affect: そのターンの体と気持ちの要約(JSON)。数値の調整と評価に使う
+_V15 = """
+CREATE TABLE IF NOT EXISTS affect_feelings (
+  id TEXT PRIMARY KEY,
+  character_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  intensity REAL NOT NULL,
+  half_life_min REAL NOT NULL,
+  at TEXT NOT NULL,
+  target TEXT,
+  target_node_id TEXT,
+  reason TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT '',
+  message_id TEXT,
+  status TEXT NOT NULL DEFAULT 'active'
+);
+CREATE INDEX IF NOT EXISTS idx_affect_feelings_char ON affect_feelings(character_id, at);
+ALTER TABLE affect_state ADD COLUMN streak_start TEXT;
+ALTER TABLE turn_logs ADD COLUMN affect TEXT
+"""
+
 MIGRATIONS: list[str] = [
     _V1,
     _V2,
@@ -419,6 +446,7 @@ MIGRATIONS: list[str] = [
     _V12,
     _V13,
     _V14,
+    _V15,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 
@@ -648,18 +676,20 @@ class Store:
         error: str | None,
         query_message_id: str | None = None,
         traces: Sequence[dict[str, Any]] = (),
+        affect: dict[str, Any] | None = None,
     ) -> str:
         """返答1回分の観測を記録する(項目の意味は版4の turn_logs と版10の recall_traces)。
 
         traces は思い出した記憶ごとの「なぜ入れたか」(memory/recall.py の RecallResult.trace)。
+        affect はそのターンの体と気持ちの要約(版15。emotion/engine.py の inner_state)。
         """
         lid = _new_id()
         with closing(self._connect()) as c, c:
             c.execute(
                 "INSERT INTO turn_logs(id,session_id,message_id,character_id,model,persona_hash,"
                 "prompt_version,recalled_ids,started_at,first_token_ms,total_ms,"
-                "prompt_tokens_est,prompt_tokens,completion_tokens,error,query_message_id) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "prompt_tokens_est,prompt_tokens,completion_tokens,error,query_message_id,affect) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     lid,
                     session_id,
@@ -677,6 +707,7 @@ class Store:
                     completion_tokens,
                     error,
                     query_message_id,
+                    json.dumps(affect, ensure_ascii=False) if affect is not None else None,
                 ),
             )
             for pos, t in enumerate(traces):

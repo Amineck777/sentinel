@@ -200,3 +200,12 @@ E.V.A. 仕様 v0.2 は「LLM の自己申告だけで決めず、ルールと組
 - DB 版14 は体の層の分(`affect_state`・`affect_pulses`)だけ。気持ち・関係性の表は、それぞれの PR で版を上げて足す(記憶 v1 と同じやり方)
 - 睡眠圧の「眠り」は、「夜(就寝〜起床)に会話が `affect.sleep_gap_minutes`(60分)以上途切れた」間だけとした。最初の案(時間帯によらず3時間空いたら眠り)では、昼に話さないだけで眠ったことになり、睡眠圧が昼に下がってしまったため
 - 確認用 API: `GET /v1/affect`(今の体の状態)、`POST /v1/affect/pulse`(手で上げ下げ)
+
+## 実装メモ(PR2, 2026-11-30)
+- 気持ちは `emotion/feelings.py`(種類の表・感じやすさ・まとめ方・PAD 要約)、毎ターンのルールは `emotion/rules.py`、内面メモは `emotion/memo.py`。どれも DB に触らない計算だけ。保存は engine.py の `on_turn` / `on_reply` / `feel`
+- DB 版15:`affect_feelings`(気持ち1件ずつ。出どころ `rule:名前` / `tag:タグ` / `manual`、発言 ID、status は PR6 の取り消し用)、`affect_state.streak_start`(話し続けている区間の始まり。30分空いたら切る)、`turn_logs.affect`(そのターンの PAD・ホルモン・上位の気持ち)
+- 気持ちが出したホルモンのパルスには `emotion_id` を付けた(後で「どの気持ちのせいか」を辿る・PR6 で取り消すため)
+- 同じルールから2つの気持ちが出る(7日ぶり → 喜び+寂しさ)ので、間を空ける判定はそのターンで最初に見たときだけ行う
+- 内面メモは人格の文の直後、記憶の前。キャラなし・model モード(system を送らない)では入れない。`PROMPT_VERSION` を 2026-11-30.2 に上げた
+- 嫉妬は「記憶にある人物の名前」と「楽しそうな言葉」が同じ発言にあるときだけ、弱く(0.15)。親しさで強くなるのは PR4
+- 確認用 API:`POST /v1/affect/feel`。`GET /v1/affect` に `feelings`・`pad`(体+気持ち)・`pad_body`・`memo` を足した

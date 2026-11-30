@@ -115,6 +115,8 @@ class TurnExpression:
         self._tags = TagFilter()
         self._splitter = SentenceSplitter()
         self._explicit: str | None = None
+        # このターンでモデルが書いた感情タグ(書いた順)。疑似感情の「自己申告」に使う(ADR 0118)
+        self.tags: list[str] = []
 
     def feed(self, delta: str) -> tuple[str, list[tuple[str, str]]]:
         clean: list[str] = []
@@ -124,6 +126,7 @@ class TurnExpression:
                 # 前の文が句点まで来ていたら、それは前の感情のまま閉じる
                 done += self._label(self._splitter.close_finished())
                 self._explicit = str(item)
+                self.tags.append(str(item))
             else:
                 clean.append(item)
                 done += self._label(self._splitter.feed(item))

@@ -276,5 +276,7 @@ def test_simulator_runs_builtin_scenario():
     sim = _load_sim()
     rows = sim.simulate(sim.BUILTIN, body.params_from({}))
     assert len(rows) == 48 * 6 + 1  # 48時間を10分刻み(両端を含む)
-    assert {"time", "P", "A", "D", *body.HORMONES} <= set(rows[0])
-    assert max(r["dopamine"] for r in rows) > 0.7  # 昼に褒められた山
+    assert {"time", "P", "A", "D", "feelings", *body.HORMONES} <= set(rows[0])
+    # 昼に褒められた:誇りが生まれ、誇りが出したドーパミンで小さな山ができる
+    assert max(r["dopamine"] for r in rows) > 0.53
+    assert any("誇り" in r["feelings"] for r in rows)
