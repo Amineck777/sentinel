@@ -102,7 +102,10 @@ def _load_params(pack: Path | None) -> body.BodyParams:
 def _feel(
     state: body.BodyState, at: datetime, p: body.BodyParams, ev: dict[str, Any], n: int
 ) -> feelings.Feeling:
-    """気持ちを1件起こす(engine.py の _record と同じ計算:感じやすさを掛け、ホルモンを出す)。"""
+    """気持ちを1件起こす。
+
+    engine/state.py の _record と同じ計算(感じやすさを掛け、ホルモンを出す)。
+    """
     kind = str(ev["kind"])
     spec = feelings.KINDS[kind]
     g = feelings.gain(kind, body.levels(state, at, p), p)

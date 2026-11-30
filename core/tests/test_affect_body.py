@@ -161,7 +161,7 @@ def test_pack_reads_affect_and_rejects_typos(tmp_path: Path):
     assert plain.valid and plain.affect == {}  # 書かなければ標準の値
 
 
-# --- 保存(engine.py) ---
+# --- 保存(engine/) ---
 
 
 class Clock:

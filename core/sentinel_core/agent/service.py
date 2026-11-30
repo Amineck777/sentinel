@@ -86,7 +86,7 @@ class ChatService:
         self._memory: MemoryScheduler | None = None
         # 長期記憶を思い出す係(memory/recall.py)。None なら思い出さない(短期記憶だけ)
         self._recall: Recaller | None = None
-        # 疑似感情の係(emotion/engine.py。ADR 0118)。None なら持たない
+        # 疑似感情の係(emotion/engine/。ADR 0118)。None なら持たない
         self._affect: AffectEngine | None = None
         self._mood: MoodTicker | None = None
 

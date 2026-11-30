@@ -1,5 +1,5 @@
 """疑似感情 PR2 のテスト:気持ち(feelings.py)・ルール(rules.py)・内面メモ(memo.py)と、
-engine.py の on_turn / on_reply / feel、プロンプトと観測ログへの反映(ADR 0118、学習ノート 19)。
+engine/ の on_turn / on_reply / feel、プロンプトと観測ログへの反映(ADR 0118、学習ノート 19)。
 """
 
 from __future__ import annotations
@@ -165,7 +165,7 @@ def test_memo_without_feelings_is_calm_and_short():
     assert len(text) < 300  # 内面メモは小さく(num_ctx を食わない)
 
 
-# --- 保存(engine.py) ---
+# --- 保存(engine/) ---
 
 
 class Clock:

@@ -74,7 +74,7 @@ PAD は気分を3つの軸(快・覚醒・支配)で表す方法で、表情や�
 | 場所 | 役割 |
 |---|---|
 | `core/sentinel_core/emotion/body.py` | 計算だけ。ホルモン7つ、半減期、1日のリズム、睡眠圧、体の PAD。DB にも時計にも触らない |
-| `core/sentinel_core/emotion/engine.py` | 保存と読み出し(`AffectEngine`)。疑似感情の表に書くのはここだけ |
+| `core/sentinel_core/emotion/engine/` | 保存と読み出し(`AffectEngine`)。疑似感情の表に書くのはここだけ |
 | `core/sentinel_core/api/http/affect.py` | 確認用 API。`GET /v1/affect`、`POST /v1/affect/pulse` |
 | `scripts/affect_sim.py` | シミュレーター。1日の筋書きを流して CSV と PNG に出す |
 | DB 版14 | `affect_state`(睡眠圧の最後の記録)、`affect_pulses`(上げ下げの記録) |
@@ -83,7 +83,7 @@ PAD は気分を3つの軸(快・覚醒・支配)で表す方法で、表情や�
 
 ### 「計算」と「保存」を分けた理由
 `body.py` は「状態と時刻を受け取って値を返す」だけの関数の集まりです。
-こうしておくと、実機(`engine.py` が DB から状態を読んで呼ぶ)とシミュレーター(メモリ上の状態で呼ぶ)が、まったく同じ計算になります。
+こうしておくと、実機(`engine/` が DB から状態を読んで呼ぶ)とシミュレーター(メモリ上の状態で呼ぶ)が、まったく同じ計算になります。
 テストでも、時刻を自由に指定して「6時間後には基準点に戻っている」などを確かめられます。
 
 ### 睡眠圧のつまずき
@@ -119,7 +119,7 @@ PR1 ではまだ返答・表情・声は変わりません(PR2 から気持ち�
 | `emotion/feelings.py` | 気持ちの種類の表(13種類)、感じやすさ、重なった気持ちのまとめ方、PAD 要約 |
 | `emotion/rules.py` | 毎ターンのきっかけ判定(言葉の手がかり・時刻・久しぶり・長い作業)。LLM は呼ばない |
 | `emotion/memo.py` | 内面メモ(体の調子と気持ちを**言葉で**書いた短い文) |
-| `emotion/engine.py` | `on_turn`(発言の時)・`on_reply`(返答の感情タグ)・`feel`(手で)・`inner_state`(メモと記録用の要約) |
+| `emotion/engine/` | `on_turn`(発言の時)・`on_reply`(返答の感情タグ)・`feel`(手で)・`inner_state`(メモと記録用の要約) |
 
 1ターンの流れ:
 1. マスターが話す → `on_turn` が言葉と時刻からきっかけを探す(「ありがとう」→ 感謝と喜び、8日ぶり → 喜びと寂しさ)
@@ -160,7 +160,7 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8765/v1/affect" -Headers $h | ConvertTo
 | ファイル | 役目 |
 |---|---|
 | `emotion/waves.py` | 5つの帯(δθαβγ)の割合。ホルモンと「最後に話してからの時間」から |
-| `emotion/engine.py` の `mood` | 気分 = 帯・アバターの状態・待機中の顔・ささやきか・話す速さ |
+| `emotion/engine/views.py` の `mood` | 気分 = 帯・アバターの状態・待機中の顔・ささやきか・話す速さ |
 | `emotion/ticker.py` | 1分ごとに気分を画面へ知らせる。休んでいる(δ/θ)間に記憶の整理を動かす |
 | `tts/service.py` の `pick_speaker` | 文ごとの声のスタイル(悲しみ > 怒り > ささやき > ふだん) |
 | `app/src/features/avatar/*` | うとうと・高揚の状態、待機中の顔 |
@@ -194,7 +194,7 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8765/v1/affect" -Headers $h | ConvertTo
 |---|---|
 | `emotion/judge.py` | 記憶係への指示に足す文、`affect` 欄の読み取り、出来事に付ける気持ちの形 |
 | `emotion/relationship.py` | 信頼・親しさの上限、体と振る舞いへの効き目、間柄の言葉 |
-| `emotion/engine.py` の `on_break` | 区切りの気持ちと関係の変化を記録する |
+| `emotion/engine/events.py` の `on_break` | 区切りの気持ちと関係の変化を記録する |
 | `memory/scheduler.py` | 記憶づくりの結果に `affect` があれば、`on_break` へ渡す |
 
 ### 相乗り(piggyback)
