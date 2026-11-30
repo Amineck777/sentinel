@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { resolveCore, type CoreInfo } from "../../api/client";
 import { ChangesView } from "./ChangesView";
 import { DetailPanel } from "./DetailPanel";
+import { FeelingsView } from "./FeelingsView";
 import { GraphView } from "./GraphView";
 import { ItemList } from "./ItemList";
 import { call, post, type Done, type Item, type ItemType } from "./memoryApi";
@@ -16,8 +17,9 @@ import { TraceView } from "./TraceView";
  * 段階3: 人物・組織・場所・概念・目標(もの)。一覧の「人・もの」とグラフに出る。
  * 段階4: 参照履歴(返答ごとに、何を・なぜ思い出したか。グラフで道すじを光らせる)。
  * 段階5: 提案(整理係が見つけた重複・食い違いを、マスターが決める)。
+ * 疑似感情 PR6: 気持ち(ホルモンの線・今の気持ち・信頼と親しさ・判定の取り消し)。
  */
-type Tab = "list" | "graph" | "traces" | "proposals" | "changes" | "problems";
+type Tab = "list" | "graph" | "traces" | "proposals" | "feelings" | "changes" | "problems";
 export type StatusFilter = "active" | "archived" | "forgotten" | "superseded" | "all";
 
 /** 直したあとに下に出す知らせ。batch があれば「元に戻す」を押せる */
@@ -122,6 +124,9 @@ export function MemoryApp() {
           <TabButton current={tab} value="proposals" onPick={setTab}>
             提案
           </TabButton>
+          <TabButton current={tab} value="feelings" onPick={setTab}>
+            気持ち
+          </TabButton>
           <TabButton current={tab} value="changes" onPick={setTab}>
             変更の記録
           </TabButton>
@@ -192,6 +197,7 @@ export function MemoryApp() {
           }}
         />
       )}
+      {tab === "feelings" && <FeelingsView core={core} version={version} />}
       {tab === "changes" && <ChangesView core={core} version={version} onUndo={undo} />}
       {tab === "problems" && <ProblemsView core={core} />}
 

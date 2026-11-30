@@ -697,8 +697,11 @@ class MemoryGraph:
                 for r in c.execute(
                     "SELECT n.id, n.kind, n.label, n.origin, n.confidence, n.importance, n.status, "
                     "n.character_id, n.valid_from, n.valid_to, n.created_at, n.updated_at, "
-                    "f.category, f.pinned, f.valid_to AS changed_at "
-                    f"FROM mem_nodes n LEFT JOIN facts f ON f.id=n.id {where} "
+                    "f.category, f.pinned, f.valid_to AS changed_at, "
+                    # 出来事の種類(normal / milestone = 関係の節目。ADR 0118)。グラフで色を分ける
+                    "ep.kind AS episode_kind "
+                    "FROM mem_nodes n LEFT JOIN facts f ON f.id=n.id "
+                    f"LEFT JOIN episodes ep ON ep.id=n.id {where} "
                     "ORDER BY n.importance DESC, n.updated_at DESC LIMIT ?",
                     (limit,),
                 )

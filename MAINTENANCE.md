@@ -243,6 +243,19 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8765/v1/affect" -Headers $h | ConvertTo
 
 `POST /v1/affect/feel`(`{"kind":"loneliness","strength":0.6}`)で気持ちを手で起こせる。ターンごとの記録は DB の `turn_logs.affect`(JSON)と `affect_feelings`
 
+気持ちタブ(PR6)と、取り消し・初期化:
+
+| 何を | どこで | 今の値 | 変えるとき |
+|---|---|---|---|
+| 線の幅と刻み | `engine.history` の `hours` / `step_min`、API `?hours=` | 24時間 / 15分(API は 1〜48時間) | 刻みを細かくすると読むたびの計算が増える |
+| 履歴に出す気持ち | `engine.history` | 48時間分(取り消した・初期化したものも) | 取り消した・初期化した気持ちとパルスは 48時間で消える(`_prune_feelings`) |
+| 履歴に出す関係の変化 | `engine.history` | 新しい順に 200件 | 関係の変化は消さない(件数が増えたら古いものを別の画面へ) |
+| 画面を読み直す間隔 | `FeelingsView.tsx` の `REFRESH_MS` | 60秒 | |
+
+- 取り消し:`POST /v1/affect/undo`(`{"target":"feeling" または "relation","id":"…"}`)、元に戻す:`/v1/affect/redo`。行は消さずに `status` を `undone` ⇄ `active`
+- 初期化:設定画面の「気持ち」。API は `POST /v1/affect/reset`(`{"confirm":"reset"}`)。行は `status = reset` で残り、元には戻せない
+- 区切りの判定を取り消しても、出来事に付けた気持ちの形(`episodes.pad_*`)と重要度はそのまま(FUTURE_IDEAS)
+
 ---
 
 ## 人格(エヴァ)
