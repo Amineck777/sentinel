@@ -145,7 +145,7 @@ $r.debug.vector_hits | Format-Table text, distance
 
 ## 疑似感情(ADR 0118、学習ノート 19)
 
-数値を変えたら、まず `scripts/affect_sim.py --png sim.png` で線の形を見る(実機と同じ計算)。
+数値を変えたら、まず `scripts/affect_sim.py` で線の形を見る(実機と同じ計算)。結果は `sim_out/`(git に入らない)。古いものは消してよい
 
 ### 生活リズム(設定 `affect.`)
 

@@ -5,8 +5,10 @@
 
 使い方(Windows の例。1行ずつ):
     core\\.venv\\Scripts\\python.exe scripts\\affect_sim.py
-    core\\.venv\\Scripts\\python.exe scripts\\affect_sim.py --out sim.csv --png sim.png
-    core\\.venv\\Scripts\\python.exe scripts\\affect_sim.py --scenario my_day.json --png sim.png
+    core\\.venv\\Scripts\\python.exe scripts\\affect_sim.py --scenario my_day.json --out my_day.csv
+
+- 結果はリポジトリ直下の sim_out/ に入る(git には入らない)。名前を省くと affect-日時.csv / .png
+- --out にファイル名だけを書くと sim_out/ の中、フォルダ付きならその場所。--out - なら画面に出す
 
 - --scenario を省くと、組み込みの筋書き
   (2日分。朝の挨拶、昼に褒められる、夕方の小さなストレス、夜更かし、翌日)
@@ -50,17 +52,47 @@ BUILTIN: dict[str, Any] = {
         {"day": 0, "time": "07:10", "type": "talk", "minutes": 15},  # 朝の挨拶
         {"day": 0, "time": "12:30", "type": "talk", "minutes": 20},
         # 昼に褒められた
-        {"day": 0, "time": "12:40", "type": "pulse", "hormone": "dopamine", "amount": 0.3},
-        {"day": 0, "time": "12:40", "type": "pulse", "hormone": "oxytocin", "amount": 0.2},
+        {
+            "day": 0,
+            "time": "12:40",
+            "type": "pulse",
+            "hormone": "dopamine",
+            "amount": 0.3,
+        },
+        {
+            "day": 0,
+            "time": "12:40",
+            "type": "pulse",
+            "hormone": "oxytocin",
+            "amount": 0.2,
+        },
         {"day": 0, "time": "18:00", "type": "talk", "minutes": 30},
         # 夕方の小さなストレス
-        {"day": 0, "time": "18:10", "type": "pulse", "hormone": "cortisol", "amount": 0.25},
-        {"day": 0, "time": "18:10", "type": "pulse", "hormone": "noradrenaline", "amount": 0.3},
+        {
+            "day": 0,
+            "time": "18:10",
+            "type": "pulse",
+            "hormone": "cortisol",
+            "amount": 0.25,
+        },
+        {
+            "day": 0,
+            "time": "18:10",
+            "type": "pulse",
+            "hormone": "noradrenaline",
+            "amount": 0.3,
+        },
         {"day": 0, "time": "22:00", "type": "talk", "minutes": 210},  # 夜更かし(〜1:30)
         {"day": 1, "time": "08:30", "type": "talk", "minutes": 15},  # 翌朝(少し寝坊)
         {"day": 1, "time": "20:00", "type": "talk", "minutes": 60},
         # 穏やかな会話
-        {"day": 1, "time": "20:10", "type": "pulse", "hormone": "serotonin", "amount": 0.15},
+        {
+            "day": 1,
+            "time": "20:10",
+            "type": "pulse",
+            "hormone": "serotonin",
+            "amount": 0.15,
+        },
     ],
 }
 
@@ -138,7 +170,10 @@ def write_png(rows: list[dict[str, Any]], path: Path) -> None:
         matplotlib.use("Agg")  # 画面を出さずにファイルへ描く
         import matplotlib.pyplot as plt
     except ImportError:
-        print("matplotlib が無いので PNG は作りません(pip install matplotlib)", file=sys.stderr)
+        print(
+            "matplotlib が無いので PNG は作りません(pip install matplotlib)",
+            file=sys.stderr,
+        )
         return
     xs = list(range(len(rows)))
     ticks = xs[:: max(1, len(xs) // 12)]
@@ -160,29 +195,55 @@ def write_png(rows: list[dict[str, Any]], path: Path) -> None:
     print(f"グラフ: {path}", file=sys.stderr)
 
 
+# 出力の置き場所の既定。リポジトリ直下の sim_out/(.gitignore 済み。README の横を散らかさない)。
+# シミュレーターの結果は何度でも作り直せる使い捨てなので、人格の正本(persona_private)には置かない
+DEFAULT_DIR = ROOT / "sim_out"
+
+
+def _place(path: Path | None, out_dir: Path, default_name: str) -> Path:
+    """出力先を決める。省略なら out_dir/default_name、ファイル名だけなら out_dir の中、
+    フォルダ付き(sub/x.csv や C:\\...)ならそのまま。"""
+    if path is None:
+        return out_dir / default_name
+    if path.parent == Path("."):
+        return out_dir / path.name
+    return path
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="疑似感情(体の層)のシミュレーター")
     ap.add_argument("--scenario", type=Path, help="筋書きの JSON。省くと組み込みの2日分")
     ap.add_argument("--pack", type=Path, help="性格に使う Pack の character.yaml(affect: 欄)")
-    ap.add_argument("--out", type=Path, help="CSV の出力先。省くと画面に出す")
-    ap.add_argument("--png", type=Path, help="グラフの出力先(matplotlib が必要)")
+    ap.add_argument("--out", help="CSV の名前。省くと sim_out/affect-日時.csv。- なら画面に出す")
+    ap.add_argument("--png", type=Path, help="グラフの名前。省くと CSV と同じ名前の .png")
+    ap.add_argument("--dir", type=Path, default=DEFAULT_DIR, help="出力のフォルダ(既定 sim_out/)")
     args = ap.parse_args(argv)
 
     scenario = json.loads(args.scenario.read_text(encoding="utf-8")) if args.scenario else BUILTIN
     rows = simulate(scenario, _load_params(args.pack))
-    if args.out:
+    stamp = datetime.now().strftime("affect-%Y%m%d-%H%M%S")
+    to_stdout = args.out == "-"
+    csv_path = (
+        None
+        if to_stdout
+        else _place(Path(args.out) if args.out else None, args.dir, f"{stamp}.csv")
+    )
+    png_path = _place(args.png, args.dir, (csv_path.stem if csv_path else stamp) + ".png")
+    for target in (csv_path, png_path):
+        if target is not None:
+            target.parent.mkdir(parents=True, exist_ok=True)
+    if csv_path is not None:
         # Excel で開いても文字化けしないよう、BOM 付きの UTF-8 で書く
-        with args.out.open("w", encoding="utf-8-sig", newline="") as f:
+        with csv_path.open("w", encoding="utf-8-sig", newline="") as f:
             w = csv.DictWriter(f, fieldnames=list(rows[0]))
             w.writeheader()
             w.writerows(rows)
-        print(f"表: {args.out}({len(rows)} 行)", file=sys.stderr)
+        print(f"表: {csv_path}({len(rows)} 行)", file=sys.stderr)
     else:
         w = csv.DictWriter(sys.stdout, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)
-    if args.png:
-        write_png(rows, args.png)
+    write_png(rows, png_path)
     return 0
 
 

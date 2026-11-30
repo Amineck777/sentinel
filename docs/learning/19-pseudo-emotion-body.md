@@ -97,8 +97,10 @@ PAD は気分を3つの軸(快・覚醒・支配)で表す方法で、表情や�
 core\.venv\Scripts\python.exe -m pip install matplotlib
 ```
 ```powershell
-core\.venv\Scripts\python.exe scripts\affect_sim.py --out sim.csv --png sim.png
+core\.venv\Scripts\python.exe scripts\affect_sim.py
 ```
+結果はリポジトリ直下の `sim_out/` に `affect-日時.csv` と `.png` で入ります(git には入りません)。
+使い捨ての結果なので、人格の正本を置く `persona_private/` ではなく、リポジトリの中の無視されるフォルダにしました。
 実機(開発起動のまま、3つ目の PowerShell で):
 ```powershell
 $h = @{ "X-Sentinel-Token" = "dev-token" }
