@@ -75,6 +75,7 @@ USAGE_RULES = """## 記憶の使い方
 - 会話に関係があるときだけ、自然に触れてください。無理に全部の話題に出さないでください
 - 「記録によると」「データでは」のような言い方はしないでください。自分の記憶として話してください
 - (推測)が付いたものは断定せず、それとなく確かめてください
+- 「以前は〜」は前のことです。今のこととして話さないでください(変わったことに触れるのは構いません)
 - ここに書かれていないことを、覚えているふりはしないでください"""
 
 
@@ -246,7 +247,11 @@ class Recaller:
         debug["fixed"] = [f["content"] for f in fixed]
         debug["facts"] = [f["content"] for f in facts]
         debug["episodes"] = [e["summary"] for e in episodes]
-        block = format_block(fixed + facts, episodes, today)
+        # 状況が変わった事実には、1つ前の版を添える(段階6。「前は勉強中だった」と話せるように)
+        previous = self._lt.previous_changes(
+            [f["id"] for f in fixed + facts if f.get("kind") != "entity" and "valid_to" in f]
+        )
+        block = format_block(fixed + facts, episodes, today, previous)
         ids = [r["id"] for r in fixed + facts + episodes]
         traces = [
             why.get(i) or {"item_type": "fact", "item_id": i, "slot": "fixed", "score": None}
@@ -400,9 +405,16 @@ class Recaller:
 
 
 def format_block(
-    facts: list[dict[str, Any]], episodes: list[dict[str, Any]], today: date
+    facts: list[dict[str, Any]],
+    episodes: list[dict[str, Any]],
+    today: date,
+    previous: dict[str, str] | None = None,
 ) -> str | None:
-    """思い出した記憶を、人格の文の後ろに足す形にする。何も無ければ None。"""
+    """思い出した記憶を、人格の文の後ろに足す形にする。何も無ければ None。
+
+    事実に「いつから」があれば(2026年10月から)、状況が変わる前の版があれば
+    (以前は「…」)を後ろに付ける(段階6)。
+    """
     if not facts and not episodes:
         return None
     lines: list[str] = []
@@ -410,7 +422,14 @@ def format_block(
         lines.append("## マスターについて覚えていること")
         for f in facts:
             mark = "(推測)" if f.get("kind") == "inference" else ""
-            lines.append(f"- {mark}{f['content']}")
+            notes = []
+            if f.get("valid_from"):
+                notes.append(f"{when_text(str(f['valid_from']))}から")
+            before = (previous or {}).get(str(f.get("id")))
+            if before:
+                notes.append(f"以前は「{_clip(before)}」")
+            tail = f"({'。'.join(notes)})" if notes else ""
+            lines.append(f"- {mark}{f['content']}{tail}")
     if episodes:
         if lines:
             lines.append("")
@@ -420,6 +439,24 @@ def format_block(
             lines.append(f"- {relative_day(e.get('ended_at'), today)}: {e['summary']}")
     lines += ["", USAGE_RULES]
     return "\n".join(lines)
+
+
+# 「以前は「…」」に添える文の長さの上限(プロンプトの枠を食いすぎないように)
+_PREVIOUS_CHARS = 40
+
+
+def when_text(value: str) -> str:
+    """ "2020" / "2020-05" / "2020-05-03" を「2020年」「2020年5月」「2020年5月3日」にする。"""
+    parts = value.split("-")
+    units = ["年", "月", "日"]
+    try:
+        return "".join(f"{int(p)}{u}" for p, u in zip(parts, units, strict=False))
+    except ValueError:
+        return value
+
+
+def _clip(text: str) -> str:
+    return text if len(text) <= _PREVIOUS_CHARS else text[: _PREVIOUS_CHARS - 1] + "…"
 
 
 def relative_day(stamp: str | None, today: date) -> str:

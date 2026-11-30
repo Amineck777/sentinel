@@ -3,9 +3,10 @@
 記憶のグラフ化 設計書 v0.1 の段階1。書き込みはすべて memory/graph.py(グラフの係)を通す。
 - GET    /v1/memory/items?type=fact|episode|entity&status=active|archived|forgotten|superseded|all
   (entity = 人物・組織・場所・概念・目標。段階3)
-- GET    /v1/memory/items/{type}/{id}            詳細(中身・つながり・変更の記録)
-- PATCH  /v1/memory/items/{type}/{id}            直す(文・分類・重要度・期限・固定。
-                                                 ものは名前・種類・別名)
+- GET    /v1/memory/items/{type}/{id}            詳細(中身・つながり・変更の記録・移り変わり)
+- PATCH  /v1/memory/items/{type}/{id}            直す(文・分類・重要度・期限・固定・いつから。
+                                                 ものは名前・種類・別名)。changed=true で
+                                                 「状況が変わった」(古い版はその日まで正しかった。段階6)
 - POST   /v1/memory/items/{type}/{id}/forget     忘れる(思い出さないだけ。行も原文も残る)
 - POST   /v1/memory/items/{type}/{id}/restore    思い出す(忘れた・しまったものを戻す)
 - POST   /v1/memory/items/{type}/{id}/archive    しまう(事実・出来事。段階5)
@@ -22,7 +23,8 @@
 - GET    /v1/memory/turns/{turn_id}              返答1回で思い出した記憶と、その道すじ
 - GET    /v1/memory/proposals?which=open|decided|all  整理係の提案(段階5)
 - POST   /v1/memory/proposals/{id}/decide        提案を決める {action: keep_a|keep_b|reject|hold}
-                                                 (関係の見直しは confirm|remove|reject|hold)
+                                                 (食い違いは changed も。関係の見直しは
+                                                 confirm|remove|reject|hold)
 - POST   /v1/memory/proposals/{id}/reopen        決めた提案を未決に戻す(承認なら変更も取り消す)
 - GET    /v1/memory/organize                     整理係の最近の記録と、動いているか
 - POST   /v1/memory/organize                     今すぐ整理する(終わるまで待つ。数分かかることも)
@@ -43,6 +45,7 @@ from sentinel_core.memory.graph import (
     GraphError,
     MemoryGraph,
     NotFoundError,
+    normalize_when,
 )
 from sentinel_core.memory.longterm import FACT_CATEGORIES
 
@@ -56,7 +59,10 @@ MAX_ALIASES = 10
 
 
 class EditBody(BaseModel):
-    """直す項目だけを送る(送らなかった項目は変えない)。expires_at は null で期限を消す。"""
+    """直す項目だけを送る(送らなかった項目は変えない)。expires_at / valid_from は null で消す。
+
+    changed は直す項目ではなく、文を直した理由(true = 状況が変わった。段階6)。
+    """
 
     content: str | None = Field(default=None, max_length=MAX_TEXT)
     summary: str | None = Field(default=None, max_length=MAX_TEXT * 2)
@@ -64,6 +70,9 @@ class EditBody(BaseModel):
     importance: float | None = Field(default=None, ge=0.0, le=1.0)
     expires_at: str | None = None
     pinned: bool | None = None
+    # いつから正しいか("2020" / "2020-05" / "2020-05-03")。未来の日付は受け付けない
+    valid_from: str | None = None
+    changed: bool = False
     # もの(人物・概念など)だけ
     label: str | None = Field(default=None, max_length=MAX_NAME)
     kind: str | None = None
@@ -111,6 +120,16 @@ class EditBody(BaseModel):
             date.fromisoformat(v)  # 2026-12-01 の形でなければ ValueError
         return v or None
 
+    @field_validator("valid_from")
+    @classmethod
+    def _when(cls, v: str | None) -> str | None:
+        if not v:
+            return None
+        when = normalize_when(v, date.today())
+        if when is None:
+            raise ValueError("いつからは 2020 / 2020-05 / 2020-05-03 の形で、今日までの日付です")
+        return when
+
 
 def _graph(request: Request) -> MemoryGraph:
     graph: MemoryGraph = request.app.state.graph
@@ -154,14 +173,18 @@ async def get_item(request: Request, item_type: str, item_id: str) -> dict[str, 
 async def edit_item(
     request: Request, item_type: str, item_id: str, body: EditBody
 ) -> dict[str, Any]:
-    changes = body.model_dump(include=body.model_fields_set)
+    changes = body.model_dump(include=body.model_fields_set - {"changed"})
     if "pinned" in changes and changes["pinned"] is not None:
         changes["pinned"] = 1 if changes["pinned"] else 0
-    # null を送ってよいのは期限だけ(期限を消す)。ほかの null は「変えない」とみなす
-    changes = {k: v for k, v in changes.items() if v is not None or k == "expires_at"}
+    # null を送ってよいのは期限・いつからだけ(消す)。ほかの null は「変えない」とみなす
+    changes = {
+        k: v for k, v in changes.items() if v is not None or k in ("expires_at", "valid_from")
+    }
     if not changes:
         raise HTTPException(400, "直す項目がありません")
-    result: dict[str, Any] = _call(_graph(request).edit, item_type, item_id, changes)
+    result: dict[str, Any] = _call(
+        _graph(request).edit, item_type, item_id, changes, changed=body.changed
+    )
     _reindex(request)
     return result
 

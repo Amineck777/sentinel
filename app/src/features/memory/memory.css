@@ -715,3 +715,93 @@
   font-size: 12px;
   white-space: nowrap;
 }
+
+/* --- 段階6: 時間(いつから・移り変わり・期間で絞る) --- */
+.mem-chip.on {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+.mem-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mem-edit input[aria-invalid="true"] {
+  border-color: #e06c6c;
+}
+.mem-versions {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0 0 0 12px;
+  border-left: 2px solid var(--line);
+}
+.mem-version {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0 8px;
+}
+.mem-version::before {
+  content: "";
+  position: absolute;
+  left: -18px;
+  top: 9px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--line);
+}
+.mem-version--current::before {
+  background: var(--cyan);
+}
+.mem-version--wrong > span:nth-child(2),
+.mem-version--wrong > .mem-link {
+  text-decoration: line-through;
+  opacity: 0.7;
+}
+.mem-version__when {
+  font-size: 12px;
+  color: var(--cyan);
+}
+.mem-timeline {
+  padding: 8px 14px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.mem-timeline__bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 40px;
+}
+.mem-timeline__bar {
+  flex: 1;
+  min-width: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px 2px 0 0;
+  background: var(--line);
+  cursor: pointer;
+}
+.mem-timeline__bar.on {
+  background: var(--cyan);
+}
+.mem-timeline__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin-top: 6px;
+}
+.mem-timeline__controls label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.mem-timeline__controls input[type="range"] {
+  width: 140px;
+}
+.mem-timeline__label {
+  font-size: 13px;
+}

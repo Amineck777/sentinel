@@ -33,7 +33,7 @@ import {
  * 自動で行い、変更の記録(だれ = 整理係)から取り消せる。
  */
 type Which = "open" | "decided";
-type Action = "keep_a" | "keep_b" | "confirm" | "remove" | "reject" | "hold";
+type Action = "keep_a" | "keep_b" | "changed" | "confirm" | "remove" | "reject" | "hold";
 type Decided = { batch_id: string | null; item_id?: string; status: string };
 
 export function ProposalsView(props: {
@@ -213,6 +213,15 @@ function ProposalCard(props: {
             >
               {merge ? "下を残してまとめる" : "下が正しい"}
             </button>
+            {!merge && p.item_type === "fact" && (
+              <button
+                title="前の方も、その時は正しかった。新しい方を残し、前の方は「いつまで」が付いた版にします"
+                onClick={() => onDecide("changed", "状況が変わったとして、新しい方を残しました")}
+                disabled={changed}
+              >
+                変わった(前は正しかった)
+              </button>
+            )}
             <button onClick={() => onDecide("reject", "提案を却下しました")}>
               {merge ? "別のもの" : "両方正しい"}
             </button>

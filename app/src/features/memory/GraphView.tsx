@@ -16,11 +16,14 @@ import {
   RELATION_NAME,
   buildGraph,
   neighborhood,
+  nodeColor,
   topicColor,
   type EdgeAttrs,
   type NodeAttrs,
 } from "./graphModel";
-import { call, itemTypeOf, type GraphData, type ItemType } from "./memoryApi";
+import { call, itemTypeOf, type GraphData, type ItemType, type Origin } from "./memoryApi";
+import { buildBins, nodesInPeriod } from "./timeline";
+import { TimelineBand } from "./TimelineBand";
 
 /**
  * 記憶のグラフ(段階2)。Obsidian の Graph View のように、記憶を点、関係を線で描く。
@@ -33,6 +36,8 @@ import { call, itemTypeOf, type GraphData, type ItemType } from "./memoryApi";
  * - 段階4: highlight を渡すと、その点と線だけを光らせる(参照履歴で、返答に使った記憶と
  *   たどった道すじを見せる)
  * - 段階5: 色を「話題のまとまり」に切り替えられる。話題の名前を押すと、その話題の記憶を光らせる
+ * - 段階6: 「期間で絞る」で帯を出し、選んだ期間に本当だった記憶だけを描く。状況が変わる前の
+ *   古い版も、その期間に入っていればふつうの色で出す(「そのころの記憶」として見るため)
  */
 
 type Mode = "global" | "local";
@@ -72,6 +77,9 @@ export function GraphView(props: {
   // 点の色: 種類ごと / 話題のまとまりごと(段階5)。topicFocus は光らせている話題
   const [colorBy, setColorBy] = useState<"kind" | "topic">("kind");
   const [topicFocus, setTopicFocus] = useState<string | null>(null);
+  // 期間で絞る(段階6)。range は帯の区切りの番号(両端を含む)。null なら全期間
+  const [timeline, setTimeline] = useState(false);
+  const [range, setRange] = useState<[number, number] | null>(null);
   // WebGL が使えるか(使えない PC ではグラフを描かず、一覧を使ってもらう)
   const [webgl] = useState(() => {
     const canvas = document.createElement("canvas");
@@ -96,6 +104,7 @@ export function GraphView(props: {
     trailEdges: null as Set<string> | null, // 光らせる線(参照履歴の道すじ。null なら線は点で決める)
     selected: null as string | null,
     topicColors: null as Map<string, string> | null, // 話題の色(話題で色分けするときだけ)
+    period: null as Set<string> | null, // 期間で絞るときに描く点(null なら絞らない)
   });
 
   // 話題 ID → 色。話題で色分けしないときは null
@@ -104,9 +113,11 @@ export function GraphView(props: {
     return new Map(data.topics.map((t) => [t.id, topicColor(t.color)]));
   }, [colorBy, data]);
 
+  // 期間で絞るときは、古い版も読む(状況が変わる前の版も「そのころの記憶」なので)
+  const fetchStatus = timeline ? "all" : status;
   useEffect(() => {
     let alive = true;
-    call<GraphData>(core, `/graph?status=${status}&limit=${NODE_LIMIT}`).then(
+    call<GraphData>(core, `/graph?status=${fetchStatus}&limit=${NODE_LIMIT}`).then(
       (d) => {
         if (!alive) return;
         setData(d);
@@ -117,7 +128,20 @@ export function GraphView(props: {
     return () => {
       alive = false;
     };
-  }, [core, status, version]);
+  }, [core, fetchStatus, version]);
+
+  // 帯の区切りと、選んだ期間に本当だった点
+  const bins = useMemo(() => (timeline && data ? buildBins(data.nodes) : []), [timeline, data]);
+  const span = useMemo<[number, number] | null>(() => {
+    if (bins.length === 0) return null;
+    // 読み直して区切りの数が減ったら、全期間に戻す
+    return range && range[1] < bins.length ? range : [0, bins.length - 1];
+  }, [bins, range]);
+  const period = useMemo(() => {
+    const [from, to] = span ? [bins[span[0]], bins[span[1]]] : [];
+    if (!timeline || !data || !from || !to) return null;
+    return nodesInPeriod(data.nodes, from.start, to.end);
+  }, [timeline, data, bins, span]);
 
   const stopLayout = useCallback(() => {
     if (layoutTimer.current) clearTimeout(layoutTimer.current);
@@ -149,7 +173,9 @@ export function GraphView(props: {
       mode === "local" && selected && g.hasNode(selected)
         ? neighborhood(g, selected, depth, (e, other) => edgeOk(e) && nodeOk(other))
         : null;
-    const focusId = hoveredRef.current ?? selected;
+    // 期間で絞って隠れた点を選んでいるときは、その点を中心に暗くしない(全部暗くなるため)
+    const shownId = (id: string | null) => (id && (!v.period || v.period.has(id)) ? id : null);
+    const focusId = shownId(hoveredRef.current) ?? shownId(selected);
     v.trailEdges = null;
     if (highlight && !hoveredRef.current) {
       // 参照履歴: マウスを置いていない間は、返答に使った記憶と道すじだけを濃くする
@@ -210,17 +236,25 @@ export function GraphView(props: {
         zIndex: true,
         nodeReducer: (node, attrs) => {
           const v = viewRef.current;
-          if (!v.kinds.has(attrs.kind) || (v.visible && !v.visible.has(node))) {
+          if (
+            !v.kinds.has(attrs.kind) ||
+            (v.visible && !v.visible.has(node)) ||
+            (v.period && !v.period.has(node))
+          ) {
             return { ...attrs, hidden: true };
           }
           const dimmed = (v.focus && !v.focus.has(node)) || (v.matches && !v.matches.has(node));
           if (dimmed) return { ...attrs, color: DIM_NODE, label: "", zIndex: 0 };
           const lit = v.focus?.has(node) || v.matches?.has(node);
           // 話題で色分け: 使っている記憶だけ話題の色にする(忘れた・古い版は灰色のまま)
+          // 期間で絞るとき: その期間に本当だった古い版・しまった記憶も、ふつうの色で描く
+          const status = v.period ? "active" : attrs.status;
           const color =
-            v.topicColors && attrs.status === "active"
+            v.topicColors && status === "active"
               ? ((attrs.topic && v.topicColors.get(attrs.topic)) ?? NO_TOPIC_COLOR)
-              : attrs.color;
+              : v.period
+                ? nodeColor({ kind: attrs.kind, status, origin: attrs.origin as Origin })
+                : attrs.color;
           return {
             ...attrs,
             color,
@@ -233,7 +267,9 @@ export function GraphView(props: {
           const v = viewRef.current;
           const [src, dst] = g.extremities(edge);
           const hiddenEnd = (id: string) =>
-            !v.kinds.has(g.getNodeAttribute(id, "kind")) || (v.visible && !v.visible.has(id));
+            !v.kinds.has(g.getNodeAttribute(id, "kind")) ||
+            (v.visible && !v.visible.has(id)) ||
+            (v.period && !v.period.has(id));
           if (!v.relations.has(attrs.relation) || hiddenEnd(src) || hiddenEnd(dst)) {
             return { ...attrs, hidden: true };
           }
@@ -318,8 +354,9 @@ export function GraphView(props: {
     viewRef.current.kinds = kinds;
     viewRef.current.relations = relations;
     viewRef.current.topicColors = topicColors;
+    viewRef.current.period = period;
     applyView();
-  }, [kinds, relations, topicColors, applyView]);
+  }, [kinds, relations, topicColors, period, applyView]);
 
   // 局所グラフでは選んだ点へ寄り、全体に戻したら全体が見える視点に戻す
   useEffect(() => {
@@ -351,8 +388,8 @@ export function GraphView(props: {
 
   const shown = useMemo(() => {
     if (!data) return 0;
-    return data.nodes.filter((n) => kinds.has(n.kind)).length;
-  }, [data, kinds]);
+    return data.nodes.filter((n) => kinds.has(n.kind) && (!period || period.has(n.id))).length;
+  }, [data, kinds, period]);
 
   const toggle = (set: Set<string>, key: string, apply: (s: Set<string>) => void) => {
     const next = new Set(set);
@@ -398,10 +435,23 @@ export function GraphView(props: {
           <option value="kind">色: 種類</option>
           <option value="topic">色: 話題のまとまり</option>
         </select>
+        <button
+          className={`mem-chip${timeline ? " on" : ""}`}
+          aria-pressed={timeline}
+          title="期間を選ぶと、そのころに本当だった記憶だけを表示します"
+          onClick={() => {
+            setTimeline(!timeline);
+            setRange(null);
+          }}
+        >
+          期間で絞る
+        </button>
         <select
           value={status}
           onChange={(e) => setStatus(e.target.value as "active" | "all")}
           aria-label="状態"
+          disabled={timeline}
+          title={timeline ? "期間で絞るときは、古い版も含めて期間で選びます" : undefined}
         >
           <option value="active">使っている記憶</option>
           <option value="all">忘れた・古い版も</option>
@@ -452,6 +502,9 @@ export function GraphView(props: {
           </label>
         ))}
       </div>
+      {timeline && (
+        <TimelineBand bins={bins} range={span ?? [0, 0]} shown={shown} onChange={setRange} />
+      )}
       {colorBy === "topic" && (
         <div className="mem-filters mem-filters--legend" aria-label="話題のまとまり">
           {(data?.topics ?? []).length === 0 ? (

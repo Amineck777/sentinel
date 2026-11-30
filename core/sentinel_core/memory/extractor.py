@@ -17,11 +17,11 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from sentinel_core.llm.client import LLMClient
-from sentinel_core.memory.graph import ENTITY_KINDS, name_keys
+from sentinel_core.memory.graph import ENTITY_KINDS, name_keys, normalize_when
 from sentinel_core.memory.longterm import (
     FACT_CATEGORIES,
     Correction,
@@ -39,8 +39,8 @@ EXTRACTOR_SYSTEM = """あなたは会話の記録係です。キャラクター�
 出力の形:
 {"episode": {"summary": "...", "importance": 0.5},
  "facts": [{"category": "preference", "content": "マスターは...", "kind": "fact",
-            "confidence": 0.9, "importance": 0.6, "expires_at": null, "sources": [1],
-            "about": ["Python"]}],
+            "confidence": 0.9, "importance": 0.6, "expires_at": null, "valid_from": null,
+            "sources": [1], "about": ["Python"]}],
  "corrections": [{"id": "F1", "action": "replace", "new_content": "マスターは..."}],
  "entities": [{"name": "Python", "kind": "concept", "aliases": []}]}
 
@@ -64,13 +64,18 @@ facts(マスター本人について、後の会話で役立つこと):
 - kind は、マスターが自分で言ったなら "fact"、会話からの推測なら "inference"
 - confidence(確かさ)と importance(大事さ)は 0〜1
 - expires_at は、予定や約束で日付が分かれば "YYYY-MM-DD"、分からなければ null
+- valid_from は、マスターが「いつから」を言ったときだけ書く。"YYYY"・"YYYY-MM"・"YYYY-MM-DD" の
+  どれか(「2020年から」→ "2020"、「先月から」→ 今日の日付から計算した月)。言っていなければ null
 - sources は根拠になった発言の番号の配列
 - 冗談・仮定の話・ごっこ遊びは事実にしない
 - 「すでに覚えていること」と同じ内容は書かない
 - about は、その事実が述べている entities の name の配列(無ければ [])
 
 corrections(「すでに覚えていること」が、この会話で変わったとき):
-- 内容が変わった・間違いだった → {"id": "F番号", "action": "replace", "new_content": "新しい1文"}
+- 前は正しかったが、状況が変わった(勉強中 → 習得した、転職した、引っ越した、好みが変わった)
+  → {"id": "F番号", "action": "change", "new_content": "新しい1文", "valid_from": null}
+  (valid_from は、いつ変わったかが分かれば facts と同じ形で。分からなければ null)
+- 間違いだった・言い直した → {"id": "F番号", "action": "replace", "new_content": "新しい1文"}
 - マスターが「忘れて」と言った → {"id": "F番号", "action": "forget"}
 - 無ければ []
 
@@ -281,6 +286,7 @@ def _fact(value: Any, pending: Sequence[PendingMessage]) -> NewFact | None:
         confidence=_ratio(value.get("confidence"), 0.5),
         importance=_ratio(value.get("importance"), 0.5),
         expires_at=expires if isinstance(expires, str) and _DATE.match(expires) else None,
+        valid_from=normalize_when(value.get("valid_from"), _today()),
         # 出典の番号が無ければ、そのまとまりのマスターの発言を出典にする(原文へ戻れるように)
         source_message_ids=sources or [m.id for m in pending if m.role == "user"],
         about=_names(value.get("about"), 5),
@@ -320,9 +326,17 @@ def _correction(value: Any, fact_ids: dict[str, str]) -> Correction | None:
         return None
     real_id = fact_ids.get(str(value.get("id") or ""))
     action = value.get("action")
-    if real_id is None or action not in ("replace", "forget"):
+    if real_id is None or action not in ("replace", "change", "forget"):
         return None
     new_content = str(value.get("new_content") or "").strip() or None
-    if action == "replace" and new_content is None:
+    if action in ("replace", "change") and new_content is None:
         return None
-    return Correction(fact_id=real_id, action=str(action), new_content=new_content)
+    since = normalize_when(value.get("valid_from"), _today()) if action == "change" else None
+    return Correction(
+        fact_id=real_id, action=str(action), new_content=new_content, valid_from=since
+    )
+
+
+def _today() -> date:
+    """利用者の PC の今日(「いつから」が未来になっていないかを見る)。"""
+    return datetime.now().astimezone().date()

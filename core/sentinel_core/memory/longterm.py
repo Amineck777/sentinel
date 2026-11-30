@@ -64,6 +64,8 @@ class NewFact:
     source_message_ids: list[str]
     # この事実が述べている「もの」の名前(NewEntity.name か別名)。グラフで事実 → ものの線にする
     about: list[str] = field(default_factory=list)
+    # いつから正しいか(段階6。"YYYY" / "YYYY-MM" / "YYYY-MM-DD")。会話で言われたときだけ
+    valid_from: str | None = None
 
 
 @dataclass
@@ -78,8 +80,11 @@ class NewEntity:
 @dataclass
 class Correction:
     fact_id: str  # 訂正される既存の事実の ID(DB の本物の ID)
-    action: str  # "replace" / "forget"
+    # "replace"(間違いだった・言い直した)/ "change"(前は正しかったが、状況が変わった。段階6)/
+    # "forget"
+    action: str
     new_content: str | None = None
+    valid_from: str | None = None  # change のとき: いつから変わったか(分からなければ会話の日)
 
 
 @dataclass
@@ -454,8 +459,8 @@ class LongTermStore:
     ) -> None:
         c.execute(
             "INSERT INTO facts(id,category,content,kind,confidence,importance,expires_at,"
-            "source_message_ids,source_character_id,extractor_model,created_at,updated_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            "source_message_ids,source_character_id,extractor_model,created_at,updated_at,"
+            "valid_from) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 fid,
                 fact.category,
@@ -469,6 +474,7 @@ class LongTermStore:
                 model,
                 now,
                 now,
+                fact.valid_from,
             ),
         )
         graph.index_text(c, "fact", fid, fact.content)
@@ -501,8 +507,15 @@ class LongTermStore:
                     (now, old["id"]),
                 )
             return str(old["id"])
-        if corr.action == "replace" and corr.new_content:
-            # 新しい事実を足し、古い方は「置き換え済み」にして新しい方を指す(上書きしない)
+        if corr.action in ("replace", "change") and corr.new_content:
+            # 新しい事実を足し、古い方は「置き換え済み」にして新しい方を指す(上書きしない)。
+            # change(状況が変わった)なら、古い方は「その日まで正しかった」(valid_to)、
+            # 新しい方は「その日から」(valid_from)にする(段階6)。replace(間違いだった)なら
+            # 「いつから」は古い方を引き継ぐ(始まった時期は変わらないため)
+            changed = corr.action == "change"
+            since = (
+                (corr.valid_from or graph.local_day(messages[-1].created_at)) if changed else None
+            )
             new_id = self._insert_fact(
                 c,
                 batch,
@@ -514,18 +527,19 @@ class LongTermStore:
                     importance=float(old["importance"]),
                     expires_at=old["expires_at"],
                     source_message_ids=[m.id for m in messages],
+                    valid_from=since if changed else old["valid_from"],
                 ),
                 character_id,
                 model,
                 now,
-                action="correct",
+                action="change" if changed else "correct",
                 origin="stated",  # 会話での訂正 = マスター本人が言ったこと
             )
             with graph.tracked(c, batch, "supersede", "fact", old["id"]):
                 c.execute(
-                    "UPDATE facts SET status='superseded', superseded_by=?, updated_at=? "
-                    "WHERE id=?",
-                    (new_id, now, old["id"]),
+                    "UPDATE facts SET status='superseded', superseded_by=?, updated_at=?, "
+                    "valid_to=? WHERE id=?",
+                    (new_id, now, since, old["id"]),
                 )
             # 固定枠の指定は新しい方へ引き継ぐ
             if old["pinned"]:
@@ -539,7 +553,11 @@ class LongTermStore:
                 old["id"],
                 "supersedes",
                 origin="stated",
-                rationale="会話の中でマスターが訂正した",
+                rationale=(
+                    "会話の中で、マスターの状況が変わった"
+                    if changed
+                    else "会話の中でマスターが訂正した"
+                ),
                 evidence=[m.id for m in messages],
             )
             return new_id
@@ -644,6 +662,25 @@ class LongTermStore:
                 row = c.execute(f"SELECT * FROM {table} WHERE id=?", (item_id,)).fetchone()
                 if row is not None:
                     out[(item_type, item_id)] = dict(row)
+        return out
+
+    def previous_changes(self, fact_ids: Collection[str]) -> dict[str, str]:
+        """事実ごとの「状況が変わる前」の文(段階6)。{今の事実の ID: 1つ前の版の文}。
+
+        間違いだった古い版(valid_to が無い)は入れない。昔の誤りを思い出させないため。
+        """
+        out: dict[str, str] = {}
+        ids = list(fact_ids)
+        if not ids:
+            return out
+        marks = ",".join("?" * len(ids))
+        with self._tx() as c:
+            for r in c.execute(
+                f"SELECT superseded_by, content FROM facts WHERE superseded_by IN ({marks}) "
+                "AND status='superseded' AND valid_to IS NOT NULL ORDER BY valid_to, rowid",
+                ids,
+            ):
+                out[r["superseded_by"]] = r["content"]  # 後ろ(いちばん新しい前の版)が残る
         return out
 
     def recent_episodes(self, character_id: str | None, limit: int) -> list[dict[str, Any]]:

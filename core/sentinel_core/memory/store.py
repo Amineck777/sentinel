@@ -365,7 +365,32 @@ CREATE TABLE IF NOT EXISTS mem_topic_members (
 CREATE INDEX IF NOT EXISTS idx_mem_topic_members_topic ON mem_topic_members(topic_id, rank)
 """
 
-MIGRATIONS: list[str] = [_V1, _V2, _V3, _V4, _V5, _V6, _V7, _V8, _V9, _V10, _V11, _V12]
+# 版13: 記憶のグラフの段階6(時間)。事実の有効期間。
+# - valid_from: いつから正しいか("YYYY" / "YYYY-MM" / "YYYY-MM-DD"。NULL = 覚えた日から・分からない)
+# - valid_to: いつまで正しかったか。状況が変わって古い版になった事実にだけ入る
+#   (「Python を勉強中」→「Python を習得した」)。間違いだった(訂正された)古い版は NULL のまま。
+#   expires_at(予定・約束の期限)とは別。予定は「その日を過ぎたら要らない」、
+#   valid_to は「その日まで本当だった」
+_V13 = """
+ALTER TABLE facts ADD COLUMN valid_from TEXT;
+ALTER TABLE facts ADD COLUMN valid_to TEXT
+"""
+
+MIGRATIONS: list[str] = [
+    _V1,
+    _V2,
+    _V3,
+    _V4,
+    _V5,
+    _V6,
+    _V7,
+    _V8,
+    _V9,
+    _V10,
+    _V11,
+    _V12,
+    _V13,
+]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

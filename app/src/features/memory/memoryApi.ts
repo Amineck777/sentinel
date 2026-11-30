@@ -29,6 +29,10 @@ export type Fact = {
   importance: number;
   pinned: number;
   expires_at: string | null;
+  // いつから正しいか(段階6)。"2020" / "2020-05" / "2020-05-03"。分からなければ null
+  valid_from?: string | null;
+  // いつまで正しかったか。状況が変わって古い版になった事実だけ(間違いだった版は null)
+  valid_to?: string | null;
   source_character_id: string | null;
   status: Status;
   archived_at?: string | null; // しまった日時(段階5)
@@ -95,7 +99,24 @@ export type Revision = {
   after: Record<string, unknown> | null;
 };
 
-export type Detail = { item: Item & { origin: Origin }; edges: Edge[]; history: Revision[] };
+/** 事実の版の1つ(移り変わり。段階6)。ended = その版が終わった理由 */
+export type Version = {
+  id: string;
+  content: string;
+  status: string;
+  valid_from: string | null;
+  valid_to: string | null;
+  created_at: string;
+  ended: "changed" | "corrected" | null; // changed = 状況が変わった / corrected = 間違いだった
+  current: boolean; // いま詳細で開いている版
+};
+
+export type Detail = {
+  item: Item & { origin: Origin };
+  edges: Edge[];
+  history: Revision[];
+  versions?: Version[]; // 事実だけ。版が1つなら空
+};
 
 export type Change = {
   batch_id: string;
@@ -222,6 +243,7 @@ export const ACTION_LABEL: Record<string, string> = {
   revise: "直した(新しい版)",
   reconfirm: "再確認",
   correct: "会話で訂正",
+  change: "状況が変わった(新しい版)",
   supersede: "古い版にした",
   forget: "忘れた",
   restore: "思い出した",
@@ -287,6 +309,22 @@ export const ENTITY_KIND_LABEL: Record<EntityKind, string> = {
   goal: "目標",
 };
 
+/** 「いつから」の "2020" / "2020-05" / "2020-05-03" を「2020年」「2020年5月」「2020年5月3日」に */
+export function whenText(value: string | null | undefined): string {
+  if (!value) return "";
+  const units = ["年", "月", "日"];
+  return value
+    .split("-")
+    .slice(0, 3)
+    .map((p, i) => `${Number(p)}${units[i]}`)
+    .join("");
+}
+
+/** 「いつから」の入力が正しい形か(コアの normalize_when と同じ形。今日より後はコアが断る) */
+export function isWhen(value: string): boolean {
+  return /^\d{4}(-\d{2}(-\d{2})?)?$/.test(value.trim());
+}
+
 export function itemText(item: Item): string {
   if ("content" in item) return item.content;
   if ("summary" in item) return item.summary;
@@ -318,6 +356,10 @@ export type GraphNode = {
   degree: number;
   aliases: string[];
   topic_id?: string | null; // 話題のまとまり(段階5)。まだ整理していなければ無い
+  // 期間で絞る画面用(段階6)。"YYYY-MM-DD"。終わりが null なら今も続いている
+  period_from?: string | null;
+  period_to?: string | null;
+  on_timeline?: boolean; // false = 忘れた・間違いだった古い版など(期間で絞るときに出さない)
 };
 
 export type GraphEdge = {
