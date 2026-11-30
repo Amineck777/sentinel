@@ -299,12 +299,17 @@ class Organizer:
                 self._job = None
 
     async def _organize(self, run_id: str, model: str | None) -> dict[str, int]:
+        # LLM に聞かない段(しまい込み・弱い推測の見直し・候補探し)は、記憶が増えるほど重くなる。
+        # 特に候補探しは全部の組の距離を測るので、事実 3,000 件で 20 秒を超える
+        # (scripts/bench_memory.py)。
+        # イベントループの上で動かすと返事や声が止まるので、別のスレッドで動かす(健康診断 H1)。
+        # DB の接続は呼び出しごとに開くので、スレッドをまたいでも安全
         if self._archive_enabled:
-            self._archive()
-        self._weak_edges(run_id)
+            await asyncio.to_thread(self._archive)
+        await asyncio.to_thread(self._weak_edges, run_id)
         if self._topics_enabled:
             await self._topics(run_id, model)
-        cands = self.candidates()
+        cands = await asyncio.to_thread(self.candidates)
         for i in range(0, len(cands), PAIRS_PER_CALL):
             if self._is_busy():
                 raise asyncio.CancelledError  # チャットが始まった。残りは次の回
@@ -447,9 +452,8 @@ class Organizer:
         話しかけられて止まったときは保存しない(前回のまとまりのまま。次の回で作り直す)。
         """
         try:
-            with graph.connect(self._path) as c:
-                groups = topics.find_groups(c, self._topic_min_size, self._topic_max)
-                topics.match_previous(c, groups)
+            # まとまり探し(Louvain 法)も全部の点と線を読むので、別のスレッドで
+            groups = await asyncio.to_thread(self._find_groups)
         except ImportError:
             log.warning("NetworkX が無いので、話題のまとまりは作りません")
             return
@@ -471,6 +475,13 @@ class Organizer:
                 if g.name is None:
                     g.name, g.named_by = topics.fallback_name(c, g), "fallback"
             self._counts["topics"] = topics.save(c, groups, run_id, model or self._default_model)
+
+    def _find_groups(self) -> list[topics.Group]:
+        """まとまりを見つけ、前回の話題と突き合わせる(別のスレッドから呼ぶ。読むだけ)。"""
+        with graph.connect(self._path) as c:
+            groups = topics.find_groups(c, self._topic_min_size, self._topic_max)
+            topics.match_previous(c, groups)
+        return groups
 
     def candidates(self) -> list[Candidate]:
         """LLM に見せる組。まだ聞いていない組を、近い順に max_pairs 件まで。
