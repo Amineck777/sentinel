@@ -13,10 +13,12 @@ import contextlib
 import logging
 import time
 from collections.abc import Coroutine
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from sentinel_core.agent.prompts import PROMPT_VERSION, build_system, persona_hash
+from sentinel_core.character.pack import CharacterPack
 from sentinel_core.character.registry import CharacterRegistry
 from sentinel_core.emotion.engine import AffectEngine
 from sentinel_core.emotion.ticker import MoodTicker
@@ -27,7 +29,7 @@ from sentinel_core.memory.budget import estimate_message_tokens
 from sentinel_core.memory.recall import Recaller, RecallResult
 from sentinel_core.memory.scheduler import MemoryScheduler
 from sentinel_core.memory.store import Store, now_iso
-from sentinel_core.tts.service import SpeechService
+from sentinel_core.tts.service import SpeechService, Utterance
 
 log = logging.getLogger("sentinel.chat")
 
@@ -53,6 +55,59 @@ def greeting_cue(now: datetime | None = None) -> str:
         f"{_part_of_day(now.hour)}です。あなたから先に、短く挨拶してください。"
         "この括弧の文そのものには触れないでください)"
     )
+
+
+@dataclass
+class _Prompt:
+    """1ターンで LLM に送るものと、観測ログに残すその材料。"""
+
+    messages: list[dict[str, str]]
+    persona: str | None
+    recalled: RecallResult | None
+    query_id: str | None
+    affect_log: dict[str, Any] | None
+
+
+class _ReplyStream:
+    """返事を流す途中の状態。文字を画面へ送り、文ごとに表情と声を決める(expression.py)。"""
+
+    def __init__(
+        self,
+        hub: EventHub,
+        session_id: str,
+        t0: float,
+        bias: str | None,
+        utter: Utterance | None,
+    ) -> None:
+        self._hub = hub
+        self._session_id = session_id
+        self._t0 = t0
+        self._bias = bias  # 強い気持ちのときに寄せる顔(気分から)
+        self._utter = utter
+        self._shown_emotion = "neutral"
+        self.expr = TurnExpression()  # 感情タグを抜き、文ごとに表情を決める
+        self.parts: list[str] = []
+        self.first_token_ms: int | None = None
+
+    async def emit(self, clean: str, sentences: list[tuple[str, str]]) -> None:
+        if clean and self.first_token_ms is None:
+            # 最初の文字が画面に出るまでの時間。体感の速さに一番効く数字
+            self.first_token_ms = int((time.monotonic() - self._t0) * 1000)
+        if clean:
+            self.parts.append(clean)
+            await self._hub.publish(
+                {"type": "token", "session_id": self._session_id, "delta": clean}
+            )
+        for text, guessed in sentences:
+            # 推測が「ふつう」の文だけ、強い気持ちの顔へ寄せる(タグや推測が出た文はそのまま)
+            emotion = self._bias if guessed == "neutral" and self._bias else guessed
+            if emotion != self._shown_emotion:
+                self._shown_emotion = emotion
+                await self._hub.publish(
+                    {"type": "emotion", "session_id": self._session_id, "emotion": emotion}
+                )
+            if self._utter:
+                self._utter.say(text, emotion)
 
 
 class ChatService:
@@ -187,12 +242,66 @@ class ChatService:
         return (pack.model if pack else None) or self._default_model
 
     async def _generate_turn(self, session_id: str, cue: str | None = None) -> None:
+        """1ターンの返事を作る: 1. 送る文を組み立てる → 2. 流す(画面・表情・声)→ 3. 保存と記録。"""
         pack = self._characters.active_pack()
         character_id = self._characters.active_id
         # --- 自己観測ログ用の計測(ADR 0116 論点7)---
         # 記憶を思い出す時間も、マスターが待つ時間に入るので、ここから測る
         started_at = now_iso()
         t0 = time.monotonic()
+        prompt = await self._build_prompt(session_id, cue, pack)
+        model = self.active_model()
+        # 今の気分(脳波モード・強い気持ち)。声のスタイルと速さ、表情の寄せ方に使う
+        mood = self._mood_now()
+        # 声がオンなら、文が閉じるたびに合成を始める(全文を待たずに話し始める)
+        utter = self._speech.begin(session_id, mood) if self._speech else None
+        reply = _ReplyStream(
+            self._hub, session_id, t0, mood.get("bias_face") if mood else None, utter
+        )
+        error = await self._stream_reply(prompt.messages, pack, reply, utter)
+
+        # 保存するのはモデルが実際に生成した文だけ(途中で切れた場合はそこまで)。
+        # 何も生成されなかったターンは assistant 発言を作らない
+        full = "".join(reply.parts)
+        mid = (
+            self._store.add_message(
+                session_id, "assistant", full, model=model, character_id=character_id
+            )
+            if full
+            else None
+        )
+        if self._affect and mid and reply.expr.tags:
+            # エヴァが自分で書いた感情タグを、弱い気持ちとして残す(自己申告なので弱く)
+            with contextlib.suppress(Exception):
+                self._affect.on_reply(character_id, reply.expr.tags, mid)
+        # 返答できなかったターンも、失敗の記録として観測ログには残す
+        self._log_turn(
+            session_id=session_id,
+            message_id=mid,
+            character_id=character_id,
+            model=model,
+            persona=prompt.persona,
+            recalled=prompt.recalled,
+            query_message_id=prompt.query_id,
+            messages=prompt.messages,
+            started_at=started_at,
+            first_token_ms=reply.first_token_ms,
+            total_ms=int((time.monotonic() - t0) * 1000),
+            error=error,
+            affect=prompt.affect_log,
+        )
+        if mid is None:
+            return
+        await self._hub.publish(
+            {"type": "message_done", "session_id": session_id, "message_id": mid}
+        )
+        if self._mood:
+            self._mood.kick()  # 返事で気持ちが動いた分を、待機中の顔に反映する
+
+    async def _build_prompt(
+        self, session_id: str, cue: str | None, pack: CharacterPack | None
+    ) -> _Prompt:
+        """1. LLM に送る文: 人格 → 記憶 → 内面メモ(system)、直近の会話、合図(cue)。"""
         messages: list[dict[str, str]] = []
         # 人格の文(None なら system を送らない)。決め方は prompts.build_system
         persona = build_system(pack, self._characters.active_fragment())
@@ -209,42 +318,20 @@ class ChatService:
         messages += [{"role": m["role"], "content": m["content"]} for m in history]
         if cue:  # 保存しない合図(挨拶など)。履歴の最後に user として足す
             messages.append({"role": "user", "content": cue})
-        model = self.active_model()
-        first_token_ms: int | None = None
+        return _Prompt(messages, persona, recalled, query_id, affect_log)
+
+    async def _stream_reply(
+        self,
+        messages: list[dict[str, str]],
+        pack: CharacterPack | None,
+        reply: _ReplyStream,
+        utter: Utterance | None,
+    ) -> str | None:
+        """2. LLM の返事を流す。失敗したら画面へ知らせ、その文(観測ログ用)を返す。"""
         error: str | None = None
-
-        parts: list[str] = []
-        # 今の気分(脳波モード・強い気持ち)。声のスタイルと速さ、表情の寄せ方に使う
-        mood = self._mood_now()
-        bias = mood.get("bias_face") if mood else None
-        # 声がオンなら、文が閉じるたびに合成を始める(全文を待たずに話し始める)
-        utter = self._speech.begin(session_id, mood) if self._speech else None
-        # 感情タグを抜き、文ごとに表情を決める(expression.py)
-        expr = TurnExpression()
-        shown_emotion = "neutral"
-
-        async def emit(clean: str, sentences: list[tuple[str, str]]) -> None:
-            nonlocal shown_emotion, first_token_ms
-            if clean and first_token_ms is None:
-                # 最初の文字が画面に出るまでの時間。体感の速さに一番効く数字
-                first_token_ms = int((time.monotonic() - t0) * 1000)
-            if clean:
-                parts.append(clean)
-                await self._hub.publish({"type": "token", "session_id": session_id, "delta": clean})
-            for text, guessed in sentences:
-                # 推測が「ふつう」の文だけ、強い気持ちの顔へ寄せる(タグや推測が出た文はそのまま)
-                emotion = bias if guessed == "neutral" and bias else guessed
-                if emotion != shown_emotion:
-                    shown_emotion = emotion
-                    await self._hub.publish(
-                        {"type": "emotion", "session_id": session_id, "emotion": emotion}
-                    )
-                if utter:
-                    utter.say(text, emotion)
-
         try:
             async for delta in self._llm.stream_chat(messages, model=pack.model if pack else None):
-                await emit(*expr.feed(delta))
+                await reply.emit(*reply.expr.feed(delta))
         except LLMUnavailableError as e:
             # オフライン応答などの案内文は通知として見せ、履歴には残さない
             error = str(e)
@@ -255,47 +342,10 @@ class ChatService:
 
         finally:
             # 閉じずに終わった最後の文も表示・読み上げる
-            await emit(*expr.flush())
+            await reply.emit(*reply.expr.flush())
             if utter:
                 utter.finish()  # 残りの文を読み、ターンの終わり(audio_done)を知らせる
-
-        # 保存するのはモデルが実際に生成した文だけ(途中で切れた場合はそこまで)。
-        # 何も生成されなかったターンは assistant 発言を作らない
-        full = "".join(parts)
-        mid = (
-            self._store.add_message(
-                session_id, "assistant", full, model=model, character_id=character_id
-            )
-            if full
-            else None
-        )
-        if self._affect and mid and expr.tags:
-            # エヴァが自分で書いた感情タグを、弱い気持ちとして残す(自己申告なので弱く)
-            with contextlib.suppress(Exception):
-                self._affect.on_reply(character_id, expr.tags, mid)
-        # 返答できなかったターンも、失敗の記録として観測ログには残す
-        self._log_turn(
-            session_id=session_id,
-            message_id=mid,
-            character_id=character_id,
-            model=model,
-            persona=persona,
-            recalled=recalled,
-            query_message_id=query_id,
-            messages=messages,
-            started_at=started_at,
-            first_token_ms=first_token_ms,
-            total_ms=int((time.monotonic() - t0) * 1000),
-            error=error,
-            affect=affect_log,
-        )
-        if mid is None:
-            return
-        await self._hub.publish(
-            {"type": "message_done", "session_id": session_id, "message_id": mid}
-        )
-        if self._mood:
-            self._mood.kick()  # 返事で気持ちが動いた分を、待機中の顔に反映する
+        return error
 
     async def _with_memory(
         self,
