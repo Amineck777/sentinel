@@ -805,3 +805,194 @@
 .mem-timeline__label {
   font-size: 13px;
 }
+
+/* --- 気持ち(疑似感情 PR6) --- */
+.mem-btn {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 9px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.mem-btn:hover {
+  border-color: var(--dim);
+}
+.aff-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+.aff-notice {
+  color: var(--cyan);
+}
+.aff-sparks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.aff-spark {
+  margin: 0;
+  padding: 8px 10px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+}
+.aff-spark figcaption {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+.aff-spark__value {
+  font-family: var(--mono);
+}
+.aff-spark svg {
+  display: block;
+  width: 100%;
+  height: 56px;
+  cursor: crosshair;
+}
+.aff-spark__line {
+  fill: none;
+  stroke: var(--cyan);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.aff-spark__base {
+  stroke: var(--dim);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.aff-spark__cross {
+  stroke: var(--text);
+  stroke-width: 1;
+  opacity: 0.5;
+}
+.aff-spark__axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+}
+.aff-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 120px;
+}
+.aff-meter i {
+  display: inline-block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--cyan);
+  max-width: 80px;
+}
+.aff-meter span {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--dim);
+}
+.aff-bands {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+.aff-band {
+  display: grid;
+  grid-template-columns: 110px 160px auto;
+  align-items: center;
+  color: var(--dim);
+}
+.aff-band--on {
+  color: var(--text);
+}
+.aff-band .aff-meter i {
+  max-width: 120px;
+}
+.aff-tag {
+  font-size: 11px;
+  color: var(--cyan);
+}
+.aff-memo summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--dim);
+  margin-top: 8px;
+}
+.aff-memo pre {
+  white-space: pre-wrap;
+  font-size: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+.aff-rel svg {
+  display: block;
+  width: 100%;
+  max-width: 720px;
+  height: auto;
+}
+.aff-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+.aff-legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 5px;
+  vertical-align: -1px;
+}
+.aff-grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.aff-axis,
+.aff-label {
+  fill: var(--dim);
+  font-size: 10px;
+}
+.aff-label {
+  fill: var(--text);
+  font-size: 11px;
+}
+.aff-rel__line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.aff-rel__mark {
+  fill: var(--dim);
+  stroke: var(--bg);
+  stroke-width: 2;
+  cursor: help;
+}
+.aff-rel__mark--milestone {
+  fill: #f4f1ff;
+}
+.aff-rel__hover {
+  font-size: 12px;
+  min-height: 1.4em;
+}
+.aff-row--undone td,
+.aff-row--reset td {
+  color: var(--dim);
+  text-decoration: line-through;
+}
+.aff-row--undone td:last-child,
+.aff-row--reset td:last-child {
+  text-decoration: none;
+}
+.aff-history td:first-child {
+  white-space: nowrap;
+}

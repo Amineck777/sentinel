@@ -11,6 +11,7 @@ import {
   INFERRED_COLOR,
   KIND_COLOR,
   KIND_NAME,
+  MILESTONE_COLOR,
   NO_TOPIC_COLOR,
   RELATION_COLOR,
   RELATION_NAME,
@@ -253,7 +254,12 @@ export function GraphView(props: {
             v.topicColors && status === "active"
               ? ((attrs.topic && v.topicColors.get(attrs.topic)) ?? NO_TOPIC_COLOR)
               : v.period
-                ? nodeColor({ kind: attrs.kind, status, origin: attrs.origin as Origin })
+                ? nodeColor({
+                    kind: attrs.kind,
+                    status,
+                    origin: attrs.origin as Origin,
+                    episode_kind: attrs.episodeKind,
+                  })
                 : attrs.color;
           return {
             ...attrs,
@@ -481,6 +487,10 @@ export function GraphView(props: {
             {name}
           </label>
         ))}
+        <span className="mem-legend mem-dim">
+          <i className="mem-dot" style={{ background: MILESTONE_COLOR }} />
+          関係の節目
+        </span>
         <span className="mem-legend mem-dim">
           <i className="mem-dot" style={{ background: INFERRED_COLOR }} />
           推測

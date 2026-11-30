@@ -3,6 +3,7 @@ import "./settings.css";
 import type { Health } from "../chat/types";
 import { VoiceSection } from "../voice/VoiceSection";
 import type { Voice } from "../voice/useVoice";
+import { AffectResetSection } from "./AffectResetSection";
 import { OutfitSection } from "./OutfitSection";
 import { getHotkey, isTauri, pickVrmFile, useShellSettings } from "./shellSettings";
 
@@ -180,6 +181,8 @@ export function SettingsPanel(props: {
         </section>
 
         <VoiceSection voice={voice} characterName={characterName} />
+
+        <AffectResetSection characterName={characterName} />
 
         <section>
           <h2>接続</h2>

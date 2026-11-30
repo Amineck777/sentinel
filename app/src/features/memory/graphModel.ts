@@ -2,7 +2,7 @@
  * 記憶のグラフの形と見た目(Sigma.js に渡す前の、描き方に関係ない部分)。
  *
  * - 点(ノード)の色 = 種類(事実・出来事・人物・組織・場所・概念・目標)。推測は琥珀色、
- *   忘れた・古い版は灰色
+ *   忘れた・古い版は灰色。関係の節目の出来事(疑似感情 PR4 で付く)は白く光らせる
  * - 点の大きさ = 重要度 + つながりの数
  * - 線(エッジ)の色 = 関係の種類。意味が近い線は、近いほど濃い
  * - AI が推測した関係(原因・発展など)は琥珀色。確かめる前は細く暗く、確かめると太く明るい
@@ -22,6 +22,7 @@ export type NodeAttrs = {
   status: string;
   origin: string;
   topic: string | null; // 話題のまとまり(段階5)
+  episodeKind: string | null; // 出来事の種類(milestone = 関係の節目)
   highlighted?: boolean; // つかんで動かしている点
 };
 export type EdgeAttrs = { size: number; color: string; type: string; relation: string };
@@ -37,6 +38,8 @@ export const KIND_COLOR: Record<string, string> = {
   goal: "#fff176",
 };
 export const INFERRED_COLOR = "#d9a03f";
+/** 関係の節目の出来事(「初めて進路の相談をされた」など)。ふつうの出来事(紫)の中で目立つ白 */
+export const MILESTONE_COLOR = "#f4f1ff";
 
 /**
  * 話題のまとまりの色(段階5)。コアが話題ごとに番号(0〜11)を決め、前回と同じ話題は同じ番号のまま。
@@ -104,9 +107,12 @@ const DIRECTED = new Set([
   "depends_on",
 ]);
 
-export function nodeColor(n: Pick<GraphNode, "kind" | "status" | "origin">): string {
+export function nodeColor(
+  n: Pick<GraphNode, "kind" | "status" | "origin"> & { episode_kind?: string | null },
+): string {
   if (n.status !== "active") return INACTIVE_COLOR;
   if (n.origin === "inferred") return INFERRED_COLOR;
+  if (n.episode_kind === "milestone") return MILESTONE_COLOR;
   return KIND_COLOR[n.kind] ?? "#7c8b99";
 }
 
@@ -129,6 +135,7 @@ export function buildGraph(data: GraphData): Graph<NodeAttrs, EdgeAttrs> {
       status: node.status,
       origin: node.origin,
       topic: node.topic_id ?? null,
+      episodeKind: node.episode_kind ?? null,
     });
   });
   for (const e of data.edges) {

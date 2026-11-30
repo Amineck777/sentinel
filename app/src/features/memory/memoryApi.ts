@@ -356,6 +356,8 @@ export type GraphNode = {
   degree: number;
   aliases: string[];
   topic_id?: string | null; // 話題のまとまり(段階5)。まだ整理していなければ無い
+  // 出来事の種類(疑似感情 PR4)。milestone = 関係の節目。出来事以外は null
+  episode_kind?: string | null;
   // 期間で絞る画面用(段階6)。"YYYY-MM-DD"。終わりが null なら今も続いている
   period_from?: string | null;
   period_to?: string | null;
@@ -547,4 +549,76 @@ export const RUN_STATUS_LABEL: Record<OrganizeRun["status"], string> = {
   done: "済み",
   cancelled: "途中で止めた(話しかけられた)",
   failed: "失敗",
+};
+
+// --- 気持ち(疑似感情 PR6。core/sentinel_core/api/http/affect.py) ---
+/** 今の状態(GET /v1/affect)。値はどれも 0〜1(PAD だけ −1〜1) */
+export type AffectSnapshot = {
+  character_id: string;
+  at: string;
+  hormones: Record<string, { label: string; value: number; set_point: number }>;
+  feelings: {
+    kind: string;
+    label: string;
+    target: string | null;
+    intensity: number;
+    reasons: string[];
+  }[];
+  memo: string;
+  allostasis: { cortisol: number };
+  mood: {
+    waves: { bands: Record<string, number>; dominant: string; label: string; speed: number };
+    idle_minutes: number | null;
+  };
+};
+
+/** 判定1件の状態。undone = 取り消した(元に戻せる)、reset = 初期化した(戻せない) */
+export type JudgementStatus = "active" | "undone" | "reset";
+
+export type FeelingRow = {
+  id: string;
+  kind: string;
+  label: string;
+  at: string;
+  intensity: number; // 生まれたときの強さ
+  now: number; // 今の強さ(取り消した・初期化したものは 0)
+  target: string | null;
+  reason: string;
+  source: string; // rule:名前 / tag:タグ / extract / manual
+  status: JudgementStatus;
+  episode_id: string | null;
+};
+
+export type RelationRow = {
+  id: string;
+  at: string;
+  d_trust: number;
+  d_closeness: number;
+  trust: number; // 変化後の値
+  closeness: number;
+  reason: string;
+  source: string; // extract / rule:first_of_day / reset
+  milestone: string | null;
+  episode_id: string | null;
+  status: JudgementStatus;
+};
+
+/** 線と履歴(GET /v1/affect/history) */
+export type AffectHistory = {
+  character_id: string;
+  at: string;
+  curves: {
+    at: string[];
+    step_min: number;
+    hormones: Record<string, (number | null)[]>;
+    labels: Record<string, string>;
+    set_points: Record<string, number>;
+  };
+  feelings: FeelingRow[];
+  relationship: {
+    trust: number;
+    closeness: number;
+    init: { trust: number; closeness: number };
+    events: RelationRow[];
+  };
 };
