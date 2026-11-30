@@ -99,10 +99,33 @@ mypy の strict には `no_implicit_reexport` が入っている。`__init__.py`
 `_json_list` など `_` 始まりの名前も、各 Mixin のファイルが `base.py` から直接 import している。
 `__all__` に載せたのは外から使う名前だけ(`__init__.py` で `_json_list` は import しているが `__all__` には無い)。
 
-## 次にやること
+## 2本目: 長期記憶(LongTermStore)
 
-H2 の残りも同じ考え方で分ける予定。`memory/longterm.py`(`LongTermStore` 40 メソッド)、`emotion/engine.py`(`AffectEngine` 39 メソッド)。
-やったらこのノートに節を足す。
+`core/sentinel_core/memory/longterm.py`(1,296 行・40 メソッド)も、同じやり方で `longterm/` の 11 ファイルに分けた。
+graph と違う点が1つある。
+
+**Mixin がみな DB の接続(`_tx`・`_vec_tx`)を使う。** graph の Mixin は `self._path` しか使わないので、
+`_path: Path` と型だけ書けば足りた。長期記憶では接続の作り方(sqlite-vec を読み込めたかを覚えておく `_vec_ok` も含む)を
+各 Mixin が呼ぶので、`base.py` に土台のクラス `StoreBase`(`__init__`・`_tx`・`_vec_tx`)を置き、すべての Mixin をその子にした。
+
+```
+StoreBase(base.py)
+ ├ JobsMixin(jobs.py)        記憶にしていない発言、記憶づくりの記録、作り直し(reset_derived)
+ ├ SavingMixin(saving.py)    記憶づくりの結果を保存(出来事・事実・もの・訂正・キャラ自身の事実)
+ ├ ReadingMixin(reading.py)  一覧、プロンプト用の事実、関係をたどる(links)
+ ├ SemanticMixin(semantic.py)意味の検索、重複のまとめ、意味が近い線
+ ├ InferenceMixin(inference.py)関係の推測の候補、整理係の候補探し(close_pairs)
+ └ KeywordsMixin(keywords.py)キーワード検索
+LongTermStore(__init__.py) = 上の6つを並べただけ
+```
+
+全員の親が同じ `StoreBase` なので、ひし形の継承(親が共通の Mixin を何本も並べる)になるが、Python の MRO は
+共通の親を一番最後に1回だけ置くので問題ない。メソッドを呼び合うのは同じ Mixin の中だけ(`link_similar` → `search_vector` など)にした。
+
+クラスの外の道具は、形(`models.py`)・ベクトルと距離(`vectors.py`)・文の扱い(`text.py`)に分けた。
+ファイル名を `keyword.py`・`types.py` にしなかったのは、Python の標準ライブラリに同じ名前があり、読む人が迷うため。
+
+結果: arch_health の「大きすぎるクラス」2 → 1、「大きすぎるファイル」5 → 4。残りは `emotion/engine.py`(`AffectEngine`)。
 
 ## 確認問題
 
@@ -111,3 +134,4 @@ H2 の残りも同じ考え方で分ける予定。`memory/longterm.py`(`LongTer
 3. `aliases_of` を `links.py` ではなく `base.py` に置いたのはなぜか。
 4. `MemoryGraph` の親の並びで `ProposalsMixin` を `HistoryMixin` より前にする理由と、逆にしたときのエラーは何か。
 5. `__all__` を書かないと、mypy strict でどんなことが起きるか。
+6. 長期記憶の Mixin が、graph のように `_path: Path` と書くだけでは足りず、`StoreBase` を親にしたのはなぜか。

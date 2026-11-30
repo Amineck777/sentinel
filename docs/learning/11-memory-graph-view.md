@@ -30,7 +30,7 @@ Sigma.js(WebGL)で描き、ForceAtlas2(力学の配置)で関係の近いもの�
 
 - 書き込みは全部グラフの係(`core/sentinel_core/memory/graph/links.py` の `link_precedes` / `link_mentions`)を通るので、
   線も「変更の記録」に入り、記憶づくりを取り消すと線も消える
-- 意味が近い線は `longterm.py` の `link_similar`。埋め込みの距離が `similar_max_distance`(0.4)以下の
+- 意味が近い線は `memory/longterm/semantic.py` の `link_similar`。埋め込みの距離が `similar_max_distance`(0.4)以下の
   近い順 `similar_max_links`(3)本まで。すでに何かの線がある組には張らない(線が二重にならない)
 - 1回つないだ記憶には `mem_nodes.linked_model` に埋め込みモデル名を入れる(DB の版8)。
   モデルを替えると、新しいモデルでつなぎ直す
