@@ -3,7 +3,7 @@
  * 帯(月ごと・年ごとの区切り)を作り、選んだ期間に「本当だった」記憶だけを残す。
  *
  * コアが点ごとに period_from / period_to("YYYY-MM-DD")と on_timeline を渡す
- * (memory/graph.py の _period)。ここでは日付の文字列をそのまま比べる
+ * (memory/graph/dates.py の _period)。ここでは日付の文字列をそのまま比べる
  * ("YYYY-MM-DD" は文字の順 = 日付の順なので、Date にしなくてよい)。
  */
 

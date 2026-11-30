@@ -1,6 +1,6 @@
 """記憶の窓(一覧・編集・忘れる・完全に削除・元に戻す・不具合の記録)の API。
 
-記憶のグラフ化 設計書 v0.1 の段階1。書き込みはすべて memory/graph.py(グラフの係)を通す。
+記憶のグラフ化 設計書 v0.1 の段階1。書き込みはすべて memory/graph/(グラフの係)を通す。
 - GET    /v1/memory/items?type=fact|episode|entity&status=active|archived|forgotten|superseded|all
   (entity = 人物・組織・場所・概念・目標。段階3)
 - GET    /v1/memory/items/{type}/{id}            詳細(中身・つながり・変更の記録・移り変わり)
