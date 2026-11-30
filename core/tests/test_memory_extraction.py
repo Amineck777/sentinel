@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 
 from sentinel_core.api.app import create_app
 from sentinel_core.character.registry import CharacterRegistry
+from sentinel_core.db import Store
 from sentinel_core.llm.client import LLMUnavailableError
 from sentinel_core.llm.openai_compat import OpenAICompatClient
 from sentinel_core.memory.extractor import ExtractionError, build_messages, parse
@@ -33,7 +34,6 @@ from sentinel_core.memory.longterm import (
     query_terms,
 )
 from sentinel_core.memory.scheduler import MemoryScheduler
-from sentinel_core.memory.store import Store
 from sentinel_core.settings import Settings
 
 TOKEN = "test-token"

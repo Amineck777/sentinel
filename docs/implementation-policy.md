@@ -65,7 +65,7 @@ dev モードではstdin監視を無効化する(ターミナルのstdinで誤�
 | 会話ターンの生成(記憶・感情・声を束ねる) | ✅ | `agent/service.py`, `agent/prompts.py` | 0102(予定) |
 | LLM クライアント(OpenAI 互換・Ollama。未接続なら通知だけ出して保存しない) | ✅ | `llm/client.py`(抽象), `llm/openai_compat.py` | — |
 | Character Pack(ロード・口調・切替・Pack ごとのモデル) | ✅ | `character/` | 0111, 0112 |
-| DB(版管理・移行前の自動複製。アプリ全体の表をここで定義) | ✅ | `memory/store.py` | 0105 |
+| DB(版管理・移行前の自動複製。アプリ全体の表をここで定義) | ✅ | `db/store.py`・`db/migrations.py` | 0105 |
 | 会話の記憶 v1(出来事・事実・固定枠・ハイブリッド検索) | ✅ 2026-11-29 | `memory/extractor.py`, `longterm/`, `recall.py`, `scheduler.py`, `embedder.py` | 0116 |
 | 記憶のグラフ(もの・推測・整理係・話題・時間)と記憶の窓 | ✅ 2026-11-30 | `memory/graph/`, `inferrer.py`, `organizer.py`, `topics.py`, `api/http/memory_window.py`, `app/src/features/memory/` | 0117 |
 | 疑似感情・関係性 | ✅ 2026-11-30 | `emotion/`, `api/http/affect.py`, 記憶の窓の「気持ち」 | 0107, 0118 |
@@ -195,7 +195,7 @@ tsc+viteビルド成功。**未検証:** Rust/Tauri部分のコンパイル(要�
 
 | # | 内容 | 実装 |
 |---|---|---|
-| B8 | DB の版管理がなかった | `memory/store.py` の `MIGRATIONS` に版ごとの SQL を並べ、`PRAGMA user_version` に適用済みの版を記録する。**版を上げるときは末尾に追加するだけで、既存の項目は書き換えない。** 中身のある DB を移行する前に `sentinel.db.bak-v{旧版}` へ複製する。版ごとに1トランザクションで、失敗した版は丸ごと取り消す。アプリより新しい版の DB は開かずに止める(`SchemaTooNewError`) |
+| B8 | DB の版管理がなかった | `db/migrations.py`(2026-11-30 の M4 までは `memory/store.py`)の `MIGRATIONS` に版ごとの SQL を並べ、`PRAGMA user_version` に適用済みの版を記録する。**版を上げるときは末尾に追加するだけで、既存の項目は書き換えない。** 中身のある DB を移行する前に `sentinel.db.bak-v{旧版}` へ複製する。版ごとに1トランザクションで、失敗した版は丸ごと取り消す。アプリより新しい版の DB は開かずに止める(`SchemaTooNewError`) |
 | — | オフライン応答・エラー文が AI の発言として保存され、次のターンで LLM に渡っていた | LLM クライアントは推論サーバーが使えないとき `LLMUnavailableError` を送出し、`ChatService` が `notice`(warn)で表示する。保存するのはモデルが実際に生成した文だけ。途中で切れたらそこまでを保存し、何も生成されなければ assistant 発言を作らない |
 | B6 | `config/config.default.yaml` が読まれず、既定値が `settings.py` と二重管理だった | 正は `settings.py` の `DEFAULTS`(sidecar 単体で動くよう外部ファイルに頼らない)。yaml は読むための写しとし、`tests/test_settings.py` で一致を検査する |
 | B7 | 設定の `character.active` が起動時に反映されず、選んだキャラも再起動で汎用モードに戻った | 起動時のキャラは「前回選んだもの(DB の `kv`)> 設定の `character.active` > 汎用モード」。選び直すと `kv` に保存する。Pack が一時的に無いときは汎用モードで動くが、選択は消さない |

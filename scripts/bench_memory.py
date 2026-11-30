@@ -37,6 +37,7 @@ from typing import Any, TypeVar
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "core"))
 
 from sentinel_core.character.registry import CharacterRegistry  # noqa: E402
+from sentinel_core.db import Store  # noqa: E402
 from sentinel_core.memory import topics  # noqa: E402
 from sentinel_core.memory.graph import MemoryGraph, connect  # noqa: E402
 from sentinel_core.memory.longterm import (  # noqa: E402
@@ -49,7 +50,6 @@ from sentinel_core.memory.longterm import (  # noqa: E402
 from sentinel_core.memory.organizer import Organizer  # noqa: E402
 from sentinel_core.memory.recall import Recaller  # noqa: E402
 from sentinel_core.memory.scheduler import MemoryScheduler  # noqa: E402
-from sentinel_core.memory.store import Store  # noqa: E402
 
 T = TypeVar("T")
 

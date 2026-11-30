@@ -8,9 +8,9 @@ import sqlite3
 import unicodedata
 from collections.abc import Sequence
 
+from sentinel_core.db import now_iso
 from sentinel_core.memory.graph.base import _ENTITY_IN, Batch, aliases_of, new_id
 from sentinel_core.memory.graph.revisions import tracked
-from sentinel_core.memory.store import now_iso
 
 
 def add_edge(

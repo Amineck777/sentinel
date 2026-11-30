@@ -31,11 +31,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any
 
-from sentinel_core.memory.budget import estimate_tokens
 from sentinel_core.memory.embedder import Embedder, EmbedError
 from sentinel_core.memory.graph import ENTITY_KINDS
 from sentinel_core.memory.inferrer import KIND_NAME
 from sentinel_core.memory.longterm import Link, LongTermStore
+from sentinel_core.token_budget import estimate_tokens
 
 log = logging.getLogger("sentinel.memory")
 

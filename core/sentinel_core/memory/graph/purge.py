@@ -8,6 +8,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+from sentinel_core.db import now_iso
 from sentinel_core.memory.graph.base import (
     _ENTITY_IN,
     TABLES,
@@ -19,7 +20,6 @@ from sentinel_core.memory.graph.base import (
     new_id,
 )
 from sentinel_core.memory.graph.revisions import snapshot
-from sentinel_core.memory.store import now_iso
 
 
 class PurgeMixin:

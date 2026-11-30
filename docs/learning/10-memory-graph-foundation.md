@@ -30,7 +30,7 @@
 履歴層   mem_revisions(変更の記録) / mem_deletions(削除の印)
 ```
 
-DB の版7(`core/sentinel_core/memory/store.py` の `_V7`)で表を足し、今ある事実・出来事から
+DB の版7(`core/sentinel_core/db/migrations.py` の `_V7`)で表を足し、今ある事実・出来事から
 ノードを作り、置き換えの記録(`superseded_by`)を `supersedes` の線にした。
 版を上げる前に `sentinel.db.bak-v6` が自動で作られる(版3からの決まり)。
 

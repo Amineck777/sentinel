@@ -16,6 +16,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from sentinel_core.api.app import create_app
+from sentinel_core.db import Store
 from sentinel_core.memory.extractor import build_messages, parse
 from sentinel_core.memory.graph import ConflictError, MemoryGraph, name_keys
 from sentinel_core.memory.longterm import (
@@ -26,7 +27,6 @@ from sentinel_core.memory.longterm import (
     NewFact,
     PendingMessage,
 )
-from sentinel_core.memory.store import Store
 from sentinel_core.settings import Settings
 
 TOKEN = "test-token"

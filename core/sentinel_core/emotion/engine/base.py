@@ -16,7 +16,7 @@ from sentinel_core.emotion.body import BodyParams
 log = logging.getLogger("sentinel.affect")
 
 
-# DB に入れる時刻の形(memory/store.py の now_iso と同じ。UTC・秒精度)
+# DB に入れる時刻の形(db/store.py の now_iso と同じ。UTC・秒精度)
 _TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 

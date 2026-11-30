@@ -11,7 +11,7 @@
 
 **背景:** 10年使えば、テーブルの形は何度も変わります。版の記録がないと「この DB に何が適用済みか」が分からず、移行で記録を壊します。
 
-**しくみ:**(`core/sentinel_core/memory/store.py`)
+**しくみ:**(`core/sentinel_core/db/store.py`・`db/migrations.py`。2026-11-30 の M4 までは `memory/store.py`)
 
 - SQLite には `PRAGMA user_version` という、自由に使える整数が1つある。ここに「適用済みの版」を入れる
 - `MIGRATIONS = [版1のSQL, 版2のSQL, ...]`。**新しい版は末尾に足すだけ。既存の項目は書き換えない**(書き換えると、すでに適用済みの DB と食い違う)

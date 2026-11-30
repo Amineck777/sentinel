@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import sqlite3
 
+from sentinel_core.db import now_iso
 from sentinel_core.emotion import judge
 from sentinel_core.memory import graph
 from sentinel_core.memory.longterm.base import StoreBase, _new_id
@@ -19,7 +20,6 @@ from sentinel_core.memory.longterm.models import (
     PendingMessage,
 )
 from sentinel_core.memory.longterm.text import is_similar
-from sentinel_core.memory.store import now_iso
 
 
 class SavingMixin(StoreBase):

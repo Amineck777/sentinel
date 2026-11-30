@@ -33,11 +33,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from sentinel_core.db import now_iso
 from sentinel_core.llm.client import LLMClient, LLMUnavailableError
 from sentinel_core.memory import graph, topics
 from sentinel_core.memory.inferrer import KIND_NAME
 from sentinel_core.memory.longterm import LongTermStore
-from sentinel_core.memory.store import now_iso
 
 log = logging.getLogger("sentinel.memory")
 

@@ -9,11 +9,11 @@ from typing import Any
 
 import pytest
 
+from sentinel_core.db import Store
 from sentinel_core.emotion import body, waves
 from sentinel_core.emotion.engine import AffectEngine
 from sentinel_core.emotion.ticker import MoodTicker
 from sentinel_core.events import EventHub
-from sentinel_core.memory.store import Store
 from sentinel_core.tts.service import pick_speaker
 
 JST = timezone(timedelta(hours=9))

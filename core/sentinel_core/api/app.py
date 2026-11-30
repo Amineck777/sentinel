@@ -20,6 +20,7 @@ from sentinel_core.api.http import affect, characters, chat, memory, memory_wind
 from sentinel_core.api.ws import stream
 from sentinel_core.auth import TOKEN_HEADER, make_http_guard
 from sentinel_core.character.registry import CharacterRegistry
+from sentinel_core.db import Store
 from sentinel_core.emotion.engine import AffectEngine, params_resolver
 from sentinel_core.emotion.ticker import MoodTicker
 from sentinel_core.events import EventHub
@@ -31,7 +32,6 @@ from sentinel_core.memory.longterm import LongTermStore
 from sentinel_core.memory.organizer import Organizer
 from sentinel_core.memory.recall import Recaller
 from sentinel_core.memory.scheduler import MemoryScheduler
-from sentinel_core.memory.store import Store
 from sentinel_core.settings import Settings
 from sentinel_core.tts.base import TTSEngine
 from sentinel_core.tts.factory import make_engine

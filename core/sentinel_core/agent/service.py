@@ -20,15 +20,15 @@ from typing import Any
 from sentinel_core.agent.prompts import PROMPT_VERSION, build_system, persona_hash
 from sentinel_core.character.pack import CharacterPack
 from sentinel_core.character.registry import CharacterRegistry
+from sentinel_core.db import Store, now_iso
 from sentinel_core.emotion.engine import AffectEngine
 from sentinel_core.emotion.ticker import MoodTicker
 from sentinel_core.events import EventHub
 from sentinel_core.expression import TurnExpression
 from sentinel_core.llm.client import LLMClient, LLMUnavailableError
-from sentinel_core.memory.budget import estimate_message_tokens
 from sentinel_core.memory.recall import Recaller, RecallResult
 from sentinel_core.memory.scheduler import MemoryScheduler
-from sentinel_core.memory.store import Store, now_iso
+from sentinel_core.token_budget import estimate_message_tokens
 from sentinel_core.tts.service import SpeechService, Utterance
 
 log = logging.getLogger("sentinel.chat")
@@ -305,7 +305,7 @@ class ChatService:
         messages: list[dict[str, str]] = []
         # 人格の文(None なら system を送らない)。決め方は prompts.build_system
         persona = build_system(pack, self._characters.active_fragment())
-        # 短期記憶: 直近の会話を、トークン数の上限まで新しい順に(memory/store.py)
+        # 短期記憶: 直近の会話を、トークン数の上限まで新しい順に(db/store.py)
         history = self._store.recent_history_rows(session_id, self._short_term_tokens)
         # 長期記憶: 今の一言に合う記憶を思い出し、人格の文の後ろに足す(ADR 0116 論点4)
         system, recalled, query_id = await self._with_memory(

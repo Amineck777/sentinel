@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from sentinel_core.memory import store as store_mod
-from sentinel_core.memory.store import MIGRATIONS, SCHEMA_VERSION, SchemaTooNewError, Store
+from sentinel_core.db import MIGRATIONS, SCHEMA_VERSION, SchemaTooNewError, Store
+from sentinel_core.db import migrations as migrations_mod
 
 
 def test_history_preserves_insertion_order(tmp_path: Path):
@@ -95,8 +95,8 @@ def test_failed_migration_keeps_previous_version(tmp_path: Path, monkeypatch):
     db = tmp_path / "t.db"
     Store(db)
     broken = [*MIGRATIONS, "CREATE TABLE ok_part (x INTEGER); THIS IS NOT SQL"]
-    monkeypatch.setattr(store_mod, "MIGRATIONS", broken)
-    monkeypatch.setattr(store_mod, "SCHEMA_VERSION", len(broken))
+    monkeypatch.setattr(migrations_mod, "MIGRATIONS", broken)
+    monkeypatch.setattr(migrations_mod, "SCHEMA_VERSION", len(broken))
 
     with pytest.raises(sqlite3.OperationalError):
         Store(db)
