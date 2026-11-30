@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod avatar;
+mod outfit;
 mod settings;
 mod sidecar;
 
@@ -117,6 +118,7 @@ fn main() {
         .manage(sidecar::CoreState::default())
         .manage(settings::SettingsState::default())
         .manage(HotkeyState::default())
+        .manage(outfit::PartsState::default())
         .invoke_handler(tauri::generate_handler![
             sidecar::get_core_info,
             settings::get_settings,
@@ -124,6 +126,8 @@ fn main() {
             settings::read_avatar_model,
             avatar::avatar_cursor,
             avatar::show_chat,
+            outfit::report_avatar_parts,
+            outfit::get_avatar_parts,
             get_hotkey,
             open_memory,
         ])

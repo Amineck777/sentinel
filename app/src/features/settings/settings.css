@@ -145,3 +145,25 @@
 .settings__field input[type="range"] {
   width: 100%;
 }
+/* 衣装の部位の一覧。部位の多いモデル(30 以上もある)でも画面が伸びすぎないよう、枠の中で送る */
+.settings__parts {
+  list-style: none;
+  margin: 4px 0 6px;
+  padding: 0 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.settings__parts .settings__row {
+  gap: 8px;
+  padding: 4px 0;
+}
+/* マテリアル名は長いことがあるので 1 行で切る(全体は title で見られる) */
+.settings__part-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}

@@ -6,6 +6,7 @@
 //! - 変更したら全窓へ `settings://changed` を送り、アバター窓はそれを見てモデルを読み直す
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
@@ -36,6 +37,10 @@ pub struct ShellSettings {
     pub avatar_sleep_minutes: u32,
     /// ホットキーでチャットを開くとき、アバターの横に出すか
     pub chat_beside_avatar: bool,
+    /// 衣装: モデルごとに「隠している部位(マテリアル名)」の一覧(outfit.rs)。
+    /// キーはモデルファイルのパス(avatar_model_path と同じ文字列)。モデルを切り替えても
+    /// それぞれの着こなしが残り、戻したときに再現できるよう、モデルごとに分けて持つ
+    pub avatar_hidden_parts: BTreeMap<String, Vec<String>>,
 }
 
 impl Default for ShellSettings {
@@ -51,6 +56,7 @@ impl Default for ShellSettings {
             avatar_emotion_strength: 0.45,
             avatar_sleep_minutes: 10,
             chat_beside_avatar: true,
+            avatar_hidden_parts: BTreeMap::new(),
         }
     }
 }
@@ -141,6 +147,10 @@ pub fn update_settings(
     settings.avatar_emotion_strength = settings.avatar_emotion_strength.clamp(0.0, 1.0);
     settings.avatar_bubble_seconds = settings.avatar_bubble_seconds.clamp(1, 60);
     settings.avatar_sleep_minutes = settings.avatar_sleep_minutes.min(240);
+    // 何も隠していないモデルの項目は消して、設定ファイルを小さく保つ
+    settings
+        .avatar_hidden_parts
+        .retain(|_, parts| !parts.is_empty());
     replace(&app, settings)
 }
 

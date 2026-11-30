@@ -29,6 +29,23 @@ export interface ModelInfo {
   author: string;
   specVersion: "0.x" | "1.0";
   expressions: string[];
+  /** 衣装の部位(マテリアル名)。モデルの中に出てくる順。輪郭線用の「(Outline)」はまとめてある */
+  parts: string[];
+}
+
+/**
+ * MToon の輪郭線用マテリアルに three-vrm が付ける名前の後ろ。
+ * VRM 0.x(と輪郭線のある 1.0)では、元のマテリアルとは別に「元の名前 (Outline)」ができるので、
+ * 部位としては元の名前にまとめ、表示/非表示も一緒に切り替える(片方だけ消すと線だけ浮いて見える)
+ */
+const OUTLINE_SUFFIX = " (Outline)";
+
+/** マテリアル名から部位の名前を決める。名前が無いものは「(名前なし)」にまとめる */
+function partNameOf(material: THREE.Material): string {
+  const name = material.name.endsWith(OUTLINE_SUFFIX)
+    ? material.name.slice(0, -OUTLINE_SUFFIX.length)
+    : material.name;
+  return name.trim() === "" ? "(名前なし)" : name;
 }
 
 /** 状態ごとの描画の頻度(fps)。待機中や居眠り中は GPU を休ませる(8GB の VRAM で LLM と同居するため) */
@@ -64,6 +81,8 @@ export class AvatarStage {
   private lastTime = performance.now();
   private readonly resizeObserver: ResizeObserver;
   private vrm: VRM | null = null;
+  /** 部位の名前 → その名前のマテリアル(同じ名前が複数のメッシュ・輪郭線にあるので配列) */
+  private readonly parts = new Map<string, THREE.Material[]>();
   private frame = 0;
   private elapsed = 0;
 
@@ -162,6 +181,7 @@ export class AvatarStage {
     if (vrm.lookAt) vrm.lookAt.target = this.gaze;
     this.current.clear();
     this.frameModel(vrm);
+    this.collectParts(vrm);
 
     const meta = vrm.meta;
     const is0 = meta.metaVersion === "0";
@@ -170,7 +190,40 @@ export class AvatarStage {
       author: (is0 ? meta.author : meta.authors?.join(", ")) ?? "(不明)",
       specVersion: is0 ? "0.x" : "1.0",
       expressions: vrm.expressionManager?.expressions.map((e) => e.expressionName) ?? [],
+      parts: [...this.parts.keys()],
     };
+  }
+
+  /**
+   * 衣装の部位ごとの表示/非表示。names に入っている部位だけ隠し、それ以外は表示に戻す。
+   * マテリアルの visible を切り替えるだけなので、形や重さは変わらず、すぐ戻せる
+   * (three.js は visible=false のマテリアルを描画の対象から外す。1つのメッシュが
+   *  複数のマテリアルを持っていても、その部分だけが消える)。
+   * モデルに無い名前は無視する(別のモデル用の設定が混ざっていても困らない)
+   */
+  setHiddenParts(names: Iterable<string>): void {
+    const hidden = new Set(names);
+    for (const [name, materials] of this.parts) {
+      const visible = !hidden.has(name);
+      for (const m of materials) m.visible = visible;
+    }
+  }
+
+  /** 読み込んだモデルのマテリアルを部位の名前ごとに集める */
+  private collectParts(vrm: VRM): void {
+    this.parts.clear();
+    vrm.scene.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      // 1つのメッシュが複数のマテリアルを持つことがある(輪郭線もここに足されている)
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of materials) {
+        const name = partNameOf(m);
+        const list = this.parts.get(name);
+        if (!list) this.parts.set(name, [m]);
+        else if (!list.includes(m)) list.push(m);
+      }
+    });
   }
 
   setEmotion(emotion: Emotion, weight = 1): void {

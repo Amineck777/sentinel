@@ -22,6 +22,8 @@ export type ShellSettings = {
   avatarSleepMinutes: number;
   /** ホットキーでチャットを開くとき、アバターの横に出す */
   chatBesideAvatar: boolean;
+  /** 衣装: モデルのパスごとに、隠している部位(マテリアル名)。何も隠していないモデルは載らない */
+  avatarHiddenParts: Record<string, string[]>;
 };
 
 /** Rust 側(src-tauri/src/settings.rs)の既定値と同じ。ブラウザ開発ではこれで動く */
@@ -36,7 +38,14 @@ export const DEFAULT_SHELL_SETTINGS: ShellSettings = {
   avatarEmotionStrength: 0.45,
   avatarSleepMinutes: 10,
   chatBesideAvatar: true,
+  avatarHiddenParts: {},
 };
+
+/** そのモデルで隠している部位。設定に無ければ空(=全部表示) */
+export function hiddenPartsOf(settings: ShellSettings, modelPath: string | null): string[] {
+  if (!modelPath) return [];
+  return settings.avatarHiddenParts[modelPath] ?? [];
+}
 
 export const isTauri = () => "__TAURI_INTERNALS__" in window;
 
@@ -60,6 +69,27 @@ export async function onSettingsChanged(cb: (s: ShellSettings) => void): Promise
 export async function readAvatarModel(): Promise<ArrayBuffer> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<ArrayBuffer>("read_avatar_model");
+}
+
+/** いまアバター窓が表示しているモデルの部位(src-tauri/src/outfit.rs) */
+export type AvatarParts = { modelPath: string; parts: string[] };
+
+/** アバター窓 → Rust: 読み込んだモデルの部位を知らせる */
+export async function reportAvatarParts(parts: AvatarParts): Promise<void> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("report_avatar_parts", { parts });
+}
+
+/** 設定画面 → Rust: 今わかっている部位の一覧(まだモデルを読んでいなければ null) */
+export async function getAvatarParts(): Promise<AvatarParts | null> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<AvatarParts | null>("get_avatar_parts");
+}
+
+/** 部位の一覧が届いたら呼ばれる(アバター窓がモデルを読み直したとき)。戻り値で購読をやめる */
+export async function onAvatarParts(cb: (p: AvatarParts) => void): Promise<() => void> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<AvatarParts>("avatar://parts", (e) => cb(e.payload));
 }
 
 /** 実際に登録できたホットキー(Alt+Space が他のアプリに取られていれば次の候補)。無ければ null */
