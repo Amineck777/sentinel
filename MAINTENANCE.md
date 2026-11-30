@@ -189,6 +189,29 @@ $r.debug.vector_hits | Format-Table text, distance
 Invoke-RestMethod -Uri "http://127.0.0.1:8765/v1/affect" -Headers $h | ConvertTo-Json -Depth 4
 ```
 
+### 脳波モード・アバター・声(PR3。`emotion/waves.py`・`emotion/ticker.py`)
+
+| 調整するもの | 場所 | 今の値 | 見直す目安 |
+|---|---|---|---|
+| 会話中らしさが薄れる速さ | `waves.TALK_HALF_MIN` | 5分で半分 | 話し終えてすぐ「待機」に戻りすぎ → 上げる |
+| 5つの帯の重み | `waves.compute` の `raw` | 目安 | 夜にうとうとしない → θ の係数(0.8)を上げる、または眠気(sleepy)の式を見直す |
+| 話す速さの幅 | `waves.SPEED_RANGE` | ±5% | 変化が分からない → 0.08 まで |
+| 気分を知らせる間隔 | 設定 `affect.mood_interval_seconds` | 60秒 | 0 で止める(休んでいる間の記憶の整理も止まる) |
+| 休んでいる間の整理を始めるまで | `ticker.REST_MIN_IDLE` | 10分 | 整理が会話の合間に走って重い → 上げる |
+| 待機中の顔の強さ | `feelings.idle_face` | 最大 0.5 | 待機中の顔が濃すぎる → 下げる |
+| 文の表情を気持ちへ寄せる強さ | `feelings.BIAS_MIN` | 0.3 | 何でも悲しげになる → 上げる |
+| 声のスタイル | Pack の `voice.emotion_styles` | 書いたときだけ | 下の「エヴァの Pack に書く例」 |
+
+エヴァの Pack(`persona_private\sentinel_pack\eva\character.yaml`)の `voice:` に書く例。書いたら `scripts/install_pack.py` で入れ直す。
+画面の「設定 → 声」でノーマル(122)を選んでいるときだけ切り替わる。
+
+```yaml
+  emotion_styles:
+    normal: 122
+    sorrow: 124
+    whisper: 125
+```
+
 `POST /v1/affect/feel`(`{"kind":"loneliness","strength":0.6}`)で気持ちを手で起こせる。ターンごとの記録は DB の `turn_logs.affect`(JSON)と `affect_feelings`
 
 ---

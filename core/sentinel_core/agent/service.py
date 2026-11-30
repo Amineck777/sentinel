@@ -19,6 +19,7 @@ from typing import Any
 from sentinel_core.agent.prompts import PROMPT_VERSION, build_system, persona_hash
 from sentinel_core.character.registry import CharacterRegistry
 from sentinel_core.emotion.engine import AffectEngine
+from sentinel_core.emotion.ticker import MoodTicker
 from sentinel_core.events import EventHub
 from sentinel_core.expression import TurnExpression
 from sentinel_core.llm.client import LLMClient, LLMUnavailableError
@@ -87,15 +88,20 @@ class ChatService:
         self._recall: Recaller | None = None
         # 疑似感情の係(emotion/engine.py。ADR 0118)。None なら持たない
         self._affect: AffectEngine | None = None
+        self._mood: MoodTicker | None = None
 
     def attach_memory(self, scheduler: MemoryScheduler, recaller: Recaller | None = None) -> None:
         """記憶づくりの予約係をつなぐ(予約係もこのクラスの「生成中か」を参照するので、後から渡す)。"""
         self._memory = scheduler
         self._recall = recaller
 
-    def attach_affect(self, engine: AffectEngine) -> None:
-        """疑似感情の係をつなぐ。マスターが話しかけるたびに「起きている」ことを知らせる。"""
+    def attach_affect(self, engine: AffectEngine, mood: MoodTicker | None = None) -> None:
+        """疑似感情の係をつなぐ。マスターが話しかけるたびに「起きている」ことを知らせる。
+
+        mood(気分の知らせ係)があれば、ターンの始まりと終わりにアバターへ気分を送り直す。
+        """
         self._affect = engine
+        self._mood = mood
 
     def is_generating(self) -> bool:
         """どこかのセッションで返答を生成中か。生成中は GPU を記憶づくりに使わせない。"""
@@ -118,6 +124,8 @@ class ChatService:
             # 話しかけられた = エヴァも起きている(睡眠圧を確定)。
             # あわせて、言葉と時刻から気持ちを生む(ありがとう→感謝、久しぶり→喜び など)
             self._affect.on_turn(self._characters.active_id, content, mid)
+        if self._mood:
+            self._mood.kick()  # 話しかけられた:うとうとしていたら起きる
         self._spawn(self._generate(sid))
         return sid, mid
 
@@ -135,6 +143,8 @@ class ChatService:
         if self._affect:
             # 起動時の挨拶。言葉は無いが、時刻と「前に会ってから」で気持ちが生まれる(久しぶり など)
             self._affect.on_turn(self._characters.active_id, None)
+        if self._mood:
+            self._mood.kick()
         self._spawn(self._generate(sid, cue=greeting_cue()))
         return sid
 
@@ -204,8 +214,11 @@ class ChatService:
         error: str | None = None
 
         parts: list[str] = []
+        # 今の気分(脳波モード・強い気持ち)。声のスタイルと速さ、表情の寄せ方に使う
+        mood = self._mood_now()
+        bias = mood.get("bias_face") if mood else None
         # 声がオンなら、文が閉じるたびに合成を始める(全文を待たずに話し始める)
-        utter = self._speech.begin(session_id) if self._speech else None
+        utter = self._speech.begin(session_id, mood) if self._speech else None
         # 感情タグを抜き、文ごとに表情を決める(expression.py)
         expr = TurnExpression()
         shown_emotion = "neutral"
@@ -218,7 +231,9 @@ class ChatService:
             if clean:
                 parts.append(clean)
                 await self._hub.publish({"type": "token", "session_id": session_id, "delta": clean})
-            for text, emotion in sentences:
+            for text, guessed in sentences:
+                # 推測が「ふつう」の文だけ、強い気持ちの顔へ寄せる(タグや推測が出た文はそのまま)
+                emotion = bias if guessed == "neutral" and bias else guessed
                 if emotion != shown_emotion:
                     shown_emotion = emotion
                     await self._hub.publish(
@@ -279,6 +294,8 @@ class ChatService:
         await self._hub.publish(
             {"type": "message_done", "session_id": session_id, "message_id": mid}
         )
+        if self._mood:
+            self._mood.kick()  # 返事で気持ちが動いた分を、待機中の顔に反映する
 
     async def _with_memory(
         self,
@@ -316,6 +333,15 @@ class ChatService:
         if result.block is None:
             return persona, None, query_id
         return persona + "\n\n" + result.block, result, query_id
+
+    def _mood_now(self) -> dict[str, Any] | None:
+        if self._affect is None:
+            return None
+        try:
+            return self._affect.mood(self._characters.active_id)
+        except Exception:
+            log.exception("気分を読めませんでした(ふつうの声と表情で返答します)")
+            return None
 
     def _with_affect(
         self, system: str | None, persona: str | None, pack: Any

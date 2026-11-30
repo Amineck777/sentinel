@@ -36,6 +36,9 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
         if (sessionRef.current && e.session_id !== sessionRef.current) return;
         director.audioArrived();
         player.enqueue(e);
+      } else if (e.type === "mood") {
+        // 気分はセッションに関係なく届く(待機中の顔・うとうと)
+        director.mood(e.avatar, e.idle_face, e.idle_face_strength);
       } else if (e.type === "emotion") {
         if (sessionRef.current && e.session_id !== sessionRef.current) return;
         director.emotion(e.emotion);

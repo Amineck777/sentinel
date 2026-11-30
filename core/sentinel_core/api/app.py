@@ -21,6 +21,7 @@ from sentinel_core.api.ws import stream
 from sentinel_core.auth import TOKEN_HEADER, make_http_guard
 from sentinel_core.character.registry import CharacterRegistry
 from sentinel_core.emotion.engine import AffectEngine, params_resolver
+from sentinel_core.emotion.ticker import MoodTicker
 from sentinel_core.events import EventHub
 from sentinel_core.llm.client import LLMClient
 from sentinel_core.llm.openai_compat import OpenAICompatClient
@@ -62,7 +63,9 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.memory.start()  # 少し待ってから、前回の記憶づくりの積み残しを処理する
+        app.state.mood.start()  # 1分ごとに気分(脳波モード)を画面へ知らせる
         yield
+        await app.state.mood.aclose()
         # 終了時: 残りの記憶づくりを時間を区切って試みる(間に合わなければ次の起動時に作る)
         await app.state.memory.aclose(
             flush_timeout=float(settings.data["memory"]["extract_on_exit_timeout_sec"])
@@ -225,7 +228,15 @@ def create_app(
         params_resolver(affect_of, affect_cfg),
         enabled=bool(affect_cfg["enabled"]),
     )
-    app.state.chat.attach_affect(app.state.affect)
+    # 気分の知らせ係。休んでいる(δ/θ)ときに記憶の整理も動かす(emotion/ticker.py)
+    app.state.mood = MoodTicker(
+        app.state.affect,
+        app.state.hub,
+        lambda: registry.active_id,
+        organizer=app.state.organizer,
+        interval_seconds=float(affect_cfg["mood_interval_seconds"]),
+    )
+    app.state.chat.attach_affect(app.state.affect, app.state.mood)
 
     guard = make_http_guard(token)
     app.include_router(system.router, prefix="/v1", dependencies=[Depends(guard)])

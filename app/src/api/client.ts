@@ -9,7 +9,7 @@
  * 本格実装ではここを openapi-typescript 生成型に置き換える(仕様 §5.1 generated/)。
  */
 
-import type { CoreEmotion } from "../features/avatar/cueChannel";
+import type { CoreEmotion, MoodState } from "../features/avatar/cueChannel";
 import type { AudioChunk } from "../features/voice/voicePlayer";
 
 export type CoreInfo = { baseUrl: string; token: string };
@@ -25,6 +25,17 @@ export type StreamEvent =
   | { type: "audio_done"; session_id: string; turn: number }
   // 文ごとの表情(アバター用)。変わったときだけ届く
   | { type: "emotion"; session_id: string; emotion: CoreEmotion }
+  // 疑似感情の気分(ADR 0118)。1分ごとと、ターンの始まり・終わりに届く。キャラなしでは届かない
+  | {
+      type: "mood";
+      character_id: string;
+      avatar: MoodState | null;
+      idle_face: CoreEmotion;
+      idle_face_strength: number;
+      whisper: boolean;
+      speed: number;
+      waves: { dominant: string; label: string; bands: Record<string, number> };
+    }
   | { type: "approval_required"; approval_id: string; risk: string; summary: string }; // Phase 2予約
 
 const isTauri = () => "__TAURI_INTERNALS__" in window;

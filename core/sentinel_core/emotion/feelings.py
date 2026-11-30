@@ -236,3 +236,35 @@ def pad_summary(
         a += ka * c.intensity * weight
         d += kd * c.intensity * weight
     return (_clamp(p, -1, 1), _clamp(a, -1, 1), _clamp(d, -1, 1))
+
+
+# 文ごとの表情の推測が「ふつう」のとき、一番強い気持ちの顔へ寄せる最小の強さ
+BIAS_MIN = 0.3
+
+
+def bias_face(now_feelings: Iterable[Current]) -> str | None:
+    """一番強い気持ちが BIAS_MIN 以上なら、その表情の名前(expression.py の EMOTIONS)。"""
+    top = next(iter(now_feelings), None)
+    if top is None or top.intensity < BIAS_MIN:
+        return None
+    face = KINDS[top.kind].face
+    return None if face == "neutral" else face
+
+
+def idle_face(
+    pad: tuple[float, float, float], now_feelings: Iterable[Current]
+) -> tuple[str, float]:
+    """待機中の顔(表情の名前, 強さ 0〜1)。強い気持ちがあればその顔、無ければ気分(PAD)から。
+
+    強さは控えめ(最大 0.5)。待機中にずっと満面の笑み・泣き顔だと不自然なため。
+    """
+    feelings = list(now_feelings)
+    face = bias_face(feelings)
+    if face is not None:
+        return face, min(0.5, feelings[0].intensity * 0.6)
+    p = pad[0]
+    if p >= 0.3:
+        return "fun", min(0.5, (p - 0.2) * 1.5)  # 穏やかに機嫌がよい(VRM の relaxed)
+    if p <= -0.15:
+        return "sorrow", min(0.5, (-p - 0.1) * 1.5)
+    return "neutral", 0.0

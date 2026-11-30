@@ -310,3 +310,37 @@ def test_preview_reports_unavailable_engine(make_client):
     c = make_client(FakeTTS(fail=True))
     r = c.post("/v1/voice/preview", headers=H, json={"text": "テスト"})
     assert r.status_code == 503 and "VOICEVOX" in r.json()["detail"]
+
+
+# --- 気分による声のスタイル(疑似感情 PR3、ADR 0118) ---
+
+
+def test_strong_loneliness_switches_to_sorrow_style(tmp_path: Path):
+    pack = tmp_path / "characters" / "eva"
+    (pack / "persona").mkdir(parents=True)
+    (pack / "character.yaml").write_text(
+        "schema_version: 1\nid: eva\ndisplay_name: エヴァ\n"
+        "voice:\n  speaker_id: 122\n  emotion_styles:\n    normal: 122\n    sorrow: 124\n",
+        encoding="utf-8",
+    )
+    (pack / "persona" / "persona.md").write_text("テスト人格。", encoding="utf-8")
+    (tmp_path / "config.yaml").write_text("character:\n  active: eva\n", encoding="utf-8")
+    tts = FakeTTS()
+    app = create_app(
+        settings=Settings.load(data_dir=tmp_path),
+        token=TOKEN,
+        dev=True,
+        llm=TwoSentenceLLM(),
+        tts=tts,
+    )
+    with TestClient(app) as c:
+        c.patch("/v1/voice", headers=H, json={"enabled": True})
+        # 強い寂しさ → 推測が「ふつう」の文は悲しげな顔に寄り、声も哀しみのスタイルになる
+        c.post("/v1/affect/feel", headers=H, json={"kind": "loneliness", "strength": 1.0})
+        with c.websocket_connect(f"/v1/stream?token={TOKEN}") as ws:
+            c.post("/v1/chat", headers=H, json={"content": "こんにちは"})
+            events = collect_until(ws, "audio_done")
+    chunks = [e for e in events if e["type"] == "audio_chunk"]
+    assert [ch["emotion"] for ch in chunks] == ["sorrow", "sorrow"]
+    assert {sp for _, sp in tts.spoken} == {124}
+    assert any(e["type"] == "mood" for e in events)  # 気分の知らせも届く

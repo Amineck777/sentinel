@@ -4,11 +4,22 @@
  *
  * 居眠りだけはここで決める: 待機のまま一定時間なにも起きなければ眠り、
  * 合図が来るかクリックされたら慌てて(驚いた顔で)起きる。深夜は早めに眠くなる。
+ *
+ * 疑似感情の気分(mood の合図、ADR 0118)も待機中の様子に使う:
+ * - うとうと(drowsy)・高揚(excited)・眠り(sleeping)は、待機中だけその状態にする
+ * - 待機中の顔は「ふつう」ではなく、気分の顔(寂しいときは少し悲しげ、など)に戻す
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { onLipsync } from "../voice/lipsyncChannel";
 import type { AvatarStage, Emotion } from "./avatarStage";
-import { onCue, sendHello, type AvatarState, type CoreEmotion } from "./cueChannel";
+import {
+  onCue,
+  sendHello,
+  type AvatarState,
+  type CoreEmotion,
+  type CueState,
+  type MoodState,
+} from "./cueChannel";
 import { fitText, fromTriples } from "./lipsync";
 
 export type BubbleView =
@@ -44,7 +55,16 @@ const NIGHT_SLEEP_MINUTES = 3;
 
 export function useAvatarBehavior(stage: () => AvatarStage | null, options: BehaviorOptions) {
   const { bubble: bubbleOn, sleepMinutes } = options;
-  const [base, setBase] = useState<Exclude<AvatarState, "sleeping">>("idle");
+  const [base, setBase] = useState<CueState>("idle");
+  // 疑似感情の気分(コアから。キャラなし・疑似感情オフなら届かず、ふつうの待機のまま)
+  const [moodState, setMoodState] = useState<MoodState | null>(null);
+  const idleFace = useRef<{ face: CoreEmotion; strength: number }>({
+    face: "neutral",
+    strength: 0,
+  });
+  const lastEmotionAt = useRef(0);
+  // 合図の中から今の状態を読むため(購読し直さずに済むように)
+  const baseRef = useRef<CueState>("idle");
   const [detail, setDetail] = useState<string | undefined>();
   const [asleep, setAsleep] = useState(false);
   const [text, setText] = useState<{ text: string; speaking: boolean } | null>(null);
@@ -65,9 +85,18 @@ export function useAvatarBehavior(stage: () => AvatarStage | null, options: Beha
       const { name, scale } = TO_VRM[e];
       stage()?.setEmotion(name, opts.current.emotionStrength * scale);
       window.clearTimeout(resetTimer.current);
+      lastEmotionAt.current = Date.now();
     },
     [stage],
   );
+
+  /** 待機中の顔(気分の顔)に戻す。気分が無ければ「ふつう」 */
+  const applyIdleFace = useCallback(() => {
+    const { face, strength } = idleFace.current;
+    const { name, scale } = TO_VRM[face];
+    if (face === "neutral" || strength <= 0) stage()?.setEmotion("neutral", 1);
+    else stage()?.setEmotion(name, opts.current.emotionStrength * scale * strength);
+  }, [stage]);
 
   const showText = useCallback((value: string, speaking: boolean, holdMs: number) => {
     if (!opts.current.bubble) return;
@@ -88,11 +117,26 @@ export function useAvatarBehavior(stage: () => AvatarStage | null, options: Beha
     wakeTimer.current = window.setTimeout(() => st?.setEmotion("neutral", 1), 1200);
   }, [stage]);
 
+  /** 合図やクリックで起こされた。気分でうとうと・眠っていても起きる(次の気分の知らせまで) */
+  const wakeUp = useCallback(() => {
+    touch();
+    setMoodState((m) => (m === "sleeping" || m === "drowsy" ? null : m));
+  }, [touch]);
+
   // チャット窓からの合図
   useEffect(
     () =>
       onCue((cue) => {
-        touch();
+        if (cue.kind === "mood") {
+          // 気分は会話の出来事ではないので、居眠りの時間を数え直さない(touch しない)
+          idleFace.current = { face: cue.face, strength: cue.strength };
+          setMoodState(cue.avatar);
+          // 待機中で、文ごとの表情を見せ終えていれば、すぐ気分の顔へ
+          if (baseRef.current === "idle" && Date.now() - lastEmotionAt.current > EMOTION_RESET_MS)
+            applyIdleFace();
+          return;
+        }
+        wakeUp();
         const st = stage();
         if (cue.kind === "state") {
           setBase(cue.state);
@@ -108,7 +152,7 @@ export function useAvatarBehavior(stage: () => AvatarStage | null, options: Beha
           showText(cue.text, false, hold);
         }
       }),
-    [stage, touch, applyEmotion, showText],
+    [stage, wakeUp, applyEmotion, applyIdleFace, showText],
   );
 
   // 声に合わせた口パク・吹き出し・表情・文の切れ目のうなずき
@@ -121,13 +165,13 @@ export function useAvatarBehavior(stage: () => AvatarStage | null, options: Beha
           st.stopSpeaking();
           return;
         }
-        touch();
+        wakeUp();
         st.speakTimeline(msg.visemes ? fromTriples(msg.visemes) : fitText(msg.text, msg.duration));
         st.nod();
         if (isCoreEmotion(msg.emotion)) applyEmotion(msg.emotion);
         showText(msg.text, true, (msg.duration + opts.current.bubbleSeconds) * 1000);
       }),
-    [stage, touch, applyEmotion, showText],
+    [stage, wakeUp, applyEmotion, showText],
   );
 
   // 開いたら、チャット窓に今の状態を聞く。居眠りまでの時間もここから数える
@@ -136,15 +180,13 @@ export function useAvatarBehavior(stage: () => AvatarStage | null, options: Beha
     sendHello();
   }, []);
 
-  // 待機に戻ったら、しばらくして表情をふつうに戻す
+  // 待機に戻ったら、しばらくして表情を待機中の顔(気分の顔。無ければふつう)に戻す
   useEffect(() => {
+    baseRef.current = base;
     if (base !== "idle") return;
-    resetTimer.current = window.setTimeout(
-      () => stage()?.setEmotion("neutral", 1),
-      EMOTION_RESET_MS,
-    );
+    resetTimer.current = window.setTimeout(applyIdleFace, EMOTION_RESET_MS);
     return () => window.clearTimeout(resetTimer.current);
-  }, [base, stage]);
+  }, [base, applyIdleFace]);
 
   // 居眠りの判定(10 秒ごと)
   useEffect(() => {
@@ -178,7 +220,8 @@ export function useAvatarBehavior(stage: () => AvatarStage | null, options: Beha
     [],
   );
 
-  const state: AvatarState = asleep && base === "idle" ? "sleeping" : base;
+  // 待機中の様子: 居眠り(操作が無い時間)> 気分(眠り・うとうと・高揚)> ふつうの待機
+  const state: AvatarState = base !== "idle" ? base : asleep ? "sleeping" : (moodState ?? "idle");
   useEffect(() => stage()?.setState(state), [stage, state]);
 
   let bubble: BubbleView = null;
@@ -194,5 +237,5 @@ export function useAvatarBehavior(stage: () => AvatarStage | null, options: Beha
     setAsleep(true);
   }, []);
 
-  return { state, bubble, touch, sleepNow } as const;
+  return { state, bubble, touch: wakeUp, sleepNow } as const;
 }
