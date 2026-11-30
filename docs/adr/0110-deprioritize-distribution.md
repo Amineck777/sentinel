@@ -1,6 +1,6 @@
 # 0110. 配布(S2〜S4)の優先度を下げ、OSS公開は 2031年と 2036年に手法のみとする
 
-- 状態: Proposed
+- 状態: Accepted(2026-11-30。作者が確認)
 - 日付: 2026-11-22
 - 関連: 統合ロードマップ v1.2(`/mnt/project-files/roadmap/integrated-roadmap-and-tech-selection.md`) C11、仕様書 §11・§14
 

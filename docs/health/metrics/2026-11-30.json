@@ -1,0 +1,414 @@
+{
+ "metrics_version": 1,
+ "date": "2026-11-30",
+ "commit": "455f9d4",
+ "thresholds": {
+  "file_lines": 600,
+  "func_lines": 80,
+  "func_cc": 15,
+  "class_methods": 25
+ },
+ "size": {
+  "python_lines": 10974,
+  "python_files": 59,
+  "ts_lines": 6836,
+  "ts_files": 42,
+  "css_lines": 1721,
+  "rust_lines": 568
+ },
+ "python": {
+  "functions": 559,
+  "cc_avg": 3.69,
+  "cc_max": 36,
+  "large_functions": [
+   {
+    "path": "core/sentinel_core/memory/recall.py",
+    "name": "Recaller.recall",
+    "line": 138,
+    "lines": 128,
+    "cc": 36
+   },
+   {
+    "path": "core/sentinel_core/memory/graph.py",
+    "name": "MemoryGraph.decide_proposal",
+    "line": 1286,
+    "lines": 97,
+    "cc": 25
+   },
+   {
+    "path": "core/sentinel_core/memory/graph.py",
+    "name": "MemoryGraph.edit",
+    "line": 860,
+    "lines": 61,
+    "cc": 21
+   },
+   {
+    "path": "core/sentinel_core/emotion/engine.py",
+    "name": "AffectEngine.on_turn",
+    "line": 373,
+    "lines": 92,
+    "cc": 19
+   },
+   {
+    "path": "core/sentinel_core/memory/graph.py",
+    "name": "_revert",
+    "line": 555,
+    "lines": 39,
+    "cc": 18
+   },
+   {
+    "path": "core/sentinel_core/memory/recall.py",
+    "name": "Recaller._related",
+    "line": 267,
+    "lines": 74,
+    "cc": 17
+   },
+   {
+    "path": "core/sentinel_core/emotion/judge.py",
+    "name": "parse",
+    "line": 103,
+    "lines": 39,
+    "cc": 17
+   },
+   {
+    "path": "core/sentinel_core/memory/organizer.py",
+    "name": "parse",
+    "line": 128,
+    "lines": 29,
+    "cc": 17
+   },
+   {
+    "path": "core/sentinel_core/agent/service.py",
+    "name": "ChatService._generate_turn",
+    "line": 189,
+    "lines": 110,
+    "cc": 16
+   },
+   {
+    "path": "core/sentinel_core/memory/recall.py",
+    "name": "format_block",
+    "line": 412,
+    "lines": 42,
+    "cc": 16
+   },
+   {
+    "path": "core/sentinel_core/memory/scheduler.py",
+    "name": "MemoryScheduler._run_session",
+    "line": 374,
+    "lines": 81,
+    "cc": 15
+   },
+   {
+    "path": "core/sentinel_core/memory/longterm.py",
+    "name": "LongTermStore.save_extraction",
+    "line": 258,
+    "lines": 89,
+    "cc": 14
+   },
+   {
+    "path": "core/sentinel_core/memory/longterm.py",
+    "name": "LongTermStore._apply_correction",
+    "line": 551,
+    "lines": 83,
+    "cc": 11
+   },
+   {
+    "path": "core/sentinel_core/api/app.py",
+    "name": "create_app",
+    "line": 55,
+    "lines": 198,
+    "cc": 10
+   }
+  ],
+  "large_classes": [
+   {
+    "path": "core/sentinel_core/memory/longterm.py",
+    "name": "LongTermStore",
+    "line": 178,
+    "lines": 1035,
+    "methods": 40,
+    "public_methods": 29
+   },
+   {
+    "path": "core/sentinel_core/emotion/engine.py",
+    "name": "AffectEngine",
+    "line": 54,
+    "lines": 980,
+    "methods": 39,
+    "public_methods": 16
+   },
+   {
+    "path": "core/sentinel_core/memory/graph.py",
+    "name": "MemoryGraph",
+    "line": 623,
+    "lines": 835,
+    "methods": 26,
+    "public_methods": 20
+   }
+  ],
+  "module_cycles": [],
+  "package_cycles": [],
+  "package_graph": {
+   "sentinel_core": [],
+   "sentinel_core.__main__": [
+    "sentinel_core.api",
+    "sentinel_core.logging_setup",
+    "sentinel_core.settings"
+   ],
+   "sentinel_core.agent": [
+    "sentinel_core.character",
+    "sentinel_core.emotion",
+    "sentinel_core.events",
+    "sentinel_core.expression",
+    "sentinel_core.llm",
+    "sentinel_core.memory",
+    "sentinel_core.tts"
+   ],
+   "sentinel_core.api": [
+    "sentinel_core.agent",
+    "sentinel_core.auth",
+    "sentinel_core.character",
+    "sentinel_core.emotion",
+    "sentinel_core.events",
+    "sentinel_core.llm",
+    "sentinel_core.memory",
+    "sentinel_core.settings",
+    "sentinel_core.tts"
+   ],
+   "sentinel_core.auth": [],
+   "sentinel_core.character": [
+    "sentinel_core.emotion"
+   ],
+   "sentinel_core.emotion": [
+    "sentinel_core.events"
+   ],
+   "sentinel_core.events": [],
+   "sentinel_core.expression": [
+    "sentinel_core.tts"
+   ],
+   "sentinel_core.llm": [],
+   "sentinel_core.logging_setup": [],
+   "sentinel_core.memory": [
+    "sentinel_core.character",
+    "sentinel_core.emotion",
+    "sentinel_core.llm"
+   ],
+   "sentinel_core.settings": [],
+   "sentinel_core.tts": [
+    "sentinel_core.character",
+    "sentinel_core.events",
+    "sentinel_core.memory"
+   ]
+  },
+  "top_fan_out": [
+   {
+    "module": "sentinel_core.api.app",
+    "out": 29,
+    "in": 1
+   },
+   {
+    "module": "sentinel_core.agent.service",
+    "out": 12,
+    "in": 1
+   },
+   {
+    "module": "sentinel_core.memory.scheduler",
+    "out": 12,
+    "in": 2
+   },
+   {
+    "module": "sentinel_core.emotion.engine",
+    "out": 9,
+    "in": 4
+   },
+   {
+    "module": "sentinel_core.memory.organizer",
+    "out": 7,
+    "in": 2
+   },
+   {
+    "module": "sentinel_core.memory.extractor",
+    "out": 5,
+    "in": 1
+   },
+   {
+    "module": "sentinel_core.memory.longterm",
+    "out": 5,
+    "in": 6
+   },
+   {
+    "module": "sentinel_core.memory.recall",
+    "out": 5,
+    "in": 2
+   }
+  ],
+  "top_fan_in": [
+   {
+    "module": "sentinel_core.llm.client",
+    "out": 0,
+    "in": 8
+   },
+   {
+    "module": "sentinel_core.memory.graph",
+    "out": 1,
+    "in": 8
+   },
+   {
+    "module": "sentinel_core.memory.store",
+    "out": 1,
+    "in": 8
+   },
+   {
+    "module": "sentinel_core.emotion.body",
+    "out": 0,
+    "in": 7
+   },
+   {
+    "module": "sentinel_core.memory.longterm",
+    "out": 5,
+    "in": 6
+   },
+   {
+    "module": "sentinel_core.tts.base",
+    "out": 0,
+    "in": 6
+   },
+   {
+    "module": "sentinel_core.emotion",
+    "out": 0,
+    "in": 5
+   },
+   {
+    "module": "sentinel_core.events",
+    "out": 0,
+    "in": 5
+   }
+  ]
+ },
+ "ts": {
+  "module_cycles": [
+   [
+    "app/src/features/memory/ChangesView",
+    "app/src/features/memory/DetailPanel",
+    "app/src/features/memory/FeelingsView",
+    "app/src/features/memory/GraphView",
+    "app/src/features/memory/ItemList",
+    "app/src/features/memory/MemoryApp",
+    "app/src/features/memory/ProblemsView",
+    "app/src/features/memory/ProposalsView",
+    "app/src/features/memory/PurgeDialog",
+    "app/src/features/memory/TraceView"
+   ]
+  ],
+  "top_fan_out": [
+   {
+    "module": "app/src/features/chat/ChatView",
+    "out": 10,
+    "in": 1
+   },
+   {
+    "module": "app/src/features/memory/MemoryApp",
+    "out": 10,
+    "in": 10
+   },
+   {
+    "module": "app/src/features/avatar/AvatarApp",
+    "out": 6,
+    "in": 1
+   },
+   {
+    "module": "app/src/features/memory/GraphView",
+    "out": 6,
+    "in": 2
+   },
+   {
+    "module": "app/src/features/settings/SettingsPanel",
+    "out": 6,
+    "in": 1
+   },
+   {
+    "module": "app/src/features/memory/TraceView",
+    "out": 5,
+    "in": 1
+   },
+   {
+    "module": "app/src/features/avatar/useAvatarBehavior",
+    "out": 4,
+    "in": 2
+   },
+   {
+    "module": "app/src/features/chat/useChat",
+    "out": 4,
+    "in": 1
+   }
+  ]
+ },
+ "large_files": [
+  {
+   "path": "core/sentinel_core/memory/graph.py",
+   "lines": 1668
+  },
+  {
+   "path": "core/sentinel_core/memory/longterm.py",
+   "lines": 1183
+  },
+  {
+   "path": "core/sentinel_core/emotion/engine.py",
+   "lines": 1026
+  },
+  {
+   "path": "app/src/features/memory/memory.css",
+   "lines": 979
+  },
+  {
+   "path": "core/sentinel_core/memory/store.py",
+   "lines": 747
+  },
+  {
+   "path": "core/sentinel_core/memory/organizer.py",
+   "lines": 609
+  }
+ ],
+ "duplication": {
+  "window": 8,
+  "groups": [
+   {
+    "files": [
+     "app/src/features/memory/DetailPanel.tsx"
+    ],
+    "windows": 6
+   },
+   {
+    "files": [
+     "app/src/features/memory/ProblemsView.tsx"
+    ],
+    "windows": 10
+   },
+   {
+    "files": [
+     "app/src/features/memory/ProposalsView.tsx"
+    ],
+    "windows": 4
+   },
+   {
+    "files": [
+     "app/src/features/memory/memory.css",
+     "app/src/styles.css"
+    ],
+    "windows": 2
+   },
+   {
+    "files": [
+     "core/sentinel_core/emotion/engine.py"
+    ],
+    "windows": 14
+   }
+  ],
+  "dup_windows": 36
+ },
+ "tests": {
+  "python_test_files": 26,
+  "python_tests": 281,
+  "frontend_test_files": 0
+ }
+}

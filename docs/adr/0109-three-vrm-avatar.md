@@ -1,6 +1,6 @@
 # 0109. アバターは three-vrm で描画し、VTube Studio 連携を廃止する
 
-- 状態: Proposed
+- 状態: Accepted(2026-11-30。作者が確認)
 - 日付: 2026-11-22
 - 関連: 統合ロードマップ v1.2(`/mnt/project-files/roadmap/integrated-roadmap-and-tech-selection.md`) C8、§4.2 身体 #0
 
