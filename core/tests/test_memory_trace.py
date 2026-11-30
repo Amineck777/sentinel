@@ -224,6 +224,56 @@ def test_related_count_is_capped(tmp_path: Path):
     assert sum(1 for t in result.trace if t["slot"] == "related") == 2
 
 
+# --- 思い出す順番(リファクタリングで変わらないことを守る) ---
+
+
+def test_recall_order_and_slots_are_stable(tmp_path: Path):
+    """固定枠・検索・関係の先・キャラ自身・出来事が混ざったときの、入る順番と枠。
+
+    思い出しの関数を分けたり直したりしても、この順番が変わらないことを確かめる(健康診断 M1)。
+    """
+    store, lt, _ = _setup(tmp_path)
+    name = NewFact("profile", "マスターの名前は太郎", "fact", 0.9, 0.9, None, [])
+    star = "エヴァは機械学習の本の話が好き"
+    _remember(
+        store,
+        lt,
+        [name, BOOK, GOAL, CAT, star],
+        episode="マスターと機械学習の本について話した",
+        entities=[NewEntity("AIエンジニアになる", "goal")],
+    )
+    with closing(_db(store)) as c, c:
+        c.execute(
+            "UPDATE facts SET subject='self', source_character_id='eva' WHERE content=?", (star,)
+        )
+    _link(store, BOOK, GOAL, "develops_into")
+    _link(store, BOOK, "AIエンジニアになる", "part_of", origin="inferred", conf=0.8)
+
+    result = _recall(lt, ASK)
+    order = [(_label(store, t["item_id"]), t["slot"]) for t in result.trace]
+    assert order == [
+        ("マスターの名前は太郎", "fixed"),
+        (BOOK, "search"),
+        (GOAL, "related"),  # 確かめた線 1.0 × 1.0
+        (CAT, "related"),  # 出来事(検索 0.968)→ その会話で出た事実(× 0.5)
+        ("AIエンジニアになる", "related"),  # 推測の線 1.0 × 0.5 × 0.8 = 0.4
+        # キャラ自身のこと、出来事は、点に関係なく事実の後ろ(文の節の順)
+        (star, "search"),
+        ("マスターと機械学習の本について話した", "search"),
+    ]
+    assert [t["item_id"] for t in result.trace] == result.ids
+    block = result.block or ""
+    # 節の順: マスターのこと → キャラ自身 → 出来事 → 使い方
+    heads = ["## マスターについて", "## あなた自身", "## 以前の会話", "## 記憶の使い方"]
+    assert [block.index(h) for h in heads] == sorted(block.index(h) for h in heads)
+    assert "目標「AIエンジニアになる」" in block
+
+
+def _label(store: Store, node_id: str) -> str:
+    with closing(_db(store)) as c:
+        return str(c.execute("SELECT label FROM mem_nodes WHERE id=?", (node_id,)).fetchone()[0])
+
+
 # --- 参照履歴(返答ごとの記録と API) ---
 
 
