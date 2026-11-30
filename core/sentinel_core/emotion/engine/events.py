@@ -40,53 +40,17 @@ class EventsMixin(StateStore):
         if p is None or character_id is None:
             return []
         now = self._clock()
-        made: list[dict[str, Any]] = []
         try:
             with self._db() as c:
                 p = self._with_drift(c, character_id, p)
                 state = self._load(c, character_id)
-                row = c.execute(
-                    "SELECT streak_start FROM affect_state WHERE character_id = ?",
-                    (character_id,),
-                ).fetchone()
                 last = state.sleep.at if state.sleep else None
-                gap_h = (now - last).total_seconds() / 3600 if last else None
-                # 30分以上空いたら、話し続けている区間はそこで切れたとみなす
-                continuing = gap_h is not None and gap_h < 0.5
-                streak_start = (
-                    from_iso(row["streak_start"])
-                    if continuing and row and row["streak_start"]
-                    else now
-                )
-                ctx = Context(
-                    gap_hours=gap_h,
-                    late_night=body.in_night(now, p),
-                    streak_hours=(now - streak_start).total_seconds() / 3600,
-                    known_people=self._known_people(c) if text else (),
-                )
+                ctx, streak_start = self._turn_context(c, character_id, p, now, last, text)
                 found = rules.appraise_time(ctx)
                 if text:
                     found += rules.appraise_text(text, ctx)
                 found = self._scale_by_relation(c, character_id, found)
-                fired: set[str] = set()
-                for a in found:
-                    # 同じルールから2つの気持ち(喜び＋寂しさ など)が出ることがあるので、
-                    # 間を空ける判定はこのターンで最初に見たときだけ行う
-                    if a.rule not in fired and not self._cooled(c, character_id, a.rule, now):
-                        continue
-                    fired.add(a.rule)
-                    made.append(
-                        self._record(
-                            c,
-                            character_id,
-                            a,
-                            p,
-                            state,
-                            now,
-                            source="rule:" + a.rule,
-                            message_id=message_id,
-                        )
-                    )
+                made = self._fire(c, character_id, found, p, state, now, message_id)
                 if text and (last is None or last < self._day_start(now, p)):
                     # その日初めて話しかけてくれた:親しさをほんの少し(ルール。1日1回)
                     self._change_relation(
@@ -100,20 +64,99 @@ class EventsMixin(StateStore):
                         source="rule:first_of_day",
                         message_id=message_id,
                     )
-                state = body.touch(state, now, p)
-                assert state.sleep is not None
-                self._save_sleep(c, character_id, state.sleep, now)
-                c.execute(
-                    "UPDATE affect_state SET streak_start = ? WHERE character_id = ?",
-                    (to_iso(streak_start), character_id),
-                )
-                self._update_allostasis(c, character_id, p, state, now)
-                self._prune(c, character_id, state, now)
-                self._prune_feelings(c, character_id, now)
+                self._stay_awake(c, character_id, p, state, now, streak_start)
         except sqlite3.Error:
             log.exception("気持ちの記録に失敗しました(会話は続けます)")
             return []
         return made
+
+    def _turn_context(
+        self,
+        c: sqlite3.Connection,
+        character_id: str,
+        p: BodyParams,
+        now: datetime,
+        last: datetime | None,
+        text: str | None,
+    ) -> tuple[Context, datetime]:
+        """1. きっかけを探すための状況(前に話してからの時間・深夜か・話し続けている時間)。
+
+        (状況, 話し続けている区間の始まり)を返す。
+        """
+        row = c.execute(
+            "SELECT streak_start FROM affect_state WHERE character_id = ?",
+            (character_id,),
+        ).fetchone()
+        gap_h = (now - last).total_seconds() / 3600 if last else None
+        # 30分以上空いたら、話し続けている区間はそこで切れたとみなす
+        continuing = gap_h is not None and gap_h < 0.5
+        streak_start = (
+            from_iso(row["streak_start"]) if continuing and row and row["streak_start"] else now
+        )
+        ctx = Context(
+            gap_hours=gap_h,
+            late_night=body.in_night(now, p),
+            streak_hours=(now - streak_start).total_seconds() / 3600,
+            known_people=self._known_people(c) if text else (),
+        )
+        return ctx, streak_start
+
+    def _fire(
+        self,
+        c: sqlite3.Connection,
+        character_id: str,
+        found: list[Appraisal],
+        p: BodyParams,
+        state: BodyState,
+        now: datetime,
+        message_id: str | None,
+    ) -> list[dict[str, Any]]:
+        """3. 間を空ける時間がたったルールだけ、気持ちにする。生まれた気持ちの一覧を返す。"""
+        made: list[dict[str, Any]] = []
+        fired: set[str] = set()
+        for a in found:
+            # 同じルールから2つの気持ち(喜び＋寂しさ など)が出ることがあるので、
+            # 間を空ける判定はこのターンで最初に見たときだけ行う
+            if a.rule not in fired and not self._cooled(c, character_id, a.rule, now):
+                continue
+            fired.add(a.rule)
+            made.append(
+                self._record(
+                    c,
+                    character_id,
+                    a,
+                    p,
+                    state,
+                    now,
+                    source="rule:" + a.rule,
+                    message_id=message_id,
+                )
+            )
+        return made
+
+    def _stay_awake(
+        self,
+        c: sqlite3.Connection,
+        character_id: str,
+        p: BodyParams,
+        state: BodyState,
+        now: datetime,
+        streak_start: datetime,
+    ) -> None:
+        """4. 「起きている」ことを記録する(睡眠圧を確定し、話し続けている区間を更新)。
+
+        あわせて長期の揺らぎを見直し、効き終わったパルスと気持ちを捨てる。
+        """
+        state = body.touch(state, now, p)
+        assert state.sleep is not None
+        self._save_sleep(c, character_id, state.sleep, now)
+        c.execute(
+            "UPDATE affect_state SET streak_start = ? WHERE character_id = ?",
+            (to_iso(streak_start), character_id),
+        )
+        self._update_allostasis(c, character_id, p, state, now)
+        self._prune(c, character_id, state, now)
+        self._prune_feelings(c, character_id, now)
 
     def _update_allostasis(
         self,
