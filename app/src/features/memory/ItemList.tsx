@@ -1,5 +1,4 @@
 import { useMemo, useState } from "react";
-import type { StatusFilter } from "./MemoryApp";
 import {
   CATEGORY_LABEL,
   ENTITY_KIND_LABEL,
@@ -10,6 +9,7 @@ import {
   localTime,
   type Item,
   type ItemType,
+  type StatusFilter,
 } from "./memoryApi";
 
 /**

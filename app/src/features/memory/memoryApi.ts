@@ -1,12 +1,11 @@
 /**
- * 記憶の窓が使うコアの API(core/sentinel_core/api/http/memory_window.py)。
+ * 記憶の窓が使うコアの API(core/sentinel_core/api/http/memory_window.py)の型と、画面に出す言葉。
  *
- * 共通の api()(api/client.ts)は失敗の理由を「404 /path」としか返さない。
- * 記憶の窓では「新しい方の変更から取り消してください」などコアの説明をそのまま見せたいので、
- * ここで応答の detail を読んでエラー文にする。
+ * 呼び出しは共通の api()(api/client.ts)を使う。失敗したときは、コアの説明
+ * (「新しい方の変更から取り消してください」など)がそのままエラー文になる。
  */
 
-import type { CoreInfo } from "../../api/client";
+import { api } from "../../api/client";
 
 /** 記憶の窓で扱う種類。entity = 人物・組織・場所・概念・目標(段階3。まとめて「もの」) */
 export type ItemType = "fact" | "episode" | "entity";
@@ -14,6 +13,9 @@ export const ENTITY_KINDS = ["person", "org", "place", "concept", "goal"] as con
 export type EntityKind = (typeof ENTITY_KINDS)[number];
 export type Origin = "stated" | "extracted" | "inferred" | "confirmed";
 export type Status = "active" | "forgotten" | "superseded";
+
+/** 一覧の絞り込み。archived = しまった記憶(status は active のまま) */
+export type StatusFilter = "active" | "archived" | "forgotten" | "superseded" | "all";
 
 /** しまった記憶か(段階5)。行の status は active のまま、しまった日時だけが入る */
 export function isArchived(item: { status: string; archived_at?: string | null }): boolean {
@@ -169,36 +171,11 @@ export type Problems = {
 /** 変更の結果。batch_id を「元に戻す」に使う */
 export type Done = { batch_id: string; item_id: string };
 
-export async function call<T>(core: CoreInfo, path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${core.baseUrl}/v1${path}`, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      "X-Sentinel-Token": core.token,
-      ...(init?.headers ?? {}),
-    },
-  });
-  if (!res.ok) {
-    throw new Error(await errorText(res));
-  }
-  return res.json() as Promise<T>;
-}
-
-/** コアのエラー応答({detail: "..."} か、入力の検査なら {detail: [{msg}]})を1つの文にする */
-async function errorText(res: Response): Promise<string> {
-  try {
-    const body = (await res.json()) as { detail?: unknown };
-    if (typeof body.detail === "string") return body.detail;
-    if (Array.isArray(body.detail)) {
-      return body.detail
-        .map((d: { msg?: string }) => (d.msg ?? "").replace(/^Value error, /, ""))
-        .join(" / ");
-    }
-  } catch {
-    // 本文が JSON でない(コアが落ちている等)
-  }
-  return `コアがエラーを返しました(${res.status})`;
-}
+/**
+ * 記憶の窓の呼び出し。中身は共通の api() と同じ(M2 でまとめた)。
+ * 記憶の窓の画面は 26 か所で call を使っているので、名前だけ残している。
+ */
+export const call = api;
 
 export const post = (body?: unknown): RequestInit => ({
   method: "POST",

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { resolveCore, type CoreInfo } from "../../api/client";
+import { errText, resolveCore, type CoreInfo } from "../../api/client";
 import { ChangesView } from "./ChangesView";
 import { DetailPanel } from "./DetailPanel";
 import { FeelingsView } from "./FeelingsView";
 import { GraphView } from "./GraphView";
 import { ItemList } from "./ItemList";
-import { call, post, type Done, type Item, type ItemType } from "./memoryApi";
+import { call, post, type Done, type Item, type ItemType, type StatusFilter } from "./memoryApi";
 import { ProblemsView } from "./ProblemsView";
 import { ProposalsView } from "./ProposalsView";
 import { TraceView } from "./TraceView";
@@ -20,7 +20,6 @@ import { TraceView } from "./TraceView";
  * 疑似感情 PR6: 気持ち(ホルモンの線・今の気持ち・信頼と親しさ・判定の取り消し)。
  */
 type Tab = "list" | "graph" | "traces" | "proposals" | "feelings" | "changes" | "problems";
-export type StatusFilter = "active" | "archived" | "forgotten" | "superseded" | "all";
 
 /** 直したあとに下に出す知らせ。batch があれば「元に戻す」を押せる */
 type Toast = { text: string; batch?: string; error?: boolean };
@@ -241,8 +240,4 @@ function TabButton(props: {
       {props.children}
     </button>
   );
-}
-
-export function errText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
 }
