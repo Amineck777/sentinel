@@ -9,7 +9,8 @@
 - マスターが「違う」と言った組は、線を「却下」として残し、二度と聞かない
 - 関係が無い・分からない組は書かせない(無理に関係を作らせない)
 
-ここは LLM への頼み方と、答えの読み方だけ。どの組を聞くか・保存は scheduler.py と longterm.py。
+ここは LLM への頼み方と、答えの読み方だけ。
+どの組を聞くか・保存は scheduler.py と longterm/inference.py。
 """
 
 from __future__ import annotations

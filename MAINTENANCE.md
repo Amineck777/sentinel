@@ -71,7 +71,7 @@ $r.debug.vector_hits | Format-Table text, distance
 - **一般的な言葉が「もの」になる**: 「仕事」「ご飯」などが増えるなら、記憶づくりの指示(`core/sentinel_core/memory/extractor.py` の `EXTRACTOR_SYSTEM` の entities の節)に例を足す。今あるものは記憶の窓で「忘れる」
 - **同じ人が別の点になる**: 呼び方の揺れ(「田中さん」「田中部長」)は、記憶の窓で片方に別名を足せば次から同じになる。すでに分かれた点をまとめる操作は段階5(提案)で作る。敬称の一覧は `memory/graph/links.py` の `_HONORIFICS`
 - **1回で取り出すものの数**: 指示では8個まで、受け付けは `MAX_ENTITIES_PER_JOB`(10)。長い会話で足りなければ上げる
-- **「すでに知っているもの」の数**: 記憶づくりに見せる名前は40個(`longterm.py` の `known_entity_names`)。ものが増えて名寄せが効かなくなったら増やす(プロンプトが長くなる)
+- **「すでに知っているもの」の数**: 記憶づくりに見せる名前は40個(`memory/longterm/reading.py` の `known_entity_names`)。ものが増えて名寄せが効かなくなったら増やす(プロンプトが長くなる)
 
 ### 関係の推測(段階3、学習ノート 13)
 

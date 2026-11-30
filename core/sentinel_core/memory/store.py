@@ -559,7 +559,7 @@ class Store:
 
     @property
     def path(self) -> Path:
-        """DB ファイルの場所(長期記憶 memory/longterm.py が同じファイルを開くため)。"""
+        """DB ファイルの場所(長期記憶 memory/longterm/ が同じファイルを開くため)。"""
         return self._path
 
     def _connect(self) -> sqlite3.Connection:

@@ -193,7 +193,7 @@ python -c "import sqlite3,os;p=os.path.expandvars(r'%LOCALAPPDATA%\sentinel\sent
                           └ 出来事・事実・訂正・記録を1トランザクションで保存(longterm.save_extraction)
 ```
 
-ファイル:`core/sentinel_core/memory/scheduler.py`(いつ)、`extractor.py`(LLM に何を頼み、どう読むか)、`longterm.py`(保存と検索)。表は `store.py` の版5。
+ファイル:`core/sentinel_core/memory/scheduler.py`(いつ)、`extractor.py`(LLM に何を頼み、どう読むか)、`longterm/`(保存と検索。ファイルの分け方は学習ノート 22)。表は `store.py` の版5。
 
 ### 「どこまで記憶にしたか」の目印
 

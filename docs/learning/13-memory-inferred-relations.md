@@ -36,7 +36,7 @@ GPU を使うので、記憶づくりと同じく、マスターが話しかけ�
 1回の区切りで扱う記憶は `infer_nodes_per_run`(12件)まで。前の版から残っている記憶は、
 区切りのたびに少しずつ進む。
 
-### どの組を聞くか(`longterm.py` の `infer_candidates`)
+### どの組を聞くか(`memory/longterm/inference.py` の `infer_candidates`)
 
 1. まだ推測していない記憶を古い順に取り出す(`mem_nodes.inferred_model` が空のもの。DB 版9)
 2. その記憶の埋め込みに近い記憶を、距離 `infer_max_distance`(0.55)以下で最大 `infer_candidates`(10)件

@@ -48,7 +48,7 @@ GPU を使うので:
 ### どの組を聞くか(`candidates`)
 
 1. 事実どうし: 埋め込みの距離が `organize_fact_max_distance`(0.3)以下の組
-   (`longterm.py` の `close_pairs`。sqlite-vec があれば SQL の中で全部の組の距離を測る)
+   (`memory/longterm/inference.py` の `close_pairs`。sqlite-vec があれば SQL の中で全部の組の距離を測る)
 2. ものどうし: 同じ種類で、距離が `organize_entity_max_distance`(0.25)以下の組、
    または名前(別名も)の片方がもう片方を含む組(「田中」と「田中課長」。2文字以上)
 3. もう聞いた組は除く。近い組から `organize_max_pairs`(40)組まで。残りは次の回

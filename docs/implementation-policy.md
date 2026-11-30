@@ -66,7 +66,7 @@ dev モードではstdin監視を無効化する(ターミナルのstdinで誤�
 | LLM クライアント(OpenAI 互換・Ollama。未接続なら通知だけ出して保存しない) | ✅ | `llm/client.py`(抽象), `llm/openai_compat.py` | — |
 | Character Pack(ロード・口調・切替・Pack ごとのモデル) | ✅ | `character/` | 0111, 0112 |
 | DB(版管理・移行前の自動複製。アプリ全体の表をここで定義) | ✅ | `memory/store.py` | 0105 |
-| 会話の記憶 v1(出来事・事実・固定枠・ハイブリッド検索) | ✅ 2026-11-29 | `memory/extractor.py`, `longterm.py`, `recall.py`, `scheduler.py`, `embedder.py` | 0116 |
+| 会話の記憶 v1(出来事・事実・固定枠・ハイブリッド検索) | ✅ 2026-11-29 | `memory/extractor.py`, `longterm/`, `recall.py`, `scheduler.py`, `embedder.py` | 0116 |
 | 記憶のグラフ(もの・推測・整理係・話題・時間)と記憶の窓 | ✅ 2026-11-30 | `memory/graph/`, `inferrer.py`, `organizer.py`, `topics.py`, `api/http/memory_window.py`, `app/src/features/memory/` | 0117 |
 | 疑似感情・関係性 | ✅ 2026-11-30 | `emotion/`, `api/http/affect.py`, 記憶の窓の「気持ち」 | 0107, 0118 |
 | 声(VOICEVOX CORE 同梱 / ENGINE)と口パク | ✅ | `tts/`, `api/http/voice.py`, `app/src/features/voice/` | 0108, 0113, 0115 |
