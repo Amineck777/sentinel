@@ -381,7 +381,7 @@ ALTER TABLE facts ADD COLUMN valid_to TEXT
 #   時刻)と、長期の揺らぎ(基準点のずれ。JSON。PR5 で使う)
 # - affect_pulses: 出来事によるホルモンの一時的な上げ下げ。amount は効きやすさを掛けたあとの量。
 #   emotion_id はそのパルスを出した気持ち(PR2。取り消すときに一緒に打ち消すため)。
-#   status は active / undone。効き終わったものは engine.py が捨てる(48時間分は線を描くため残す)
+#   status は active / undone。効き終わったものは engine/ が捨てる(48時間分は線を描くため残す)
 _V14 = """
 CREATE TABLE IF NOT EXISTS affect_state (
   character_id TEXT PRIMARY KEY,
@@ -720,7 +720,7 @@ class Store:
         """返答1回分の観測を記録する(項目の意味は版4の turn_logs と版10の recall_traces)。
 
         traces は思い出した記憶ごとの「なぜ入れたか」(memory/recall.py の RecallResult.trace)。
-        affect はそのターンの体と気持ちの要約(版15。emotion/engine.py の inner_state)。
+        affect はそのターンの体と気持ちの要約(版15。emotion/engine/views.py の inner_state)。
         """
         lid = _new_id()
         with closing(self._connect()) as c, c:

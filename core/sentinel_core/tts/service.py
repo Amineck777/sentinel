@@ -220,7 +220,7 @@ class SpeechService:
     def begin(self, session_id: str, mood: dict[str, Any] | None = None) -> Utterance | None:
         """新しいターンの読み上げを始める。声がオフなら None(何もしない)。
 
-        mood は疑似感情の気分(emotion/engine.py の mood)。話す速さ(±5%)とささやきに使う。
+        mood は疑似感情の気分(emotion/engine/views.py の mood)。話す速さ(±5%)とささやきに使う。
         """
         if not (self._engine and self.enabled):
             return None

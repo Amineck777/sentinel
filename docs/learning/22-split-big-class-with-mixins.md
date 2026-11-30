@@ -125,7 +125,33 @@ LongTermStore(__init__.py) = 上の6つを並べただけ
 クラスの外の道具は、形(`models.py`)・ベクトルと距離(`vectors.py`)・文の扱い(`text.py`)に分けた。
 ファイル名を `keyword.py`・`types.py` にしなかったのは、Python の標準ライブラリに同じ名前があり、読む人が迷うため。
 
-結果: arch_health の「大きすぎるクラス」2 → 1、「大きすぎるファイル」5 → 4。残りは `emotion/engine.py`(`AffectEngine`)。
+結果: arch_health の「大きすぎるクラス」2 → 1、「大きすぎるファイル」5 → 4。
+
+## 3本目: 疑似感情の係(AffectEngine)
+
+`core/sentinel_core/emotion/engine.py`(1,110 行・39 メソッド)を `emotion/engine/` の 6 ファイルに分けた。これで H2 は終わり。
+
+ここでは土台を**2段**にした。発言を受ける処理(`on_turn` など)も、状態を読む処理(`snapshot` など)も、気持ちタブ(`history` など)も、
+同じ「状態の読み書き」(`_load`・`_with_drift`・`_relation`・`_record` …)を使うため。
+
+```
+EngineBase(base.py)      DB の場所・時計・キャラごとの体の設定(_db・_params)
+ └ StateStore(state.py)  体・気持ち・関係性の状態の読み書き(低い層)
+    ├ EventsMixin(events.py)出来事を受けて動かす: on_turn・on_break・on_reply・feel・pulse
+    ├ ViewsMixin(views.py)  今を読む: inner_state・mood・snapshot・relationship
+    └ TabMixin(tab.py)      気持ちタブ: history・undo・redo・reset
+AffectEngine(__init__.py) = 上の3つを並べただけ
+```
+
+健康診断では「関係性(信頼・親しさの変更と履歴・取り消し)を別のクラスへ」と書いていた。関係性を変える `_change_relation` は
+発言のとき(`on_turn`)と区切りのとき(`on_break`)の両方から呼ばれ、取り消し(`_flip`)とも同じ表を触る。
+クラスを別にすると、渡し合う引数(接続・時刻・体の設定)が増えるので、今回は「低い層(state.py)に置き、使う側は Mixin」にとどめた。
+どこに何があるかは、ファイル名で分かるようになった。
+
+残したもの: 行を dict にする処理の重複(健康診断で 14 窓)と、`on_turn` の複雑さ(19)。移すだけの PR に、ロジックの直しを混ぜないため。
+複雑な関数の手直し(M1)で扱う。
+
+結果: arch_health の「大きすぎるクラス」1 → 0、「大きすぎるファイル」4 → 3(残りは `memory.css`・`memory/store.py`・`memory/organizer.py`)。
 
 ## 確認問題
 
@@ -135,3 +161,4 @@ LongTermStore(__init__.py) = 上の6つを並べただけ
 4. `MemoryGraph` の親の並びで `ProposalsMixin` を `HistoryMixin` より前にする理由と、逆にしたときのエラーは何か。
 5. `__all__` を書かないと、mypy strict でどんなことが起きるか。
 6. 長期記憶の Mixin が、graph のように `_path: Path` と書くだけでは足りず、`StoreBase` を親にしたのはなぜか。
+7. 疑似感情の係で、土台を `EngineBase` と `StateStore` の2段にしたのはなぜか。

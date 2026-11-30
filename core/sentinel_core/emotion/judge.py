@@ -8,7 +8,8 @@
 - PROMPT: 記憶係への指示に足す文(キャラがいるときだけ足す)
 - parse: LLM の出力の "affect" 欄を読む。壊れていたら None(記憶づくりは続ける)
 - episode_pad: 出来事に付ける気持ちの形(PAD)と、重要度を上げるか
-保存(気持ち・関係性の履歴)は engine.py の on_break。出来事の列に書くのは memory/longterm/saving.py。
+保存(気持ち・関係性の履歴)は engine/events.py の on_break。
+出来事の列に書くのは memory/longterm/saving.py。
 """
 
 from __future__ import annotations
