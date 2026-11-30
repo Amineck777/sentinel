@@ -22,8 +22,10 @@ from sentinel_core.emotion.feelings import KINDS
 # 出来事の重要度を上げる、気持ちの強さの下限と、上げる量
 VIVID = 0.5
 IMPORTANCE_BOOST = 0.1
-# 1回で受け付ける気持ちの数
+# 1回で受け付ける気持ちの数と、自身の事実の数・長さ
 MAX_EMOTIONS = 4
+MAX_SELF_FACTS = 2
+MAX_SELF_FACT_CHARS = 80
 MASTER = "マスター"
 
 # 記憶係への指示に足す文。{assistant} はキャラの表示名に置き換わる
@@ -34,7 +36,8 @@ affect({assistant}の気持ちと、マスターとの関係。{assistant}の内
 "affect": {"emotions": [{"kind": "joy", "intensity": 0.6, "target": "マスター",
                          "reason": "試験に受かったと話してくれた"}],
            "relationship": {"trust": 0.0, "closeness": 0.02,
-                            "reason": "趣味の話で打ち解けた", "milestone": null}}
+                            "reason": "趣味の話で打ち解けた", "milestone": null},
+           "self_facts": [{"content": "{assistant}は星の話をするのが好き"}]}
 - emotions は、この会話で{assistant}がはっきり感じた気持ちだけ(0〜4個。無ければ [])
   kind は次のどれか: """
     + ", ".join(f"{k}({v.label})" for k, v in KINDS.items())
@@ -47,6 +50,9 @@ affect({assistant}の気持ちと、マスターとの関係。{assistant}の内
   trust(信頼: 任せてもらえた・正直に話してくれた・約束が守られた)、
   closeness(親しさ: 打ち解けた・個人的な話をしてくれた)。それぞれ −0.05〜0.05
   milestone は関係の節目になる出来事だけ(「初めて進路の相談をされた」など)。ふだんは null
+- self_facts は、この会話の経験から{assistant}が自分について気づいたこと(好きなこと・関心・苦手)
+  0〜2個。主語は「{assistant}は」。はっきり表れたときだけ(無ければ [])
+  {assistant}の設定(名前・年齢・見た目・役割・話し方)や、マスターについてのことは書かない
 """
 )
 
@@ -68,9 +74,12 @@ class BreakAffect:
     closeness: float = 0.0
     reason: str = ""
     milestone: str | None = None
+    # キャラ自身について、経験から気づいたこと(PR5。facts に subject=self で入れる)
+    self_facts: list[str] = field(default_factory=list)
 
     @property
     def empty(self) -> bool:
+        """気持ちと関係について、記録することが無いか(自身の事実は記憶の側で保存する)。"""
         return not self.emotions and not self.trust and not self.closeness and not self.milestone
 
 
@@ -116,12 +125,19 @@ def parse(data: Any, known_names: Iterable[str] = ()) -> BreakAffect | None:
     rel = data.get("relationship")
     rel = rel if isinstance(rel, dict) else {}
     milestone = _text(rel.get("milestone")) or None
+    self_facts: list[str] = []
+    raw_self = data.get("self_facts")
+    for x in raw_self if isinstance(raw_self, list) else []:
+        content = x.get("content") if isinstance(x, dict) else x
+        if isinstance(content, str) and 0 < len(content.strip()) <= MAX_SELF_FACT_CHARS:
+            self_facts.append(content.strip())
     return BreakAffect(
         emotions=emotions[:MAX_EMOTIONS],
         trust=_num(rel.get("trust"), -0.05, 0.05),
         closeness=_num(rel.get("closeness"), -0.05, 0.05),
         reason=_text(rel.get("reason")),
         milestone=milestone,
+        self_facts=self_facts[:MAX_SELF_FACTS],
     )
 
 

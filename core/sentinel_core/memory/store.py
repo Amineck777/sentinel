@@ -460,6 +460,14 @@ ALTER TABLE episodes ADD COLUMN kind TEXT NOT NULL DEFAULT 'normal';
 ALTER TABLE affect_feelings ADD COLUMN episode_id TEXT
 """
 
+# 版17: エヴァ自身の事実と長期の揺らぎ(ADR 0118 PR5)
+# - facts.subject: master(マスターについて)/ self(キャラ自身について。source_character_id のキャラ)
+# - affect_state.drift_at: 長期の揺らぎ(drift)を最後に見直した時刻
+_V17 = """
+ALTER TABLE facts ADD COLUMN subject TEXT NOT NULL DEFAULT 'master';
+ALTER TABLE affect_state ADD COLUMN drift_at TEXT
+"""
+
 MIGRATIONS: list[str] = [
     _V1,
     _V2,
@@ -477,6 +485,7 @@ MIGRATIONS: list[str] = [
     _V14,
     _V15,
     _V16,
+    _V17,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 

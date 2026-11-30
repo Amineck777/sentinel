@@ -308,6 +308,11 @@ class LongTermStore:
                 mentioned.append((fid, fact.content, fact.about))
                 known.append((fid, fact.content, fact.confidence))  # 同じ回の中の重複も防ぐ
                 counts["facts"] += 1
+            # キャラ自身の事実(疑似感情 PR5)。似たものがすでにあれば足さない
+            if result.affect and result.affect.self_facts and character_id:
+                counts["facts"] += self._save_self_facts(
+                    c, batch, result.affect.self_facts, character_id, messages, model, now
+                )
             for corr in result.corrections:
                 changed = self._apply_correction(c, batch, corr, character_id, model, now, messages)
                 if changed is not None:
@@ -466,6 +471,50 @@ class LongTermStore:
             self._write_fact(c, fid, fact, character_id, model, now)
         return fid
 
+    def _save_self_facts(
+        self,
+        c: sqlite3.Connection,
+        batch: graph.Batch,
+        contents: list[str],
+        character_id: str,
+        messages: list[PendingMessage],
+        model: str | None,
+        now: str,
+    ) -> int:
+        """キャラ自身について気づいたこと(subject=self)を、そのキャラの事実として足す。
+
+        会話からの推測なので kind=inference、確かさ・大事さは控えめにする。
+        記憶の窓に出るので、人格の設定とずれたものはマスターが「忘れる」で消せる。
+        """
+        known = [
+            str(r["content"])
+            for r in c.execute(
+                "SELECT content FROM facts WHERE status='active' AND subject='self' "
+                "AND source_character_id=?",
+                (character_id,),
+            )
+        ]
+        sources = [m.id for m in messages if m.role == "assistant"][-2:]
+        added = 0
+        for content in contents:
+            if any(is_similar(k, content) for k in known):
+                continue
+            fact = NewFact(
+                category="preference",
+                content=content,
+                kind="inference",
+                confidence=0.6,
+                importance=0.4,
+                expires_at=None,
+                source_message_ids=sources,
+            )
+            fid = _new_id()
+            with graph.tracked(c, batch, "create", "fact", fid):
+                self._write_fact(c, fid, fact, character_id, model, now, subject="self")
+            known.append(content)
+            added += 1
+        return added
+
     @staticmethod
     def _write_fact(
         c: sqlite3.Connection,
@@ -474,11 +523,12 @@ class LongTermStore:
         character_id: str | None,
         model: str | None,
         now: str,
+        subject: str = "master",
     ) -> None:
         c.execute(
             "INSERT INTO facts(id,category,content,kind,confidence,importance,expires_at,"
             "source_message_ids,source_character_id,extractor_model,created_at,updated_at,"
-            "valid_from) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "valid_from,subject) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 fid,
                 fact.category,
@@ -493,6 +543,7 @@ class LongTermStore:
                 now,
                 now,
                 fact.valid_from,
+                subject,
             ),
         )
         graph.index_text(c, "fact", fid, fact.content)
@@ -583,13 +634,14 @@ class LongTermStore:
 
     # --- 読む ---
     def active_facts(self, limit: int = 40) -> list[dict[str, Any]]:
-        """有効な事実を、固定枠 → 重要度 → 新しい順で。
+        """マスターについての有効な事実を、固定枠 → 重要度 → 新しい順で。
 
         記憶づくりに「すでに覚えていること」として渡す(重複と訂正を見分けさせるため)。
+        キャラ自身の事実(subject=self)は入れない(固定枠にも入れない。話題が合ったときだけ)。
         """
         with self._tx() as c:
             rows = c.execute(
-                "SELECT * FROM facts WHERE status='active' "
+                "SELECT * FROM facts WHERE status='active' AND subject='master' "
                 "ORDER BY pinned DESC, importance DESC, updated_at DESC, rowid DESC LIMIT ?",
                 (limit,),
             ).fetchall()
