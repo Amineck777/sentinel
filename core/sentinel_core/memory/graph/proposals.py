@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from sentinel_core.db import now_iso
 from sentinel_core.memory.graph.base import (
     Batch,
     GraphError,
@@ -20,7 +21,6 @@ from sentinel_core.memory.graph.edits import _judge_edge
 from sentinel_core.memory.graph.history import HistoryMixin
 from sentinel_core.memory.graph.links import add_edge, has_edge
 from sentinel_core.memory.graph.revisions import snapshot, tracked
-from sentinel_core.memory.store import now_iso
 
 
 class ProposalsMixin(HistoryMixin):

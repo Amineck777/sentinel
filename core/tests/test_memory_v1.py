@@ -24,12 +24,12 @@ from fastapi.testclient import TestClient
 
 from sentinel_core.api.app import create_app
 from sentinel_core.character.pack import load_pack
+from sentinel_core.db import Store
+from sentinel_core.db import migrations as migrations_mod
 from sentinel_core.llm.client import LLMUnavailableError
 from sentinel_core.llm.openai_compat import OpenAICompatClient
-from sentinel_core.memory import store as store_mod
-from sentinel_core.memory.budget import estimate_message_tokens, estimate_tokens
-from sentinel_core.memory.store import Store
 from sentinel_core.settings import Settings
+from sentinel_core.token_budget import estimate_message_tokens, estimate_tokens
 
 TOKEN = "test-token"
 H = {"X-Sentinel-Token": TOKEN}
@@ -287,8 +287,8 @@ def test_usage_is_read_from_last_chunk():
 def test_v4_fills_character_id_of_existing_messages(tmp_path: Path, monkeypatch):
     db = tmp_path / "t.db"
     # まず版3までの DB を作り、古い会話を入れておく
-    monkeypatch.setattr(store_mod, "MIGRATIONS", store_mod.MIGRATIONS[:3])
-    monkeypatch.setattr(store_mod, "SCHEMA_VERSION", 3)
+    monkeypatch.setattr(migrations_mod, "MIGRATIONS", migrations_mod.MIGRATIONS[:3])
+    monkeypatch.setattr(migrations_mod, "SCHEMA_VERSION", 3)
     old = Store(db)
     sid = old.ensure_session(None, "eva")
     with closing(sqlite3.connect(db)) as c, c:
@@ -300,7 +300,7 @@ def test_v4_fills_character_id_of_existing_messages(tmp_path: Path, monkeypatch)
     monkeypatch.undo()
 
     store = Store(db)  # 版4(と、それ以降)を当てる
-    assert store.schema_version == store_mod.SCHEMA_VERSION  # 版4以降をすべて当てる
+    assert store.schema_version == migrations_mod.SCHEMA_VERSION  # 版4以降をすべて当てる
     with closing(sqlite3.connect(db)) as c:
         row = c.execute("SELECT character_id FROM messages WHERE id='m1'").fetchone()
     assert row == ("eva",)

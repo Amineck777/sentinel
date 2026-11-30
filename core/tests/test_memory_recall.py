@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from sentinel_core.api.app import create_app
 from sentinel_core.character.registry import CharacterRegistry
+from sentinel_core.db import Store
 from sentinel_core.memory.embedder import EmbedError, ollama_base
 from sentinel_core.memory.longterm import (
     Extraction,
@@ -29,7 +30,6 @@ from sentinel_core.memory.longterm import (
 )
 from sentinel_core.memory.recall import Recaller, relative_day
 from sentinel_core.memory.scheduler import MemoryScheduler
-from sentinel_core.memory.store import Store
 from sentinel_core.settings import Settings
 
 TOKEN = "test-token"

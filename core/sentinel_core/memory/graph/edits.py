@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from sentinel_core.db import now_iso
 from sentinel_core.memory.graph.base import (
     EDITABLE,
     ENTITY_KINDS,
@@ -22,7 +23,6 @@ from sentinel_core.memory.graph.base import (
 from sentinel_core.memory.graph.dates import local_day
 from sentinel_core.memory.graph.links import add_edge
 from sentinel_core.memory.graph.revisions import index_text, snapshot, tracked
-from sentinel_core.memory.store import now_iso
 
 
 class EditsMixin:

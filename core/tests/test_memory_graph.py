@@ -22,7 +22,8 @@ from fastapi.testclient import TestClient
 
 from sentinel_core.api.app import create_app
 from sentinel_core.character.registry import CharacterRegistry
-from sentinel_core.memory import store as store_mod
+from sentinel_core.db import Store
+from sentinel_core.db import migrations as migrations_mod
 from sentinel_core.memory.graph import ConflictError, GraphError, MemoryGraph
 from sentinel_core.memory.longterm import (
     Correction,
@@ -32,7 +33,6 @@ from sentinel_core.memory.longterm import (
     NewFact,
 )
 from sentinel_core.memory.scheduler import MemoryScheduler
-from sentinel_core.memory.store import Store
 from sentinel_core.settings import Settings
 
 TOKEN = "test-token"
@@ -141,8 +141,8 @@ def _origin(store: Store, item_id: str) -> str:
 
 def test_v7_builds_nodes_and_supersedes_edges_from_existing_memory(tmp_path: Path, monkeypatch):
     db = tmp_path / "t.db"
-    monkeypatch.setattr(store_mod, "MIGRATIONS", store_mod.MIGRATIONS[:6])
-    monkeypatch.setattr(store_mod, "SCHEMA_VERSION", 6)
+    monkeypatch.setattr(migrations_mod, "MIGRATIONS", migrations_mod.MIGRATIONS[:6])
+    monkeypatch.setattr(migrations_mod, "SCHEMA_VERSION", 6)
     old = Store(db)
     lt = LongTermStore(db)
     # 版6のころの書き方を再現する(ノードの表はまだ無い)
@@ -166,7 +166,7 @@ def test_v7_builds_nodes_and_supersedes_edges_from_existing_memory(tmp_path: Pat
     monkeypatch.undo()
 
     store = Store(db)  # 版7を当てる
-    assert store.schema_version == store_mod.SCHEMA_VERSION
+    assert store.schema_version == migrations_mod.SCHEMA_VERSION
     assert (tmp_path / "t.db.bak-v6").exists()  # 上げる前の複製
     assert _origin(store, "f1") == "extracted"
     assert _origin(store, "f3") == "inferred"  # 推測の事実は inferred

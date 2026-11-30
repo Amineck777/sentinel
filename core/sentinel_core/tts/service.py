@@ -19,8 +19,8 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from sentinel_core.character.registry import CharacterRegistry
+from sentinel_core.db import Store
 from sentinel_core.events import EventHub
-from sentinel_core.memory.store import Store
 from sentinel_core.tts.base import Speech, TTSEngine, TTSUnavailableError, VoiceParams
 
 ENABLED_KEY = "voice.enabled"

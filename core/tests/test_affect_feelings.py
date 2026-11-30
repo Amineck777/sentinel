@@ -14,12 +14,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from sentinel_core.api.app import create_app
+from sentinel_core.db import Store
 from sentinel_core.emotion import body, feelings, memo, rules
 from sentinel_core.emotion.engine import AffectEngine
 from sentinel_core.emotion.feelings import Feeling
 from sentinel_core.emotion.rules import Context
 from sentinel_core.expression import TurnExpression
-from sentinel_core.memory.store import Store
 from sentinel_core.settings import Settings
 
 TOKEN = "test-token"

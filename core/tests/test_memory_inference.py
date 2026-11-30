@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 
 from sentinel_core.api.app import create_app
 from sentinel_core.character.registry import CharacterRegistry
+from sentinel_core.db import Store
 from sentinel_core.memory.graph import MemoryGraph
 from sentinel_core.memory.inferrer import MAX_CONFIDENCE, InferenceError, Pair, parse
 from sentinel_core.memory.longterm import (
@@ -31,7 +32,6 @@ from sentinel_core.memory.longterm import (
     NewFact,
 )
 from sentinel_core.memory.scheduler import MemoryScheduler
-from sentinel_core.memory.store import Store
 from sentinel_core.settings import Settings
 
 TOKEN = "test-token"

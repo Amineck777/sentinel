@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from sentinel_core.db import now_iso
 from sentinel_core.memory import graph
 from sentinel_core.memory.longterm.base import StoreBase
 from sentinel_core.memory.longterm.models import MemoryHit
@@ -14,7 +15,6 @@ from sentinel_core.memory.longterm.vectors import (
     pack_vector,
     unpack_vector,
 )
-from sentinel_core.memory.store import now_iso
 
 
 class SemanticMixin(StoreBase):

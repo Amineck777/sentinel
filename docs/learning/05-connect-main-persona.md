@@ -32,7 +32,7 @@ SENTINEL は**system を送らない**・**思考を切る**・**返答をモデ
 - Pack の読み込み: `core/sentinel_core/character/pack.py`(`llm.model` / `llm.system_prompt`)
 - system を送るかの分岐: `core/sentinel_core/agent/service.py` の `_generate_turn`
 - 思考オフと、受け付けないサーバーへのやり直し: `core/sentinel_core/llm/openai_compat.py`
-- DB の版3(`messages.model` 列): `core/sentinel_core/memory/store.py` の `_V3`
+- DB の版3(`messages.model` 列): `core/sentinel_core/db/migrations.py` の `_V3`
 - 私的 Pack を入れる道具: `scripts/install_pack.py`
 
 ### 起動したらエヴァから挨拶する

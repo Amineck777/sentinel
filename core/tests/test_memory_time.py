@@ -23,6 +23,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from sentinel_core.api.app import create_app
+from sentinel_core.db import Store, now_iso
 from sentinel_core.memory import graph
 from sentinel_core.memory.extractor import parse
 from sentinel_core.memory.graph import GraphError, MemoryGraph, normalize_when
@@ -34,7 +35,6 @@ from sentinel_core.memory.longterm import (
     PendingMessage,
 )
 from sentinel_core.memory.recall import Recaller, format_block, when_text
-from sentinel_core.memory.store import Store, now_iso
 from sentinel_core.settings import Settings
 
 TOKEN = "test-token"

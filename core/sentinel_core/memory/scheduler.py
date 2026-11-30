@@ -27,16 +27,16 @@ import time
 from collections.abc import Callable, Sequence
 
 from sentinel_core.character.registry import CharacterRegistry
+from sentinel_core.db import now_iso
 from sentinel_core.emotion.engine import AffectEngine
 from sentinel_core.llm.client import LLMClient, LLMUnavailableError
 from sentinel_core.memory import graph
-from sentinel_core.memory.budget import estimate_message_tokens
 from sentinel_core.memory.embedder import Embedder, EmbedError
 from sentinel_core.memory.extractor import ExtractionError, extract
 from sentinel_core.memory.inferrer import InferenceError, Pair, infer
 from sentinel_core.memory.longterm import LongTermStore, PendingMessage
 from sentinel_core.memory.organizer import Organizer
-from sentinel_core.memory.store import now_iso
+from sentinel_core.token_budget import estimate_message_tokens
 
 log = logging.getLogger("sentinel.memory")
 

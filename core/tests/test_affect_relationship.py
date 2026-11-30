@@ -15,13 +15,13 @@ from typing import Any
 import pytest
 
 from sentinel_core.character.registry import CharacterRegistry
+from sentinel_core.db import Store
 from sentinel_core.emotion import body, judge, memo, relationship
 from sentinel_core.emotion.engine import AffectEngine
 from sentinel_core.emotion.judge import BreakAffect, BreakEmotion
 from sentinel_core.memory.extractor import build_messages
 from sentinel_core.memory.longterm import LongTermStore
 from sentinel_core.memory.scheduler import MemoryScheduler
-from sentinel_core.memory.store import Store
 
 JST = timezone(timedelta(hours=9))
 

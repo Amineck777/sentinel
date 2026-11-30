@@ -21,9 +21,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from sentinel_core.db import now_iso
 from sentinel_core.llm.client import LLMClient
 from sentinel_core.memory import graph
-from sentinel_core.memory.store import now_iso
 
 log = logging.getLogger("sentinel.memory")
 

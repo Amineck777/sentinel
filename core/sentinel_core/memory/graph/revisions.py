@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from sentinel_core.db import now_iso
 from sentinel_core.memory.graph.base import (
     _ENTITY_IN,
     _KEY_FIELDS,
@@ -27,7 +28,6 @@ from sentinel_core.memory.graph.base import (
     new_id,
 )
 from sentinel_core.memory.graph.dates import node_status
-from sentinel_core.memory.store import now_iso
 
 
 def default_origin(item_type: str, row: dict[str, Any]) -> str:
