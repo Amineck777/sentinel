@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from sentinel_core.db import json_str_list, new_id
 from sentinel_core.memory.graph.base import (
     EDITABLE,
     ENTITY_KINDS,
@@ -41,11 +42,9 @@ from sentinel_core.memory.graph.base import (
     ConflictError,
     GraphError,
     NotFoundError,
-    _json_list,
     aliases_of,
     connect,
     item_text,
-    new_id,
 )
 from sentinel_core.memory.graph.dates import day_start, local_day, node_status, normalize_when
 from sentinel_core.memory.graph.edits import EditsMixin
@@ -169,17 +168,15 @@ class MemoryGraph(ViewsMixin, EditsMixin, ProposalsMixin, HistoryMixin, PurgeMix
             # 発言 ID → それを元にした出来事(出来事は会話のまとまり全体を出典に持つ)
             by_message: dict[str, str] = {}
             for r in c.execute("SELECT id, source_message_ids FROM episodes"):
-                for m in _json_list(r["source_message_ids"]):
+                for m in json_str_list(r["source_message_ids"]):
                     by_message.setdefault(m, r["id"])
             rows = c.execute(
                 "SELECT f.id, f.source_message_ids FROM facts f WHERE NOT EXISTS "
                 "(SELECT 1 FROM mem_edges e WHERE e.dst=f.id AND e.type='mentions')"
             ).fetchall()
             for r in rows:
-                episode = next(
-                    (by_message[m] for m in _json_list(r["source_message_ids"]) if m in by_message),
-                    None,
-                )
+                ids = json_str_list(r["source_message_ids"])
+                episode = next((by_message[m] for m in ids if m in by_message), None)
                 if episode is not None:
                     added += link_mentions(c, batch, episode, r["id"])
         return added

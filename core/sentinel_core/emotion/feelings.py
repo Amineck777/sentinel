@@ -16,7 +16,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from sentinel_core.emotion.body import BodyParams, decay
+from sentinel_core.emotion.body import BodyParams, clamp, decay
 
 # これより弱くなった気持ちは「もう無い」とみなす
 FADED = 0.05
@@ -164,10 +164,6 @@ class Feeling:
     source: str = ""  # rule:名前 / tag / manual / extract(PR4)
 
 
-def _clamp(x: float, lo: float, hi: float) -> float:
-    return max(lo, min(hi, x))
-
-
 def gain(kind: str, levels: Mapping[str, float], p: BodyParams) -> float:
     """体の今の調子による感じやすさ。Π(1 + 係数 × (値 − 基準点))、0.3〜2.0 に収める。
 
@@ -177,7 +173,7 @@ def gain(kind: str, levels: Mapping[str, float], p: BodyParams) -> float:
     for hormone, k in KINDS[kind].gains.items():
         base = p.specs[hormone].set_point + p.drift.get(hormone, 0.0) if hormone in p.specs else 0.5
         g *= 1 + k * (levels[hormone] - base)
-    return _clamp(g, 0.3, 2.0)
+    return clamp(g, 0.3, 2.0)
 
 
 def intensity_now(f: Feeling, now: datetime) -> float:
@@ -235,7 +231,7 @@ def pad_summary(
         p += kp * c.intensity * weight
         a += ka * c.intensity * weight
         d += kd * c.intensity * weight
-    return (_clamp(p, -1, 1), _clamp(a, -1, 1), _clamp(d, -1, 1))
+    return (clamp(p, -1, 1), clamp(a, -1, 1), clamp(d, -1, 1))
 
 
 # 文ごとの表情の推測が「ふつう」のとき、一番強い気持ちの顔へ寄せる最小の強さ

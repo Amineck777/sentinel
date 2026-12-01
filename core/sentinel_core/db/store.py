@@ -15,7 +15,6 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-import uuid
 from collections.abc import Sequence
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -23,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import sentinel_core.db.migrations as migrations
+from sentinel_core.db.values import new_id
 from sentinel_core.token_budget import estimate_message_tokens
 
 
@@ -32,16 +32,8 @@ class SchemaTooNewError(RuntimeError):
 
 def now_iso() -> str:
     """今の時刻(UTC・ISO 8601・秒精度)。DB に入れる時刻はすべてこの形。"""
-    return _now()
-
-
-def _now() -> str:
-    # UTC・ISO 8601。表示時のローカライズはUI側の責務
+    # 表示時のローカライズは UI 側の責務
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-
-
-def _new_id() -> str:
-    return uuid.uuid4().hex
 
 
 class Store:
@@ -110,8 +102,8 @@ class Store:
                 row = c.execute("SELECT id FROM sessions WHERE id=?", (session_id,)).fetchone()
                 if row:
                     return session_id
-            sid = session_id or _new_id()
-            now = _now()
+            sid = session_id or new_id()
+            now = now_iso()
             c.execute(
                 "INSERT INTO sessions(id,title,character_id,created_at,updated_at) "
                 "VALUES(?,?,?,?,?)",
@@ -168,14 +160,14 @@ class Store:
         character_id: str | None = None,
     ) -> str:
         """発言を1件追記する。character_id は「どのキャラとの会話か」(汎用モードは None)。"""
-        mid = _new_id()
+        mid = new_id()
         with closing(self._connect()) as c, c:
             c.execute(
                 "INSERT INTO messages(id,session_id,role,content,created_at,model,character_id) "
                 "VALUES(?,?,?,?,?,?,?)",
-                (mid, session_id, role, content, _now(), model, character_id),
+                (mid, session_id, role, content, now_iso(), model, character_id),
             )
-            c.execute("UPDATE sessions SET updated_at=? WHERE id=?", (_now(), session_id))
+            c.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now_iso(), session_id))
         return mid
 
     def history(self, session_id: str, limit: int = 40) -> list[dict[str, str]]:
@@ -256,7 +248,7 @@ class Store:
         traces は思い出した記憶ごとの「なぜ入れたか」(memory/recall.py の RecallResult.trace)。
         affect はそのターンの体と気持ちの要約(版15。emotion/engine/views.py の inner_state)。
         """
-        lid = _new_id()
+        lid = new_id()
         with closing(self._connect()) as c, c:
             c.execute(
                 "INSERT INTO turn_logs(id,session_id,message_id,character_id,model,persona_hash,"
@@ -335,5 +327,5 @@ class Store:
                 "INSERT INTO kv(key,value,updated_at) VALUES(?,?,?) "
                 "ON CONFLICT(key) DO UPDATE SET "
                 "value=excluded.value, updated_at=excluded.updated_at",
-                (key, value, _now()),
+                (key, value, now_iso()),
             )

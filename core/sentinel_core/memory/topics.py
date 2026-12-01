@@ -14,7 +14,6 @@ LLM に短い名前を付けさせる(「Python の勉強」「田中さんと�
 
 from __future__ import annotations
 
-import json
 import logging
 import sqlite3
 from collections.abc import Sequence
@@ -23,6 +22,7 @@ from typing import Any
 
 from sentinel_core.db import now_iso
 from sentinel_core.llm.client import LLMClient
+from sentinel_core.llm.json_reply import json_object
 from sentinel_core.memory import graph
 
 log = logging.getLogger("sentinel.memory")
@@ -181,13 +181,7 @@ async def name_groups(llm: LLMClient, groups: Sequence[Group], model: str | None
 
 def parse_names(text: str, n: int) -> dict[int, str]:
     """LLM の出力を読む。範囲外の番号・空の名前は捨て、長すぎる名前は切る。"""
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end <= start:
-        raise TopicError(f"JSON が見つかりません: {text[:80]!r}")
-    try:
-        data = json.loads(text[start : end + 1])
-    except json.JSONDecodeError as e:
-        raise TopicError(f"JSON として読めません: {e}") from e
+    data = json_object(text, TopicError)
     items = data.get("names") if isinstance(data, dict) else None
     out: dict[int, str] = {}
     for x in items if isinstance(items, list) else []:

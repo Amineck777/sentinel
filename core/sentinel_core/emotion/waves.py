@@ -21,7 +21,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
-from sentinel_core.emotion.body import BodyParams, in_night
+from sentinel_core.emotion.body import BodyParams, clamp, in_night
 
 BANDS = ("delta", "theta", "alpha", "beta", "gamma")
 LABELS = {
@@ -36,10 +36,6 @@ LABELS = {
 TALK_HALF_MIN = 5.0
 # 話す速さを変える幅(±5%)
 SPEED_RANGE = 0.05
-
-
-def _clamp(x: float, lo: float = 0.0, hi: float = 1.0) -> float:
-    return max(lo, min(hi, x))
 
 
 def _dev(lv: Mapping[str, float], p: BodyParams, name: str) -> float:
@@ -81,11 +77,11 @@ def compute(
     """
     talk = 0.0 if idle_min is None else 0.5 ** (max(0.0, idle_min) / TALK_HALF_MIN)
     rest = 1.0 - talk
-    sleepy = _clamp(0.6 * lv["sleep_pressure"] + 0.8 * lv["melatonin"])
+    sleepy = clamp(0.6 * lv["sleep_pressure"] + 0.8 * lv["melatonin"])
     # 夜に sleep_gap_minutes 以上黙っていれば「眠っている」(睡眠圧の計算と同じ条件)
     asleep = idle_min is None or (idle_min >= p.sleep_gap_min and in_night(now, p))
-    tense = _clamp(2 * max(0.0, _dev(lv, p, "cortisol")))
-    spark = _clamp(2.5 * (max(0.0, _dev(lv, p, "dopamine")) + _dev(lv, p, "noradrenaline")) - 0.1)
+    tense = clamp(2 * max(0.0, _dev(lv, p, "cortisol")))
+    spark = clamp(2.5 * (max(0.0, _dev(lv, p, "dopamine")) + _dev(lv, p, "noradrenaline")) - 0.1)
 
     raw = {
         "delta": rest * sleepy * (1.0 if asleep else 0.15),

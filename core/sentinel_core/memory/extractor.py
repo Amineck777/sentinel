@@ -14,7 +14,6 @@ LLM の出力は崩れることがある(余計な前置き、``` の囲み、�
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
@@ -22,6 +21,7 @@ from typing import Any
 
 from sentinel_core.emotion import judge
 from sentinel_core.llm.client import LLMClient
+from sentinel_core.llm.json_reply import json_object
 from sentinel_core.memory.graph import ENTITY_KINDS, name_keys, normalize_when
 from sentinel_core.memory.longterm import (
     FACT_CATEGORIES,
@@ -221,14 +221,7 @@ def _local_time(created_at: str) -> str:
 
 
 def _load_json(text: str) -> dict[str, Any]:
-    # ```json ... ``` の囲みや前置きがあっても、最初の { から最後の } までを読む
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end <= start:
-        raise ExtractionError(f"JSON が見つかりません: {text[:80]!r}")
-    try:
-        data = json.loads(text[start : end + 1])
-    except json.JSONDecodeError as e:
-        raise ExtractionError(f"JSON として読めません: {e}") from e
+    data = json_object(text, ExtractionError)
     if not isinstance(data, dict):
         raise ExtractionError("JSON の一番外側がオブジェクトではありません")
     return data

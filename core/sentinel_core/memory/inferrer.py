@@ -15,12 +15,12 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from sentinel_core.llm.client import LLMClient
+from sentinel_core.llm.json_reply import json_object
 
 # LLM に選ばせる関係の種類(設計書 §5)。similar_to(距離で計算)・contradicts(夜の整理)・
 # mentions / supersedes / precedes(確実に分かる線)は、ここでは作らない
@@ -119,13 +119,7 @@ async def infer(llm: LLMClient, pairs: Sequence[Pair], model: str | None) -> lis
 
 def parse(text: str, pairs: Sequence[Pair]) -> list[Relation]:
     """LLM の出力を Relation の並びにする。使えない項目は黙って捨てる。"""
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end <= start:
-        raise InferenceError(f"JSON が見つかりません: {text[:80]!r}")
-    try:
-        data = json.loads(text[start : end + 1])
-    except json.JSONDecodeError as e:
-        raise InferenceError(f"JSON として読めません: {e}") from e
+    data = json_object(text, InferenceError)
     items = data.get("relations") if isinstance(data, dict) else None
     out: list[Relation] = []
     seen: set[int] = set()

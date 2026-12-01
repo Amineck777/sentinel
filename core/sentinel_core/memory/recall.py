@@ -23,7 +23,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import math
 from collections.abc import Callable, Collection
@@ -31,6 +30,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any
 
+from sentinel_core.db import json_str_list
 from sentinel_core.memory.embedder import Embedder, EmbedError
 from sentinel_core.memory.graph import ENTITY_KINDS
 from sentinel_core.memory.inferrer import KIND_NAME
@@ -146,7 +146,7 @@ def _episode_entry(pick: _Pick, row: dict[str, Any]) -> _Entry | None:
     """出来事。汎用モードでは入れない。まだ短期記憶に入っている会話の出来事も入れない。"""
     if not pick.include_episodes or len(pick.episodes) >= MAX_RECALLED_EPISODES:
         return None
-    if pick.exclude & set(_json_list(row["source_message_ids"])):
+    if pick.exclude & set(json_str_list(row["source_message_ids"])):
         return None  # まだ短期記憶に入っている会話の出来事
     return row["summary"], row, pick.episodes
 
@@ -633,11 +633,3 @@ def _expired(fact: dict[str, Any], today: date) -> bool:
         return date.fromisoformat(str(exp)) < today
     except ValueError:
         return False
-
-
-def _json_list(value: Any) -> list[str]:
-    try:
-        data = json.loads(value or "[]")
-    except (TypeError, ValueError):
-        return []
-    return [str(x) for x in data] if isinstance(data, list) else []

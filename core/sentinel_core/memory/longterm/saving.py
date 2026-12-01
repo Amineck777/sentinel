@@ -8,10 +8,10 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from sentinel_core.db import now_iso
+from sentinel_core.db import new_id, now_iso
 from sentinel_core.emotion import judge
 from sentinel_core.memory import graph
-from sentinel_core.memory.longterm.base import StoreBase, _new_id
+from sentinel_core.memory.longterm.base import StoreBase
 from sentinel_core.memory.longterm.models import (
     Correction,
     Extraction,
@@ -48,7 +48,7 @@ class SavingMixin(StoreBase):
         with self._tx() as c:
             eid: str | None = None
             if result.episode is not None:
-                eid = _new_id()
+                eid = new_id()
                 with graph.tracked(c, batch, "create", "episode", eid):
                     self._insert_episode(
                         c, eid, session_id, character_id, messages, result, model, now
@@ -101,7 +101,7 @@ class SavingMixin(StoreBase):
                 "model,n_episodes,n_facts,n_corrections,started_at,duration_ms) "
                 "VALUES(?,?,?,?,?,'done',?,?,?,?,?,?)",
                 (
-                    _new_id(),
+                    new_id(),
                     session_id,
                     character_id,
                     messages[0].rowid,
@@ -205,7 +205,7 @@ class SavingMixin(StoreBase):
         action: str = "create",
         origin: str | None = None,
     ) -> str:
-        fid = _new_id()
+        fid = new_id()
         with graph.tracked(c, batch, action, "fact", fid, origin=origin):
             self._write_fact(c, fid, fact, character_id, model, now)
         return fid
@@ -247,7 +247,7 @@ class SavingMixin(StoreBase):
                 expires_at=None,
                 source_message_ids=sources,
             )
-            fid = _new_id()
+            fid = new_id()
             with graph.tracked(c, batch, "create", "fact", fid):
                 self._write_fact(c, fid, fact, character_id, model, now, subject="self")
             known.append(content)

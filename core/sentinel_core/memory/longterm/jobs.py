@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from sentinel_core.memory.longterm.base import StoreBase, _new_id
+from sentinel_core.db import new_id
+from sentinel_core.memory.longterm.base import StoreBase
 from sentinel_core.memory.longterm.models import PendingMessage
 
 
@@ -80,7 +81,7 @@ class JobsMixin(StoreBase):
                 "INSERT INTO memory_jobs(id,session_id,character_id,from_rowid,to_rowid,status,"
                 "model,started_at,duration_ms,error) VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (
-                    _new_id(),
+                    new_id(),
                     session_id,
                     character_id,
                     from_rowid,

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-import uuid
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -12,10 +11,6 @@ from pathlib import Path
 from sentinel_core.memory.longterm.vectors import _load_sqlite_vec
 
 log = logging.getLogger("sentinel.memory")
-
-
-def _new_id() -> str:
-    return uuid.uuid4().hex
 
 
 class StoreBase:

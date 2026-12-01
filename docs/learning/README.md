@@ -35,6 +35,7 @@
 | 25 | [アバターの舞台を動きの部品に分ける](25-split-avatar-stage.md) | 時刻 → 値の部品(まばたき・口・視線・姿勢・表情・衣装)、乱数を差し替えられる形、呼ぶ順番を守る、three.js を偽物にした差分テスト、浮動小数の時刻のずれ | 07, 18, 20, 23 |
 | 26 | [DB を一番下の層に分ける](26-db-layer.md) | memory/store.py → db/(移行 SQL と Store)、互換の読み込み直し、部品を動かして循環を避ける、monkeypatch が効く読み方、パッケージの `__init__` からの循環 | 03, 09, 22 |
 | 27 | [設定の置き場所の決まりと、既定値を1か所にする](27-settings-placement.md) | 歯車と config.yaml の分け方、Rust を正にして JSON の写しを cargo test で比べる、serde(default) の落とし穴、f32 と JSON | 07, 18, 20 |
+| 28 | [同じ形の小さな関数を1つにまとめる](28-shared-small-helpers.md) | LLM の返事から JSON を取り出す・id・JSON の列・clamp を1か所に、例外の型を引数で渡す、下の層に置いて循環を避ける、差分テストとわざと壊した偽物、ruff が消す import | 22, 23, 26 |
 
 ## ノートの書き方(自分用ルール)
 

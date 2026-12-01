@@ -7,13 +7,13 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from sentinel_core.db import json_str_list
 from sentinel_core.memory.graph.base import (
     _ENTITY_IN,
     _PREVIEW_CHARS,
     NotFoundError,
     _check_type,
     _item_type_of,
-    _json_list,
     _table,
     aliases_of,
     connect,
@@ -185,7 +185,7 @@ class ViewsMixin:
                 traced = sum(counts.values())
                 # 段階4より前の返答は、なぜ入れたかの記録が無い(入れた記憶の ID だけある)
                 r["traced"] = traced > 0
-                r["n_items"] = traced or len(_json_list(r.pop("recalled")))
+                r["n_items"] = traced or len(json_str_list(r.pop("recalled")))
                 r["n_related"] = counts.get("related", 0)
         return rows
 
@@ -200,7 +200,7 @@ class ViewsMixin:
             if row is None:
                 raise NotFoundError("その返答の記録は見つかりません")
             turn = dict(row)
-            recalled = _json_list(turn.pop("recalled"))
+            recalled = json_str_list(turn.pop("recalled"))
             _turn_texts(turn, 400)
             items = [
                 dict(r)
@@ -219,7 +219,7 @@ class ViewsMixin:
                 ]
             edge_ids: list[str] = []
             for it in items:
-                it["edge_ids"] = _json_list(it["edge_ids"])
+                it["edge_ids"] = json_str_list(it["edge_ids"])
                 edge_ids += [e for e in it["edge_ids"] if e not in edge_ids]
                 node = _node_brief(c, it["item_id"])
                 it.update(label=node["label"], kind=node["kind"], status=node["status"])

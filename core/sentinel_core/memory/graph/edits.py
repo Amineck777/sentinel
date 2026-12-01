@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from sentinel_core.db import now_iso
+from sentinel_core.db import new_id, now_iso
 from sentinel_core.memory.graph.base import (
     EDITABLE,
     ENTITY_KINDS,
@@ -18,7 +18,6 @@ from sentinel_core.memory.graph.base import (
     NotFoundError,
     _check_type,
     connect,
-    new_id,
 )
 from sentinel_core.memory.graph.dates import local_day
 from sentinel_core.memory.graph.links import add_edge
