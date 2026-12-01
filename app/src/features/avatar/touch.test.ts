@@ -2,6 +2,7 @@
 // どれも three.js や窓を使わない純粋な計算なので、座標と時刻を渡すだけで確かめられる。
 import { describe, expect, it } from "vitest";
 import { motionOffset, Posture } from "./pose";
+import { cursorCss, hoverCursor, pettingCursor } from "./touchCursor";
 import { GESTURE, GestureTracker } from "./touchGesture";
 import { classifyPoint, distanceToSegment, isHairMaterialName, type BoneMap } from "./touchParts";
 import { reactionOf } from "./touchReactions";
@@ -200,5 +201,25 @@ describe("触れたときの動き(pose.ts)", () => {
     p.petting = false;
     for (let i = 1; i <= 120; i++) p.update("idle", 2 + i / 30, 1 / 30, 0, 0);
     expect(Math.abs(p.update("idle", 6.03, 1 / 30, 0, 0).head.z - still)).toBeLessThan(0.05);
+  });
+});
+
+describe("手のカーソル(touchCursor.ts)", () => {
+  it("頭・髪は手のひら、ほかの部位は指、体の外はいつもの矢印", () => {
+    expect(hoverCursor("head")).toBe("palm");
+    expect(hoverCursor("hair")).toBe("palm");
+    expect(hoverCursor("chest")).toBe("point");
+    expect(hoverCursor(null)).toBe("default");
+  });
+
+  it("撫での往復ごとに手のひらの傾きが入れ替わる", () => {
+    expect(pettingCursor(2)).not.toBe(pettingCursor(3));
+    expect(pettingCursor(2)).toBe(pettingCursor(4));
+  });
+
+  it("絵は SVG の data URL で、クリックの点と代わりのカーソルが付く", () => {
+    expect(cursorCss("point")).toMatch(/^url\("data:image\/svg\+xml,.+"\) 16 3, pointer$/);
+    expect(cursorCss("palm")).toMatch(/\) 24 26, grab$/);
+    expect(cursorCss("default")).toBe("");
   });
 });

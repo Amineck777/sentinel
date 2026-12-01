@@ -28,6 +28,9 @@ class TouchIn(BaseModel):
     held_ms: int = Field(default=0, ge=0, le=3_600_000)
     woke: bool = False  # 居眠り中に触れて起こしたか
     speaking: bool = False  # アバターが話している・返事を待っている最中か(セリフで遮らない)
+    # 歯車の設定(チャット窓が今の値を付けて送る)
+    voice: bool = True  # セリフを読み上げるか
+    llm: bool = True  # ときどき LLM の一言を使うか
     session_id: str | None = None  # 読み上げの音声をどの会話の画面へ届けるか
 
 
@@ -40,6 +43,8 @@ async def post_touch(request: Request, body: TouchIn) -> dict[str, Any]:
         held_ms=body.held_ms,
         woke=body.woke,
         speaking=body.speaking,
+        voice=body.voice,
+        llm=body.llm,
     )
     service: TouchService = request.app.state.touch
     return service.handle(touch, body.session_id).to_json()

@@ -9,7 +9,8 @@
 を行い、セリフと表情を返す。表情と小さな動きはアバター窓がすぐ出しているので、
 ここが返す表情は「連打・拗ね」のように、窓だけでは決められないときだけ。
 
-会話の履歴には残さない(設計 v0.1 で決定)。記憶への残し方は PR4。
+会話の履歴には残さない(設計 v0.1 で決定)。触れた1回ずつは touch_log に書き、
+前の日の分を1日1件の出来事にまとめる(touch/log.py。PR4)。
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from sentinel_core.emotion.engine import AffectEngine
 from sentinel_core.emotion.engine.base import to_iso
 from sentinel_core.events import EventHub
 from sentinel_core.touch.lines import DEFAULT_LINES, TouchLines
+from sentinel_core.touch.log import TouchLog
 from sentinel_core.tts.service import SpeechService
 
 log = logging.getLogger("sentinel.touch")
@@ -64,6 +66,9 @@ class TouchConfig:
     llm_cooldown_sec: float = 120
     llm_wait_sec: float = 4
     llm_max_chars: int = 40
+    # 記憶への残し方(PR4)
+    log_keep_days: int = 30
+    summary_importance: float = 0.2
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> TouchConfig:
@@ -80,6 +85,8 @@ class TouchConfig:
             llm_cooldown_sec=float(d["llm_cooldown_sec"]),
             llm_wait_sec=float(d["llm_wait_sec"]),
             llm_max_chars=int(d["llm_max_chars"]),
+            log_keep_days=int(d["log_keep_days"]),
+            summary_importance=float(d["summary_importance"]),
         )
 
 
@@ -93,6 +100,9 @@ class Touch:
     held_ms: int = 0
     woke: bool = False  # 居眠り中に触れて起こしたか
     speaking: bool = False  # いま話している・返事を作っている最中か(セリフで遮らない)
+    # 歯車の設定(PR4)。voice: セリフを読み上げるか / llm: ときどき LLM の一言を使うか
+    voice: bool = True
+    llm: bool = True
 
 
 @dataclass
@@ -191,13 +201,13 @@ class TouchService:
         is_busy: Callable[[], bool] = lambda: False,
         quick_line: QuickLine | None = None,
         hub: EventHub | None = None,
-        llm_enabled: Callable[[], bool] = lambda: True,
+        touch_log: TouchLog | None = None,
         clock: Callable[[], float] = time.monotonic,
         rng: random.Random | None = None,
     ) -> None:
         """is_busy: 返事を生成中か(生成中はセリフを出さない)。clock は秒(テストで進める)。
         quick_line・hub: ときどき LLM の一言を作って画面へ届ける(無ければ固定のセリフだけ)。
-        llm_enabled: LLM の一言を使うか(歯車の設定。PR4)"""
+        touch_log: 触れた1回ずつを書く先(無ければ記録しない)"""
         self._characters = characters
         self._affect = affect
         self._speech = speech
@@ -216,7 +226,7 @@ class TouchService:
         self._strokes_today: dict[str, tuple[str, int]] = {}
         self._quick_line = quick_line
         self._hub = hub
-        self._llm_enabled = llm_enabled
+        self._log = touch_log
         self._last_llm: dict[str, float] = {}
         self._tasks: set[asyncio.Task[None]] = set()
 
@@ -241,22 +251,29 @@ class TouchService:
         result.feelings = self._feel(cid, t, stage, now)
 
         # 3) ときどき LLM の一言。固定のセリフはすぐ返し、間に合えば後から差し替える
-        if result.line and self._want_llm(cid, now):
+        if result.line and t.llm and self._want_llm(cid, now):
             self._last_llm[cid] = now
             result.llm_pending = True
             self._spawn(self._llm_line(t, stage, result.line, result.face, session_id))
 
         # 4) 声(LLM の一言を待つときは、確定してから読む)
         if result.line and not result.llm_pending:
-            result.spoke = self._say(result.line, result.face, session_id)
+            result.spoke = t.voice and self._say(result.line, result.face, session_id)
         if result.line:
             self._last_line[cid] = result.line
+
+        # 5) 記録(前の日の分のまとめもここで進む)。書けなくても反応は止めない
+        if self._log is not None:
+            try:
+                self._log.add(cid, t.part, t.gesture, t.strokes, stage)
+            except Exception:
+                log.exception("触れ合いを記録できませんでした(反応は続けます)")
         return result
 
     # --- ときどき LLM の一言(PR3) ---
 
     def _want_llm(self, cid: str, now: float) -> bool:
-        if self._quick_line is None or self._hub is None or not self._llm_enabled():
+        if self._quick_line is None or self._hub is None:
             return False
         if now - self._last_llm.get(cid, -1e9) < self._cfg.llm_cooldown_sec:
             return False
@@ -277,14 +294,14 @@ class TouchService:
         line = trim_line(got[0], self._cfg.llm_max_chars) if got else ""
         if not line or self._is_busy():
             # 間に合わなかった・空だった・その間に会話が始まった: 固定のセリフのまま
-            if not self._is_busy():
+            if not self._is_busy() and t.voice:
                 self._say(fixed, face, session_id)
             return
         assert got is not None
         cid = self._characters.active_id
         if cid:
             self._last_line[cid] = line
-        spoke = self._say(line, got[1], session_id)
+        spoke = t.voice and self._say(line, got[1], session_id)
         await self._hub.publish(
             {
                 "type": "touch_reply",

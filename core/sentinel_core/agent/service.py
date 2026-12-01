@@ -12,7 +12,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -173,6 +173,8 @@ class ChatService:
         self._mood: MoodTicker | None = None
         # ネット検索の係(agent/research.py。ADR 0119)。None なら検索しない
         self._research: ResearchService | None = None
+        # 今日の触れ合いの1行を作る関数(touch/log.py。ADR 0120 PR4)。None なら入れない
+        self._touch_note: Callable[[], str | None] | None = None
 
     def attach_memory(self, scheduler: MemoryScheduler, recaller: Recaller | None = None) -> None:
         """記憶づくりの予約係をつなぐ(予約係もこのクラスの「生成中か」を参照するので、後から渡す)。"""
@@ -190,6 +192,27 @@ class ChatService:
     def attach_research(self, research: ResearchService) -> None:
         """ネット検索の係をつなぐ(app.py が、ツールの登録を作ったあとに渡す)。"""
         self._research = research
+
+    def attach_touch_note(self, note: Callable[[], str | None]) -> None:
+        """今日の触れ合いを1行にする関数をつなぐ(アバターに触れる機能。ADR 0120 PR4)。"""
+        self._touch_note = note
+
+    def _with_touch(self, system: str | None, persona: str | None) -> str | None:
+        """今日の触れ合いの1行を、人格の文のすぐ後ろに差し込む。
+
+        このあと内面メモも人格の直後に入るので、並びは「人格 → 内面メモ → 触れ合い → 記憶」になる。
+        キャラなし・system を送らないモード・今日まだ触れていない日は何もしない。
+        """
+        if self._touch_note is None or system is None or persona is None:
+            return system
+        try:
+            note = self._touch_note()
+        except Exception:
+            log.exception("今日の触れ合いを読めませんでした(1行なしで返答します)")
+            return system
+        if not note:
+            return system
+        return persona + "\n\n" + note + system[len(persona) :]
 
     def is_generating(self) -> bool:
         """どこかのセッションで返答を生成中か。生成中は GPU を記憶づくりに使わせない。"""
@@ -288,7 +311,7 @@ class ChatService:
         if pack is None:
             return None
         persona = build_system(pack, self._characters.active_fragment())
-        system, _ = self._with_affect(persona, persona, pack)
+        system, _ = self._with_affect(self._with_touch(persona, persona), persona, pack)
         messages: list[dict[str, str]] = []
         if system is not None:
             messages.append({"role": "system", "content": system})
@@ -495,6 +518,9 @@ class ChatService:
         system, recalled, query_id = await self._with_memory(
             persona, history, cue, pack is not None
         )
+        # 今日の触れ合い(アバターに触れる機能。ADR 0120)。キャラがあるときだけ
+        if pack is not None:
+            system = self._with_touch(system, persona)
         # 内面メモ(今の体の調子と気持ちを言葉で)。人格の文と記憶の間に入れる(ADR 0118 §6)
         system, affect_log = self._with_affect(system, persona, pack)
         # 検索結果の欄(ADR 0119)

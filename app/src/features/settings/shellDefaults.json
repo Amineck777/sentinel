@@ -8,6 +8,9 @@
   "avatarFollowCursor": true,
   "avatarEmotionStrength": 0.45,
   "avatarSleepMinutes": 10,
+  "avatarTouch": true,
+  "avatarTouchVoice": true,
+  "avatarTouchLlm": true,
   "chatBesideAvatar": true,
   "windowsMoveTogether": true,
   "avatarHiddenParts": {}

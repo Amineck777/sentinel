@@ -100,6 +100,8 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
           strokes: t.strokes,
           held_ms: Math.round(t.heldMs),
           woke: t.woke,
+          voice: t.voice,
+          llm: t.llm,
           speaking: director.busy,
           session_id: sessionRef.current,
         }),

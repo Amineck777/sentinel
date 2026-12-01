@@ -96,5 +96,7 @@ touch:                                # アバターに触れる機能(docs/adr/
   llm_cooldown_sec: 120               # 前に LLM の一言を作ってから、次に作れるまでの秒数
   llm_wait_sec: 4                     # LLM の一言を待つ最長の秒数。過ぎたら固定のセリフのまま
   llm_max_chars: 40                   # LLM の一言の長さの上限(文字)。長ければ文の切れ目で切る
+  log_keep_days: 30                   # 触れた1回ずつの記録を残す日数(まとめた出来事は消えない)
+  summary_importance: 0.2             # 前の日の触れ合いをまとめた出来事の大事さ(会話の出来事より低め)
 app:
   language: "ja"

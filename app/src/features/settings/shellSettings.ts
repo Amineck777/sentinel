@@ -21,6 +21,12 @@ export type ShellSettings = {
   avatarEmotionStrength: number;
   /** 何分操作が無いと居眠りするか。0 で居眠りしない */
   avatarSleepMinutes: number;
+  /** アバターに触れる(つつく・撫でる)。オフなら左クリックは窓の移動だけ */
+  avatarTouch: boolean;
+  /** 触れたときのセリフを読み上げる(声の設定がオンのときだけ) */
+  avatarTouchVoice: boolean;
+  /** 触れたときに、ときどき LLM に一言を作らせる */
+  avatarTouchLlm: boolean;
   /** 起動時とホットキーでチャットを開くとき、アバターの横に出す */
   chatBesideAvatar: boolean;
   /** アバター窓とチャット窓を一緒に動かす(どちらを動かしても、もう片方が付いてくる) */

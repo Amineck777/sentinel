@@ -336,7 +336,7 @@ core\.venv\Scripts\python.exe scripts\bench_memory.py --facts 1000 3000
 - エヴァの声は VOICEVOX「暁記ミタマ」。**公開・配布する前に利用規約を確認し、クレジット「VOICEVOX:暁記ミタマ」を表示する**
 - VOICEVOX CORE は 0.17.0 で固定(`scripts/setup_voicevox_core.py`)。上げるときは学習ノート 08 の手順で確かめる
 
-## アバターに触れる(設計 v0.1・ADR 0120。PR1 = 押し方と部位の判定、PR2 = セリフと疑似感情、PR3 = ときどき LLM の一言)
+## アバターに触れる(設計 v0.1・ADR 0120。PR1 = 押し方と部位の判定、PR2 = セリフと疑似感情、PR3 = ときどき LLM の一言、PR4 = 記憶・歯車の設定・手のカーソル)
 
 設計: Claude Doc「アバターに触れる機能 設計 v0.1」。左クリックで「タッチ・撫で・窓の移動」を見分け、触れた部位ごとに反応を変える。
 2026-12-01 に悠斗が決定: **断る部位は無し**(どの部位も受け入れ、部位ごとに反応を変える)。
@@ -357,6 +357,8 @@ core\.venv\Scripts\python.exe scripts\bench_memory.py --facts 1000 3000
 | 断る部位(キャラごと) | 同じ `touch.yaml` の `refuse_parts:`・`refusal:` | エヴァは空(断らない)。書いた部位は `refusal:` のセリフになる |
 | 触れたときに起こす気持ち | `core/sentinel_core/touch/service.py` の `_feel` | 種類(feelings.py の KINDS)と強さ。理由の文もここ |
 | 汎用の文(touch.yaml に無い欄) | `core/sentinel_core/touch/lines.py` の `DEFAULT_LINES` | キャラを選ばない控えめな文 |
+| 手のカーソルの絵・どの部位でどの手か | `app/src/features/avatar/touchCursor.ts` | 絵は `palmSvg`・`pointSvg`(48px の SVG)、部位との対応は `hoverCursor`。クリックの点(ホットスポット)は `CSS` の表の数字 |
+| 1日のまとめの文・今日の1行 | `core/sentinel_core/touch/log.py` の `_phrase`・`day_summary`・`today_note` | 句の言い方(「頭を3回撫でられ」)とまとめの書き出し。今日の1行の「無理に話題にしない」もここ |
 
 `touch.yaml` を直したら、エヴァは `scripts/install_pack.py` を流し直してからアプリを再起動する(書き間違いがあると Pack が無効になり、歯車のキャラの欄に理由が出る)。
 コードを直したら `cd app; npx vitest run src/features/avatar/touch.test.ts`(コアは `core\.venv\Scripts\python.exe -m pytest core/tests/test_touch.py`)でテストを通し、アバター窓をダブルクリック → 調整パネルの「触れ合い」に、触った部位と押し方が出るので確かめる。
@@ -377,11 +379,16 @@ core\.venv\Scripts\python.exe scripts\bench_memory.py --facts 1000 3000
 | `llm_cooldown_sec` | 120 | 前に LLM の一言を作ってから、次に作れるまでの秒数 | |
 | `llm_wait_sec` | 4 | LLM の一言を待つ最長の秒数。過ぎたら固定のセリフのまま(声も固定のほうを読む) | 間に合わないことが多いなら上げる(声がオンだと、その分だけ読み始めが遅れる) |
 | `llm_max_chars` | 40 | LLM の一言の長さの上限。長ければ文の切れ目で切る | |
+| `log_keep_days` | 30 | 触れた1回ずつの記録(touch_log)を残す日数。まとめた出来事は消えない | |
+| `summary_importance` | 0.2 | 前の日の触れ合いをまとめた出来事の大事さ(会話の出来事は 0.5 前後) | 触れ合いの話を思い出しすぎる → 下げる |
 
 - 触れ合いで起きた気持ち・ホルモンは `source = "touch"`。記憶の窓の「気持ち」で見分けられ、取り消しもできる
 - 話している最中・返事を作っている最中に触れても、セリフは出さない(表情と動きだけ)。会話の履歴には残さない
 - LLM の一言への合図の文は `core/sentinel_core/touch/service.py` の `touch_cue`(押し方ごとの言い方は `_GESTURE_WORDS`)。人格の文・内面メモ・直近の会話を少し添えて `ChatService.quick_line` が作る。合図も答えも履歴には保存しない
 - 声がオンで LLM の一言を待つときは、確定してから読む(固定のセリフの文字はすぐ出る)
+- **記憶**: 触れた1回ずつは `touch_log` 表に書く。前の日の分は、次に触れた・話したときに1日1件の出来事(`session_id = "touch"`)にまとめ、記憶の窓・グラフに出る。今日の分は会話のたびに system へ1行(「今日の触れ合い: …」)入れる。まとめを消したいときは記憶の窓から出来事を忘れさせる
+- **歯車の設定**(歯車 → アバター → 触れ合い): 「アバターに触れる」(オフで左クリックは窓の移動だけ)・「セリフを読み上げる」・「ときどき LLM に一言を作らせる」。既定はすべてオン。正は `app/src-tauri/src/settings.rs`(`avatar_touch`・`avatar_touch_voice`・`avatar_touch_llm`)、写しは `shellDefaults.json`。読み上げ・LLM の2つはチャット窓が POST /v1/touch の `voice`・`llm` に付けてコアへ渡す
+- **手のカーソル**: 体の上では頭・髪が手のひら、ほかは指、撫でている間は手のひらが左右に傾く。48px なので、窓の端では Chromium が出さずに pointer / grab に落ちることがある(壊れてはいない)
 
 ### 押し方のしきい値(`app/src/features/avatar/touchGesture.ts` の `GESTURE`)
 

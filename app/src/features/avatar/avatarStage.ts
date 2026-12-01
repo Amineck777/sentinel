@@ -210,8 +210,21 @@ export class AvatarStage {
    * 光線が当たらない(輪郭の数 px など、画素だけ当たった)ときは、頭の骨より上なら頭、それ以外は「体」
    */
   pickPart(x: number, y: number): TouchPart {
+    return this.partAt(x, y, false) ?? "body";
+  }
+
+  /**
+   * マウスを乗せている部位(手のカーソルを選ぶため。touchCursor.ts)。体に光線が当たらなければ null。
+   * 光線の計算は重めなので、呼ぶ側で間引く(AvatarApp は 80 ミリ秒に1回)
+   */
+  hoverPart(x: number, y: number): TouchPart | null {
+    return this.partAt(x, y, true);
+  }
+
+  /** 点 (x, y) の部位。strict なら、光線が体に当たらないとき null(画素だけの当たりは見ない) */
+  private partAt(x: number, y: number, strict: boolean): TouchPart | null {
     const vrm = this.vrm;
-    if (!vrm) return "body";
+    if (!vrm) return strict ? null : "body";
     const w = this.canvas.clientWidth || 1;
     const h = this.canvas.clientHeight || 1;
     const ndc = new THREE.Vector2((x / w) * 2 - 1, 1 - (y / h) * 2);
@@ -234,6 +247,7 @@ export class AvatarStage {
     }
 
     if (!hit) {
+      if (strict) return null;
       // 光線は外れたが画素は当たった: 頭の骨の画面上の高さで大まかに分ける
       const head = bones.head;
       if (!head) return "body";

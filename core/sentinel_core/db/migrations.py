@@ -491,6 +491,25 @@ ALTER TABLE messages ADD COLUMN sources TEXT;
 ALTER TABLE turn_logs ADD COLUMN search_ms INTEGER
 """
 
+# 版20: 触れ合いの記録(アバターに触れる機能。ADR 0120 の PR4)
+# - touch_log: アバターに触れた1回ずつ。day は利用者の PC の日付(YYYY-MM-DD)。
+#   前の日の分は、次に触れた・話したときに1日1件の出来事(episodes)にまとめ、summarized=1 にする。
+#   古い行(touch.log_keep_days より前)は消す。まとめた出来事は記憶として残るので困らない
+_V20 = """
+CREATE TABLE IF NOT EXISTS touch_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  character_id TEXT NOT NULL,
+  at TEXT NOT NULL,
+  day TEXT NOT NULL,
+  part TEXT NOT NULL,
+  gesture TEXT NOT NULL,
+  strokes INTEGER NOT NULL DEFAULT 0,
+  stage TEXT NOT NULL DEFAULT 'normal',
+  summarized INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_touch_log_day ON touch_log(character_id, day)
+"""
+
 MIGRATIONS: list[str] = [
     _V1,
     _V2,
@@ -511,6 +530,7 @@ MIGRATIONS: list[str] = [
     _V17,
     _V18,
     _V19,
+    _V20,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 

@@ -49,6 +49,7 @@ from sentinel_core.tools.web.config import SearchSettings
 from sentinel_core.tools.web.fetch import SafeFetcher
 from sentinel_core.tools.web.providers import SearchProvider
 from sentinel_core.tools.web.tools import SEARCH_SPEC, WebSearchTool
+from sentinel_core.touch.log import TouchLog
 from sentinel_core.touch.service import TouchConfig, TouchService
 from sentinel_core.tts.base import TTSEngine
 from sentinel_core.tts.factory import make_engine
@@ -305,16 +306,25 @@ def _wire_affect(app: FastAPI, settings: Settings) -> None:
     # 記憶づくりのついでに、気持ちと関係の変化も判定する(ADR 0118 PR4)
     app.state.memory.attach_affect(app.state.affect)
     # 触れ合いの係(アバターに触れる機能。ADR 0120)。気持ちを起こすので疑似感情のあとに作る
+    touch_cfg = TouchConfig.from_dict(settings.data["touch"])
+    touch_log = TouchLog(
+        store.path,
+        keep_days=touch_cfg.log_keep_days,
+        summary_importance=touch_cfg.summary_importance,
+    )
     app.state.touch = TouchService(
         registry,
         app.state.affect,
         app.state.speech,
         store.path,
-        TouchConfig.from_dict(settings.data["touch"]),
+        touch_cfg,
         is_busy=app.state.chat.is_generating,
         quick_line=lambda cue, timeout: app.state.chat.quick_line(cue, timeout=timeout),
         hub=app.state.hub,
+        touch_log=touch_log,
     )
+    # 今日の触れ合いを、会話のたびに system へ1行入れる(PR4)
+    app.state.chat.attach_touch_note(lambda: touch_log.today_note(registry.active_id))
 
 
 def _wire_tools(
