@@ -37,9 +37,10 @@ export const KIND_COLOR: Record<string, string> = {
   concept: "#ff8a65",
   goal: "#fff176",
 };
-export const INFERRED_COLOR = "#d9a03f";
+/** AI の推測の点。theme/tokens.css の --warn と同じ値(sigma は CSS を読めないので値で持つ) */
+export const INFERRED_COLOR = "#e8ae52";
 /** 関係の節目の出来事(「初めて進路の相談をされた」など)。ふつうの出来事(紫)の中で目立つ白 */
-export const MILESTONE_COLOR = "#f4f1ff";
+export const MILESTONE_COLOR = "#f4f1ff"; // tokens.css の --milestone と同じ値
 
 /**
  * 話題のまとまりの色(段階5)。コアが話題ごとに番号(0〜11)を決め、前回と同じ話題は同じ番号のまま。

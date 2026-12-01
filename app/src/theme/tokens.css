@@ -52,11 +52,10 @@
   --font-voice: "Zen Maru Gothic", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
   --font-mono: ui-monospace, "Cascadia Code", "JetBrains Mono", monospace;
 
-  /* --- 古い名前(記憶の窓 memory.css がまだ使っている)。記憶の窓の PR で消す --- */
-  --panel: var(--surface);
-  --dim: var(--text-dim);
-  --cyan: var(--accent);
-  --amber: var(--warn);
-  --user: var(--surface-2);
-  --mono: var(--font-mono);
+  /* --- 記憶の窓のグラフ(sigma は theme/palette.ts を通して読む) --- */
+  --graph-dim-node: #222c42; /* 絞り込みで外れた点。地 --bg より少しだけ明るい */
+  --graph-dim-edge: #1d2638; /* 絞り込みで外れた線 */
+  --trail: #7fe3ee; /* 参照履歴で光らせる道すじ(--accent より明るい青緑) */
+  --milestone: #f4f1ff; /* 気持ちの節目の印 */
+  --hover-tint: rgba(255, 255, 255, 0.03); /* 一覧の行にマウスを置いたときの薄い明るみ */
 }

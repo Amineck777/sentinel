@@ -65,6 +65,13 @@ settings.css(歯車)          ── var(--accent) など
 - 壁紙の上に直接出す文字(居眠りの「z」、読み込みの案内)は `--on-desktop-*` と影の変数にした。地の色が決まらないので、影で読めるようにしている
 - 吹き出しの書体 Zen Maru Gothic(500・700)をここで入れた。書体 4 つ(IBM Plex Sans JP 2 つ + Zen Maru 2 つ)で、dist の書体ファイルは合計約 17MB(woff2 と woff の両方)。配布のインストーラは圧縮されるので、実際に増える量はもっと小さい見込み(未確認)
 
+## 追記: 記憶の窓(PR 3 本目)と、絵で描くところの色
+
+- 記憶の窓の CSS を新しい変数へ移し、PR 1 で残した古い名前(`--panel` `--dim` `--cyan` など)の別名を消した。これで CSS の色はすべて `theme/tokens.css` から来る(健康診断 L6 の完了)
+- **sigma(グラフ)は CSS を通らない**: WebGL と canvas で自分で描くので、`var(--text)` のような書き方は効かない。そこで `theme/palette.ts` の `readGraphColors()` が、グラフを作るときに 1 回だけ `getComputedStyle` で変数の値を読み、sigma に色の文字列として渡す。点ごと・描画ごとに読むと重いので 1 回だけにしている
+- 色の正(source of truth)は tokens.css のまま。palette.ts には値を書かない(書くと 2 か所を直すことになる)
+- 種類ごとの色分け(事実・出来事・人…)は「データの色」なので graphModel.ts に残した。ただし推測の点の色(`INFERRED_COLOR`)は `--warn` と同じ値にそろえ、コメントでつながりを書いた
+
 ## やってみる
 
 ```powershell
