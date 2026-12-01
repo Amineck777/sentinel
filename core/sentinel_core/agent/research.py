@@ -31,7 +31,7 @@ from sentinel_core.token_budget import estimate_tokens
 from sentinel_core.tools.base import ToolContext
 from sentinel_core.tools.registry import ToolRegistry
 from sentinel_core.tools.web.sanitize import FRAME_TAG, truncate
-from sentinel_core.tools.web.tools import FETCH_SPEC, SEARCH_SPEC
+from sentinel_core.tools.web.tools import FETCH_SPEC, SEARCH_SPEC, query_bigrams
 
 log = logging.getLogger("sentinel.search")
 
@@ -53,6 +53,10 @@ _STRIP_WORDS = re.compile(
 # 指示語・前の話への言及。これがあると言葉だけでは検索語が作れない(LLM に会話から作らせる)
 _DEICTIC = re.compile(r"それ|これ|あれ|その|この|あの|さっき|前の|今の話|今言った")
 _URL = re.compile(r"https?://[^\s<>\"'「」()()]+")
+# 前の検索の続きだと分かる言葉(「もっと詳しく」「ほかには?」など)。持ち越しを続ける合図
+_FOLLOW_UP = re.compile(r"もっと|詳しく|くわしく|続き|ほかには|他には|出典|ソース|本当に|ほんとに")
+# 平仮名だけの2文字(「って」「ての」など)。話題が同じかの手がかりにならないので数えない
+_KANA_ONLY = re.compile(r"^[ぁ-ゖー]+$")
 
 # 検索したターンに system の最後へ足す一言(資料の本体は最後の発言の前に付ける。service.py)
 SEARCH_SYSTEM_NOTE = (
@@ -296,13 +300,18 @@ class ResearchService:
             raise _QueryError(str(e)) from e
         return json_object(str(text), _QueryError)
 
-    def carried(self, session_id: str) -> Research | None:
-        """このターンで持ち越す、直前の検索結果(検索しなかったターン用)。1回読むと1減る。"""
+    def carried(self, session_id: str, content: str = "") -> Research | None:
+        """このターンで持ち越す、直前の検索結果(検索しなかったターン用)。1回読むと1減る。
+
+        content(今回のマスターの発言)が前の検索と関係なさそうなら、持ち越しをやめて捨てる。
+        2026-12-01 の実機で、新橋の天気を調べた次の「グラコロって何か教えて」に、
+        新橋の天気の資料が付いたまま答えて話が混ざったため。
+        """
         carry = self._carry.get(session_id)
         if carry is None:
             return None
-        if carry.turns_left <= 0:
-            self._carry.pop(session_id, None)
+        if carry.turns_left <= 0 or not _continues(content, carry.research):
+            self._carry.pop(session_id, None)  # 話題が変わったら、残りのターンも持ち越さない
             return None
         carry.turns_left -= 1
         return carry.research
@@ -354,14 +363,26 @@ class ResearchService:
             "- 資料に書いていないことは断定しないでください。資料どうしが食い違うときや、"
             "答えが見つからないときは、正直にそう言ってください\n"
             f"- 日付のある話は、いつの情報かを添えてください。今日は{today}です\n"
+            "- 「検索サイトの抜粋」は古いことがあります。"
+            "「今日読んだページ」と食い違うときは、今日読んだページを優先してください\n"
             "- URL は書かないでください(出典は画面に別に表示されます)\n"
         )
+        if carried:
+            # 持ち越しは「続きの話」のときだけだが、判定は大まかなので念を押す
+            rules += (
+                "- この資料は前のターンで調べたものです。今のマスターの発言と関係が無ければ、"
+                "この資料には触れずに答えてください\n"
+            )
         budget = self._context_tokens - estimate_tokens(rules) - 20
         parts: list[str] = []
         for s in research.sources:
             text = truncate(str(s.get("text") or ""), self._carry_chars) if carried else s["text"]
             date = f"、{s['published'][:10]}" if s.get("published") else ""
-            entry = f"[{s['n']}] {s['title']}({s['domain']}{date})\n{text}"
+            # 今読んだ本文か、検索サイトの抜粋か(抜粋は古いことがあるので、モデルに区別させる)
+            kind = ""
+            if "fetched" in s:
+                kind = "、今日読んだページ" if s["fetched"] else "、検索サイトの抜粋"
+            entry = f"[{s['n']}] {s['title']}({s['domain']}{date}{kind})\n{text}"
             cost = estimate_tokens(entry)
             if cost > budget:
                 if not parts and budget > 50:
@@ -371,6 +392,24 @@ class ResearchService:
             parts.append(entry)
             budget -= cost
         return rules + open_tag + "\n" + "\n\n".join(parts) + "\n" + close_tag
+
+
+def _continues(content: str, research: Research) -> bool:
+    """今回の発言が、前に調べた話の続きか(持ち越すかどうか)。
+
+    - 「それ」「さっきの」などの指示語や、「もっと詳しく」などの続きの言葉があれば続き
+    - 前の検索語と、漢字・カタカナなどの2文字の並びが1つでも重なれば続き
+      (「新橋の雨は何時から?」は「新橋」が重なる)
+    - どれも無ければ、別の話に移ったとみなす。発言が空(テスト・内部呼び出し)なら続きとする
+    """
+    if not content.strip():
+        return True
+    if _DEICTIC.search(content) or _FOLLOW_UP.search(content):
+        return True
+    words = research.query or " ".join(str(s.get("title") or "") for s in research.sources)
+    grams = {g for g in query_bigrams(words) if not _KANA_ONLY.match(g)}
+    text = content.lower()
+    return any(g in text for g in grams)
 
 
 def strip_citations(text: str) -> str:

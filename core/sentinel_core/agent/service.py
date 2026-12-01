@@ -366,7 +366,8 @@ class ChatService:
         """0. このターンで検索するかを決め、するなら決まった一言を出してから検索する(ADR 0119)。
 
         - 挨拶など合図(cue)のターンでは検索しない
-        - 検索しないターンは、直前の検索結果を持ち越す(carry_turns ターンまで)
+        - 検索しないターンは、直前の検索結果を持ち越す(carry_turns ターンまで。
+          話題が変わったら捨てる)
         - 失敗しても会話は止めない(検索なしで返答する)
         """
         if self._research is None or cue is not None:
@@ -387,7 +388,10 @@ class ChatService:
         if trigger is None:
             # 判定に LLM を使った(おまかせ)なら、その時間も検索の時間として残す
             elapsed = int((time.monotonic() - t0) * 1000) if self._research.mode == "auto" else None
-            return _Search(carried=self._research.carried(session_id), elapsed_ms=elapsed)
+            return _Search(
+                carried=self._research.carried(session_id, last["content"]),
+                elapsed_ms=elapsed,
+            )
 
         # 決まった一言: LLM を通さず、すぐに画面(吹き出し)と声へ。待ち時間を埋める
         line = (pack.lines.get("searching") if pack else None) or DEFAULT_SEARCHING_LINE

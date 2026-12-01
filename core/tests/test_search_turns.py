@@ -24,8 +24,10 @@ from fastapi.testclient import TestClient
 
 from sentinel_core.agent.prompts import PROMPT_VERSION
 from sentinel_core.agent.research import (
+    Research,
     ResearchService,
     Trigger,
+    _continues,
     detect_trigger,
     strip_citations,
 )
@@ -192,7 +194,7 @@ def test_search_turn_end_to_end(tmp_path: Path):
     )
     assert m, "合言葉つきの枠で囲まれ、マスターの発言の前にある"
     inside = m.group(2)
-    assert "[1] 東京の天気(weather.example.com、2026-11-30)" in inside
+    assert "[1] 東京の天気(weather.example.com、2026-11-30、今日読んだページ)" in inside
     assert "k=0000" not in inside and "検索結果" not in inside  # 枠もどきは消えている
     assert m.group(3) == "東京の天気を調べて"
 
@@ -221,7 +223,31 @@ def test_plain_turn_does_not_search_and_carry_over_works(tmp_path: Path):
         _turn(c, "ありがとう", session_id=sid)  # もう持ち越さない
     assert len(provider.queries) == 1
     assert "少し前に調べた資料" in llm.chats[2][-1]["content"]
+    assert "関係が無ければ、この資料には触れずに" in llm.chats[2][-1]["content"]
     assert "検索結果" not in llm.chats[3][-1]["content"]
+
+
+def test_carry_over_stops_when_the_topic_changes(tmp_path: Path):
+    # 2026-12-01 実機: 新橋の天気を調べた次の「グラコロって何か教えて」に、天気の資料が混ざった
+    llm = RecordingLLM()
+    app, provider = _app(tmp_path, llm)
+    with TestClient(app) as c:
+        sid, _ = _turn(c, "新しいゲーム機の発売日を検索して")
+        _turn(c, "グラコロって何か教えて", session_id=sid)  # 別の話 → 持ち越さない
+        _turn(c, "それっていくら?", session_id=sid)  # 話が変わった時点で捨てたので、もう出ない
+    assert len(provider.queries) == 1
+    assert "少し前に調べた資料" not in llm.chats[1][-1]["content"]
+    assert "少し前に調べた資料" not in llm.chats[2][-1]["content"]
+
+
+def test_continues_decides_if_it_is_the_same_topic():
+    r = Research(Trigger("search"), "web.search_web", True, "明日の新橋の天気と気温", [])
+    assert _continues("それってもっと詳しく", r)  # 指示語・続きの言葉
+    assert _continues("ほかには?", r)
+    assert _continues("新橋の雨は何時から?", r)  # 「新橋」が重なる
+    assert not _continues("グラコロって何か教えて", r)
+    assert not _continues("ありがとう", r)
+    assert _continues("", r)  # 発言が分からないときは、今までどおり持ち越す
 
 
 def test_deictic_request_asks_llm_for_query(tmp_path: Path):
@@ -491,7 +517,7 @@ def test_build_block_respects_budget():
         tools=None,  # type: ignore[arg-type]
         llm=RecordingLLM(),
         mode=lambda: "on_request",
-        context_tokens=700,
+        context_tokens=800,  # 決まりの文(約 670)+ 1件が少し入るくらい
         today=lambda: datetime(2026, 12, 1),
     )
     from sentinel_core.agent.research import Research

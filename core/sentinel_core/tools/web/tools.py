@@ -219,9 +219,11 @@ class WebSearchTool:
     async def _fetch_top(self, hits: list[SearchHit]) -> dict[int, FetchedPage]:
         """上位 fetch_pages 件の本文を並行して取りに行く。失敗したものは抜粋だけで使う。
 
-        エンジンが本文の抜粋まで返した当たり(Tavily)は取りに行かない。
+        エンジンが本文の抜粋まで返した当たり(Tavily)も取りに行く。Tavily の抜粋は
+        前に保存した文で、天気の週間予報が「9月23日から」のように古いままのことがあった
+        (2026-12-01 Windows 実機)。今読んだ本文があれば、そちらを使う。
         """
-        targets = [i for i, h in enumerate(hits[: self._fetch_pages]) if not h.content]
+        targets = list(range(min(self._fetch_pages, len(hits))))
         if not targets:
             return {}
         results = await asyncio.gather(
@@ -237,16 +239,24 @@ class WebSearchTool:
     def _text_for(self, hit: SearchHit, page: FetchedPage | None, query: str) -> str:
         """LLM に渡す文。掃除して snippet_chars 文字に収める。
 
-        本文を読めたページは「検索の抜粋 + 本文のうち検索語に関係する部分(focus)」。
-        検索の抜粋は検索サイトが検索語に合わせて選んだ文なので、先頭に置いておく価値がある。
+        本文を読めたページは、今読んだ本文のうち検索語に関係する部分(focus)だけを使う。
+        検索の抜粋は検索サイトが前に保存した文で、日付や数字が古いことがある。
+        前は抜粋を先頭に置いていたが、古い週間予報が先に読まれて答えが古くなったので
+        (2026-12-01)、本文が読めたときは抜粋を混ぜない。
         本文を読んでいない当たりは、エンジンの本文抜粋(Tavily)か検索の抜粋だけ。
         """
         snippet = clean_text(hit.snippet)
         if page is not None:
-            head = truncate(snippet, self._snippet_chars // 3) if snippet else ""
-            room = self._snippet_chars - len(head) - (1 if head else 0)
-            body = focus(page.text, query, room)
-            return truncate("\n".join(x for x in (head, body) if x), self._snippet_chars)
+            body = focus(page.text, query, self._snippet_chars)
+            if body.strip():
+                if snippet and _DIGIT.search(snippet) and not _DIGIT.search(body):
+                    # 本文に数字が1つも無い(画面の表を後から JavaScript で描くページなど)ときは、
+                    # 数字の入った抜粋を後ろに足す。古いかもしれないが、何も無いよりは手がかりになる
+                    tail = truncate(snippet, self._snippet_chars // 3)
+                    room = self._snippet_chars - len(tail) - 1
+                    return truncate(body, room) + "\n" + tail
+                return truncate(body, self._snippet_chars)
+            # 本文から何も取れなかったときだけ、抜粋で補う
         if hit.content:
             return focus(clean_text(hit.content), query, self._snippet_chars)
         return truncate(snippet, self._snippet_chars)
