@@ -18,6 +18,7 @@ import {
   type CueState,
   type MoodState,
 } from "./cueChannel";
+import { stripCitations } from "../search/sources";
 
 type BaseState = CueState;
 
@@ -92,6 +93,15 @@ export class AvatarDirector {
     sendCue(this.lastMood);
   }
 
+  /**
+   * ネット検索を始めた(ADR 0119)。決まった一言を吹き出しに出し、考え中のまま待つ。
+   * 声がオンのときは、コアがその一言を読み上げ、吹き出しは声と一緒に lipsync 側から届く
+   */
+  searching(line: string): void {
+    if (this.voiceExpected || this.audioThisTurn) return;
+    if (line) sendCue({ kind: "bubble", text: line, final: false });
+  }
+
   emotion(emotion: CoreEmotion): void {
     // 声があるときは、その文を話し始めたときに表情を変える(lipsync 側)
     if (!this.voiceExpected && !this.audioThisTurn) sendCue({ kind: "emotion", emotion });
@@ -137,7 +147,8 @@ export class AvatarDirector {
   }
 
   private bubble(final: boolean): void {
-    const text = this.replyText.trim();
+    // 出典の番号([1] など)は吹き出しには出さない(出典はチャット窓に並べる)
+    const text = stripCitations(this.replyText).trim();
     if (text) sendCue({ kind: "bubble", text, final });
   }
 

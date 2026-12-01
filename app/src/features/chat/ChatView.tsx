@@ -17,7 +17,7 @@ export function ChatView() {
   const [player] = useState(() => new VoicePlayer());
   // アバターの状態を決めてアバター窓へ送る係(これも画面に1つだけ)
   const [director] = useState(() => new AvatarDirector());
-  const { msgs, send, greet, resetSession } = useChat(core, player, director);
+  const { msgs, searching, send, greet, resetSession } = useChat(core, player, director);
   const voice = useVoice(core, active, player);
 
   useEffect(
@@ -92,11 +92,12 @@ export function ChatView() {
         onOpenMemory={() => void openMemoryWindow()}
         voice={voice.status}
         onToggleVoice={() => voice.status && void voice.setEnabled(!voice.status.enabled)}
+        searching={!!searching}
       />
-      <MessageLog msgs={msgs} />
+      <MessageLog msgs={msgs} searching={searching} />
       <Composer
         disabled={!core}
-        onSend={(content) => void send(content)}
+        onSend={(content, search) => void send(content, search)}
         onTypingChange={(typing) => director.setTyping(typing)}
       />
       {settingsOpen && (

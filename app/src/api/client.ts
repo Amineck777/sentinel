@@ -10,6 +10,7 @@
  */
 
 import type { CoreEmotion, MoodState } from "../features/avatar/cueChannel";
+import type { SourceSet } from "../features/search/sources";
 import type { AudioChunk } from "../features/voice/voicePlayer";
 
 export type CoreInfo = { baseUrl: string; token: string };
@@ -36,6 +37,25 @@ export type StreamEvent =
       speed: number;
       waves: { dominant: string; label: string; bands: Record<string, number> };
     }
+  // ネット検索(ADR 0119)。検索を始めた(say は決まった一言)→ 終わった → 返答の出典
+  | {
+      type: "tool_started";
+      session_id: string;
+      tool_id: string;
+      query: string | null;
+      url: string | null;
+      say: string;
+    }
+  | {
+      type: "tool_finished";
+      session_id: string;
+      tool_id: string;
+      status: "ok" | "error";
+      query: string | null;
+      error: string | null;
+      count: number;
+    }
+  | ({ type: "sources"; session_id: string; message_id: string } & SourceSet)
   | { type: "approval_required"; approval_id: string; risk: string; summary: string }; // Phase 2予約
 
 const isTauri = () => "__TAURI_INTERNALS__" in window;

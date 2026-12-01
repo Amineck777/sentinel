@@ -1,12 +1,13 @@
 import { useEffect, useRef } from "react";
-import { Msg } from "./types";
+import { SourceList } from "../search/SourceList";
+import { Msg, Searching } from "./types";
 
-export function MessageLog({ msgs }: { msgs: Msg[] }) {
+export function MessageLog({ msgs, searching }: { msgs: Msg[]; searching?: Searching | null }) {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [msgs]);
+  }, [msgs, searching]);
 
   return (
     <main className="log">
@@ -22,9 +23,22 @@ export function MessageLog({ msgs }: { msgs: Msg[] }) {
           </p>
         ) : (
           <div key={i} className={`msg msg--${m.role}`}>
-            <div className="bubble">{m.text}</div>
+            <div className="bubble">
+              {m.text}
+              {m.sources && m.sources.sources.length > 0 && <SourceList set={m.sources} />}
+            </div>
           </div>
         ),
+      )}
+      {searching && (
+        // 検索している間だけ出す一行(何を外へ問い合わせているかが見える)
+        <p className="sysnote sysnote--search" role="status">
+          {searching.query
+            ? `「${searching.query}」をネットで調べています…`
+            : searching.url
+              ? "ページを読んでいます…"
+              : "ネットで調べています…"}
+        </p>
       )}
       <div ref={bottomRef} />
     </main>

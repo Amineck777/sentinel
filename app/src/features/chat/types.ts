@@ -1,5 +1,16 @@
+import type { SourceSet } from "../search/sources";
+
 /** system は画面だけのお知らせ(キャラ切替など)。会話の発言ではない */
-export type Msg = { role: "user" | "assistant" | "system"; text: string; pending?: boolean };
+export type Msg = {
+  role: "user" | "assistant" | "system";
+  text: string;
+  pending?: boolean;
+  /** ネット検索の結果を使って答えた返答の出典(ADR 0119)。返答の下に並べる */
+  sources?: SourceSet;
+};
+
+/** 検索している最中の様子(上の帯の SEARCHING と、入力欄の上の一行に出す) */
+export type Searching = { query: string | null; url: string | null };
 
 export type Character = { id: string; display_name: string; valid: boolean };
 

@@ -6,6 +6,7 @@
 
 mod avatar;
 mod layout;
+mod links;
 mod outfit;
 mod settings;
 mod sidecar;
@@ -160,6 +161,7 @@ fn main() {
             get_hotkey,
             open_memory,
             avatar_menu,
+            links::open_external,
         ])
         .setup(|app| {
             // --- sidecar起動(リリースビルドのみ。devは make core-dev に接続) ---
