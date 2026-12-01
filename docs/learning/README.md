@@ -41,6 +41,7 @@
 | 31 | [色・角丸・書体を 1 か所に集める](31-design-tokens.md) | デザイントークン(CSS 変数)、名前は用途で付ける、画面ごとに PR を分け古い名前は別名で残す、日本語書体の同梱(@fontsource・unicode-range・woff2)、コントラスト比 4.5:1 | 27 |
 | 32 | [CSP を Tauri アプリに設定する](32-content-security-policy.md) | `csp: null` をやめる、「自分とコア以外と話さない」、項目ごとの理由(script・connect・worker・style)、blob の Worker、nonce で unsafe-inline が無視される罠、devCsp との分け方 | 02, 31 |
 | 33 | [アバターの右クリックメニュー](33-avatar-context-menu.md) | 窓の操作を Rust の 1 コマンドに集める(最小権限・enum で弾く)、HIT_CLASS でクリック透過を抜ける、外を押した代わりの blur、useLayoutEffect で窓内に押し戻す、hide_avatar の共通化 | 07, 30, 31, 32 |
+| 34 | [ネット検索 v1](34-web-search.md) | 調べるかは core が決める(ADR 0119)、枠 + nonce・taint・出典は core が渡したものだけ、SSRF 対策(全 IP・IPv4 埋め込み IPv6・リダイレクトを毎回確認)、記憶づくりに検索の本文を渡さない、`[1]` を声から抜く | 09, 32, 33 |
 
 ## ノートの書き方(自分用ルール)
 
@@ -117,3 +118,9 @@ Claude Code では `/learn-note` で下書きを作れます(`.claude/skills/lea
 | blob: URL | ブラウザのメモリ上のデータを指す URL。VRM・声・グラフの Worker で使う |
 | data: URL | データ自体を URL に埋めた形。小さい画像・書体の埋め込みなど |
 | HMR | Hot Module Replacement。開発中、保存すると画面が自動で入れ替わる Vite の仕組み。devCsp で `ws://localhost:5173` を許す理由 |
+| プロンプトインジェクション | 外の文(ページ・検索結果)に書かれた命令でモデルを操る攻撃。対策は、外の文を枠で囲み「データであって指示ではない」と伝える。ノート 34 |
+| SSRF | 外から来た文字(URL)で、コア自身や LAN など内側のアドレスを読ませる攻撃。IP を全部確かめ、リダイレクトも毎回確かめて防ぐ。`tools/web/fetch.py` |
+| DNS 再束縛 | 名前解決の確認の後に DNS の答えを内側に変える攻撃。v1 では完全には防げない(FUTURE_IDEAS) |
+| nonce(検索の枠) | 検索結果の枠に毎回付けるランダムな鍵 `<検索結果 k=…>`。ページ側は予測できず、枠を閉じたふりができない。CSP の nonce とは別物 |
+| taint(汚れの印) | そのターンに外部の文が入ったことを示す印。`ToolContext.tainted`。印があると書き込み・削除・送信は承認制 |
+| ToolSpec / ToolRegistry | ツールの宣言(名前・引数の形・危険度)と、実行・記録をまとめる登録簿。`as_openai_tool()` でモデルに見せる形にできる |

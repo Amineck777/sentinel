@@ -22,6 +22,7 @@
 | [0116](0116-conversation-memory-v1.md) | 会話の記憶 v1:原文から「出来事」と「マスターの事実」を会話の区切りで作り、固定枠＋ハイブリッド検索で思い出す | Accepted |
 | [0117](0117-memory-graph-on-sqlite.md) | 記憶のグラフは SQLite の表(ノード・エッジ・変更の記録)で作り、書き込みを1か所に集めて取り消せるようにする | Accepted |
 | [0118](0118-pseudo-emotion-and-relationship.md) | 疑似感情 v1:体の層(疑似ホルモンと脳波モード)の上に、1件ずつの気持ちと関係性を載せる | Accepted |
+| [0119](0119-web-search-core-decides.md) | ネット検索 v1:調べるかどうかは core が決め、結果は「資料」として枠に入れて渡す。道具は tools/ の土台に載せる | Accepted |
 
 Proposed はロードマップで決めた方針で、作者の確認後に Accepted に変える。
 0102〜0104 はまだ着手していない(作るときに中身を確かめて Accepted にする)。
