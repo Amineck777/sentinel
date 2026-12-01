@@ -18,6 +18,12 @@ from datetime import datetime
 from typing import Any
 
 from sentinel_core.agent.prompts import PROMPT_VERSION, build_system, persona_hash
+from sentinel_core.agent.research import (
+    DEFAULT_SEARCHING_LINE,
+    Research,
+    ResearchService,
+    strip_citations,
+)
 from sentinel_core.character.pack import CharacterPack
 from sentinel_core.character.registry import CharacterRegistry
 from sentinel_core.db import Store, now_iso
@@ -68,6 +74,23 @@ class _Prompt:
     affect_log: dict[str, Any] | None
 
 
+@dataclass
+class _Search:
+    """1ターンの検索の様子(ADR 0119)。research は今回の検索、carried は持ち越した前の検索。"""
+
+    research: Research | None = None
+    carried: Research | None = None
+    elapsed_ms: int | None = None  # 判定・検索語づくり・取得にかかった時間(何もしなければ None)
+
+    def block(self, service: ResearchService) -> str | None:
+        """プロンプトに足す検索結果の欄。"""
+        if self.research is not None:
+            return service.build_block(self.research)
+        if self.carried is not None:
+            return service.build_block(self.carried, carried=True)
+        return None
+
+
 class _ReplyStream:
     """返事を流す途中の状態。文字を画面へ送り、文ごとに表情と声を決める(expression.py)。"""
 
@@ -107,7 +130,10 @@ class _ReplyStream:
                     {"type": "emotion", "session_id": self._session_id, "emotion": emotion}
                 )
             if self._utter:
-                self._utter.say(text, emotion)
+                # 出典の番号([1] など)は画面には出すが、声では読まない
+                spoken = strip_citations(text)
+                if spoken.strip():
+                    self._utter.say(spoken, emotion)
 
 
 class ChatService:
@@ -144,6 +170,8 @@ class ChatService:
         # 疑似感情の係(emotion/engine/。ADR 0118)。None なら持たない
         self._affect: AffectEngine | None = None
         self._mood: MoodTicker | None = None
+        # ネット検索の係(agent/research.py。ADR 0119)。None なら検索しない
+        self._research: ResearchService | None = None
 
     def attach_memory(self, scheduler: MemoryScheduler, recaller: Recaller | None = None) -> None:
         """記憶づくりの予約係をつなぐ(予約係もこのクラスの「生成中か」を参照するので、後から渡す)。"""
@@ -158,6 +186,10 @@ class ChatService:
         self._affect = engine
         self._mood = mood
 
+    def attach_research(self, research: ResearchService) -> None:
+        """ネット検索の係をつなぐ(app.py が、ツールの登録を作ったあとに渡す)。"""
+        self._research = research
+
     def is_generating(self) -> bool:
         """どこかのセッションで返答を生成中か。生成中は GPU を記憶づくりに使わせない。"""
         return any(lock.locked() for lock in self._session_locks.values())
@@ -167,8 +199,12 @@ class ChatService:
         content: str,
         session_id: str | None = None,
         character_id: str | None = None,
+        search: bool = False,
     ) -> tuple[str, str]:
-        """ユーザー発話を保存し、生成をバックグラウンドで開始する。"""
+        """ユーザー発話を保存し、生成をバックグラウンドで開始する。
+
+        search は画面の検索ボタン(このターンは必ず検索する。検索がオフなら検索しない)。
+        """
         if character_id is not None:
             self._characters.activate(character_id)
         sid = self._resolve_session(session_id)
@@ -181,7 +217,7 @@ class ChatService:
             self._affect.on_turn(self._characters.active_id, content, mid)
         if self._mood:
             self._mood.kick()  # 話しかけられた:うとうとしていたら起きる
-        self._spawn(self._generate(sid))
+        self._spawn(self._generate(sid, force_search=search))
         return sid, mid
 
     def start_greeting(self, session_id: str | None = None) -> str | None:
@@ -228,10 +264,12 @@ class ChatService:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def _generate(self, session_id: str, cue: str | None = None) -> None:
+    async def _generate(
+        self, session_id: str, cue: str | None = None, force_search: bool = False
+    ) -> None:
         lock = self._session_locks.setdefault(session_id, asyncio.Lock())
         async with lock:
-            await self._generate_turn(session_id, cue)
+            await self._generate_turn(session_id, cue, force_search)
         if self._memory:
             # 返答が終わった。ここから一定時間話さなければ「会話の区切り」として記憶を作る
             self._memory.on_turn_finished()
@@ -241,20 +279,25 @@ class ChatService:
         pack = self._characters.active_pack()
         return (pack.model if pack else None) or self._default_model
 
-    async def _generate_turn(self, session_id: str, cue: str | None = None) -> None:
-        """1ターンの返事を作る: 1. 送る文を組み立てる → 2. 流す(画面・表情・声)→ 3. 保存と記録。"""
+    async def _generate_turn(
+        self, session_id: str, cue: str | None = None, force_search: bool = False
+    ) -> None:
+        """1ターンの返事を作る: 0. 要れば検索 → 1. 送る文を組み立てる → 2. 流す(画面・表情・声)
+        → 3. 保存と記録。"""
         pack = self._characters.active_pack()
         character_id = self._characters.active_id
         # --- 自己観測ログ用の計測(ADR 0116 論点7)---
-        # 記憶を思い出す時間も、マスターが待つ時間に入るので、ここから測る
+        # 記憶を思い出す時間・検索の時間も、マスターが待つ時間に入るので、ここから測る
         started_at = now_iso()
         t0 = time.monotonic()
-        prompt = await self._build_prompt(session_id, cue, pack)
         model = self.active_model()
         # 今の気分(脳波モード・強い気持ち)。声のスタイルと速さ、表情の寄せ方に使う
         mood = self._mood_now()
-        # 声がオンなら、文が閉じるたびに合成を始める(全文を待たずに話し始める)
+        # 声がオンなら、文が閉じるたびに合成を始める(全文を待たずに話し始める)。
+        # 検索の前に始めるのは、「お調べします」の一言を先に読み上げるため
         utter = self._speech.begin(session_id, mood) if self._speech else None
+        search = await self._search_step(session_id, cue, force_search, pack, utter)
+        prompt = await self._build_prompt(session_id, cue, pack, search)
         reply = _ReplyStream(
             self._hub, session_id, t0, mood.get("bias_face") if mood else None, utter
         )
@@ -263,9 +306,16 @@ class ChatService:
         # 保存するのはモデルが実際に生成した文だけ(途中で切れた場合はそこまで)。
         # 何も生成されなかったターンは assistant 発言を作らない
         full = "".join(reply.parts)
+        # 検索の結果を使って答えたなら、出典も一緒に残す(記憶づくりは中身を事実にしない)
+        sources = _sources_record(search.research)
         mid = (
             self._store.add_message(
-                session_id, "assistant", full, model=model, character_id=character_id
+                session_id,
+                "assistant",
+                full,
+                model=model,
+                character_id=character_id,
+                sources=sources,
             )
             if full
             else None
@@ -289,19 +339,98 @@ class ChatService:
             total_ms=int((time.monotonic() - t0) * 1000),
             error=error,
             affect=prompt.affect_log,
+            search_ms=search.elapsed_ms,
         )
         if mid is None:
             return
+        if sources is not None:
+            # 出典の一覧を画面へ(返答の下に並べる)。本文の抜粋は送らない
+            await self._hub.publish(
+                {"type": "sources", "session_id": session_id, "message_id": mid, **sources}
+            )
         await self._hub.publish(
             {"type": "message_done", "session_id": session_id, "message_id": mid}
         )
         if self._mood:
             self._mood.kick()  # 返事で気持ちが動いた分を、待機中の顔に反映する
 
+    async def _search_step(
+        self,
+        session_id: str,
+        cue: str | None,
+        force: bool,
+        pack: CharacterPack | None,
+        utter: Utterance | None,
+    ) -> _Search:
+        """0. このターンで検索するかを決め、するなら決まった一言を出してから検索する(ADR 0119)。
+
+        - 挨拶など合図(cue)のターンでは検索しない
+        - 検索しないターンは、直前の検索結果を持ち越す(carry_turns ターンまで)
+        - 失敗しても会話は止めない(検索なしで返答する)
+        """
+        if self._research is None or cue is not None:
+            return _Search()
+        t0 = time.monotonic()
+        history = self._store.recent_history_rows(session_id, self._short_term_tokens)
+        last = history[-1] if history and history[-1]["role"] == "user" else None
+        if last is None:
+            return _Search()
+        model = self.active_model()
+        try:
+            trigger = await self._research.decide(
+                last["content"], history, force=force, model=model
+            )
+        except Exception:
+            log.exception("検索するかを決められませんでした(検索せずに返答します)")
+            trigger = None
+        if trigger is None:
+            # 判定に LLM を使った(おまかせ)なら、その時間も検索の時間として残す
+            elapsed = int((time.monotonic() - t0) * 1000) if self._research.mode == "auto" else None
+            return _Search(carried=self._research.carried(session_id), elapsed_ms=elapsed)
+
+        # 決まった一言: LLM を通さず、すぐに画面(吹き出し)と声へ。待ち時間を埋める
+        line = (pack.lines.get("searching") if pack else None) or DEFAULT_SEARCHING_LINE
+        tool_id = "web.fetch_page" if trigger.kind == "fetch" else "web.search_web"
+        await self._hub.publish(
+            {
+                "type": "tool_started",
+                "session_id": session_id,
+                "tool_id": tool_id,
+                "query": trigger.query,
+                "url": trigger.url,
+                "say": line,
+            }
+        )
+        if utter:
+            utter.say(line, "neutral")
+        try:
+            research = await self._research.run(
+                trigger, history, session_id=session_id, message_id=last["id"], model=model
+            )
+        except Exception as e:  # ツールの外の不具合でも、失敗として扱って返答は続ける
+            log.exception("検索に失敗しました")
+            research = Research(trigger, tool_id, ok=False, error=f"{type(e).__name__}")
+        await self._hub.publish(
+            {
+                "type": "tool_finished",
+                "session_id": session_id,
+                "tool_id": tool_id,
+                "status": "ok" if research.ok else "error",
+                "query": research.query,
+                "error": research.error,
+                "count": len(research.sources),
+            }
+        )
+        return _Search(research=research, elapsed_ms=int((time.monotonic() - t0) * 1000))
+
     async def _build_prompt(
-        self, session_id: str, cue: str | None, pack: CharacterPack | None
+        self,
+        session_id: str,
+        cue: str | None,
+        pack: CharacterPack | None,
+        search: _Search | None = None,
     ) -> _Prompt:
-        """1. LLM に送る文: 人格 → 記憶 → 内面メモ(system)、直近の会話、合図(cue)。"""
+        """1. LLM に送る文: 人格 → 内面メモ → 記憶 → 検索結果(system)、直近の会話、合図(cue)。"""
         messages: list[dict[str, str]] = []
         # 人格の文(None なら system を送らない)。決め方は prompts.build_system
         persona = build_system(pack, self._characters.active_fragment())
@@ -313,9 +442,21 @@ class ChatService:
         )
         # 内面メモ(今の体の調子と気持ちを言葉で)。人格の文と記憶の間に入れる(ADR 0118 §6)
         system, affect_log = self._with_affect(system, persona, pack)
+        # 検索結果の欄(ADR 0119)。人格が先頭にあるまま、いちばん後ろに足す
+        block = search.block(self._research) if search and self._research else None
+        if system is not None and block:
+            system = system + "\n\n" + block
         if system is not None:
             messages.append({"role": "system", "content": system})
         messages += [{"role": m["role"], "content": m["content"]} for m in history]
+        if system is None and block and messages and messages[-1]["role"] == "user":
+            # system を送らないモード(model モード)では、最後の発言の前に資料として付ける。
+            # system を足すと Modelfile の人格が消えるため。保存する履歴は変えない
+            last = messages[-1]
+            messages[-1] = {
+                "role": "user",
+                "content": block + "\n\n## マスターの発言\n" + last["content"],
+            }
         if cue:  # 保存しない合図(挨拶など)。履歴の最後に user として足す
             messages.append({"role": "user", "content": cue})
         return _Prompt(messages, persona, recalled, query_id, affect_log)
@@ -430,6 +571,7 @@ class ChatService:
         total_ms: int,
         error: str | None,
         affect: dict[str, Any] | None = None,
+        search_ms: int | None = None,
     ) -> None:
         """自己観測ログを1件書く。ログの失敗で会話を止めないよう、例外は握りつぶす。"""
         # 推論サーバーが返したトークン数(返さないサーバーや失敗時は None)
@@ -458,4 +600,16 @@ class ChatService:
                 error=error,
                 # そのターンの体の調子と気持ち(数値)。言葉の内面メモが何から来たかを後で追える
                 affect=affect,
+                search_ms=search_ms,
             )
+
+
+def _sources_record(research: Research | None) -> dict[str, Any] | None:
+    """返答と一緒に残す出典(messages.sources・画面の sources イベント)。使えた検索だけ。"""
+    if research is None or not research.ok or not research.sources:
+        return None
+    return {
+        "query": research.query,
+        "tool_id": research.tool_id,
+        "sources": research.public_sources(),
+    }

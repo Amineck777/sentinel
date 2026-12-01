@@ -36,6 +36,9 @@ class CharacterPack:
     # 疑似感情の性格(ADR 0118 §1)。character.yaml の affect: 欄そのまま(書かなければ空 = 標準の値)。
     # 中身の意味は emotion/body.py の params_from
     affect: dict[str, Any] = field(default_factory=dict)
+    # 決まった一言(ADR 0119)。LLM を通さずにすぐ出す文。今は searching(検索を始めるとき)だけ。
+    # character.yaml の lines: 欄そのまま(書かなければ空 = 汎用の文)
+    lines: dict[str, str] = field(default_factory=dict)
 
 
 # character.yaml の llm.system_prompt に書ける値
@@ -67,6 +70,9 @@ def load_pack(root: Path) -> CharacterPack:
         if not isinstance(affect, dict):
             raise ValueError("affect: は項目の並び(set_points: など)で書いてください")
         params_from(affect)  # 書き間違い(知らないホルモン名・範囲外)はここで不正 Pack にする
+        lines = manifest.get("lines") or {}
+        if not isinstance(lines, dict):
+            raise ValueError("lines: は「名前: 文」の並び(searching: など)で書いてください")
         return CharacterPack(
             id=cid,
             display_name=name,
@@ -77,6 +83,7 @@ def load_pack(root: Path) -> CharacterPack:
             use_model_system=mode == "model",
             system_text=system_text,
             affect=affect,
+            lines={str(k): str(v).strip() for k, v in lines.items() if v},
         )
     except Exception as e:  # 不正Packでも起動は止めない(§16.3)
         return CharacterPack(id=root.name, display_name=root.name, valid=False, error=str(e))

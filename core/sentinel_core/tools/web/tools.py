@@ -114,6 +114,15 @@ class WebSearchTool:
     def spec(self) -> ToolSpec:
         return SEARCH_SPEC
 
+    @property
+    def provider(self) -> SearchProvider:
+        return self._provider
+
+    def replace_provider(self, provider: SearchProvider) -> SearchProvider:
+        """検索エンジンを差し替える(画面でエンジンやキーを変えたとき)。前のエンジンを返す。"""
+        old, self._provider = self._provider, provider
+        return old
+
     async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         query = scrub_query(str(args.get("query") or ""))
         if not query:

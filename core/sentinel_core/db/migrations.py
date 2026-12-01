@@ -480,6 +480,17 @@ CREATE INDEX IF NOT EXISTS idx_tool_calls_message ON tool_calls(message_id);
 CREATE INDEX IF NOT EXISTS idx_tool_calls_session ON tool_calls(session_id, started_at)
 """
 
+# 版19: 検索を会話に組み込む(ADR 0119 の PR2)
+# - messages.sources: 検索の結果を使って答えた返答(assistant)の出典(JSON:
+#   {"query", "tool_id", "sources": [{"n","title","url","domain","published"}]})。
+#   記憶づくりは、この返答の中身を「マスターの事実」の材料にしない(memory/longterm/jobs.py)
+# - turn_logs.search_ms: そのターンで検索(判定・検索語づくり・取得)にかかった時間。
+#   検索しなければ NULL
+_V19 = """
+ALTER TABLE messages ADD COLUMN sources TEXT;
+ALTER TABLE turn_logs ADD COLUMN search_ms INTEGER
+"""
+
 MIGRATIONS: list[str] = [
     _V1,
     _V2,
@@ -499,6 +510,7 @@ MIGRATIONS: list[str] = [
     _V16,
     _V17,
     _V18,
+    _V19,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 

@@ -18,6 +18,8 @@ dependencies = [
     "networkx>=3.2",
     # ネット検索の既定エンジン(ADR 0119)。DuckDuckGo などの検索ページを読む(キー不要)
     "ddgs>=9.0",
+    # API キー(Tavily など)を OS の資格情報の保存先に置く(ADR 0119)
+    "keyring>=25.0",
 ]
 
 [project.optional-dependencies]

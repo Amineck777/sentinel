@@ -43,6 +43,9 @@ def main() -> None:
     # sqlite-vec(記憶の意味の検索・ADR 0116)は、拡張の本体(vec0.dll など)をデータとして
     # 持っている。PyInstaller は .py しか自動で拾わないので、まとめて同梱する
     extra: list[str] = ["--collect-all", "sqlite_vec"]
+    # ネット検索(ADR 0119)。ddgs は検索エンジンごとの部品を中で読み分けるので、部品を全部入れる。
+    # keyring(Tavily のキーの保存)は OS ごとの保存先を entry point で探すので、情報ごと同梱する
+    extra += ["--collect-submodules", "ddgs", "--collect-all", "keyring"]
     if importlib.util.find_spec("voicevox_core") is not None:
         extra += ["--collect-all", "voicevox_core"]
         print("voicevox_core を同梱します")
