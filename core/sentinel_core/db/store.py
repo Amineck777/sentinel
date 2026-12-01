@@ -348,6 +348,29 @@ class Store:
             )
         return cid
 
+    def search_counts_since(self, since: str) -> dict[str, dict[str, int]]:
+        """since(UTC の ISO 時刻)からの検索の回数を、エンジンごと・結果ごとに数える。
+
+        {"tavily": {"ok": 12, "error": 1}, "ddgs": {"ok": 30}} の形。
+        エンジンは tool_calls.result の "engine"(検索ツールが記録する)。歯車の「調べもの」で、
+        Tavily の無料枠(月 1,000 回)を超えないように見るためのもの。
+        """
+        counts: dict[str, dict[str, int]] = {}
+        with closing(self._connect()) as c:
+            rows = c.execute(
+                "SELECT result, status FROM tool_calls WHERE tool_id='web.search_web'"
+                " AND started_at >= ?",
+                (since,),
+            ).fetchall()
+        for row in rows:
+            try:
+                engine = str(json.loads(row["result"] or "{}").get("engine") or "不明")
+            except ValueError:
+                engine = "不明"
+            by_status = counts.setdefault(engine, {})
+            by_status[row["status"]] = by_status.get(row["status"], 0) + 1
+        return counts
+
     def tool_calls(
         self, *, session_id: str | None = None, message_id: str | None = None
     ) -> list[dict[str, Any]]:

@@ -8,6 +8,7 @@
  */
 import { useEffect, useState } from "react";
 import { api, errText, resolveCore } from "../../api/client";
+import { localLine, monthLabel, tavilyLine, type SearchUsage } from "./usage";
 
 type Mode = "off" | "on_request" | "auto";
 type Engine = "ddgs" | "tavily";
@@ -42,6 +43,25 @@ export function SearchSection() {
   const [keyInput, setKeyInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [usage, setUsage] = useState<SearchUsage | null>(null);
+  const [usageBusy, setUsageBusy] = useState(false);
+
+  /** 今月の検索の回数を読む。refresh なら Tavily にも聞き直す(コアは 60 秒覚えている) */
+  const loadUsage = async (refresh = false) => {
+    try {
+      const core = await resolveCore();
+      setUsage(await api<SearchUsage>(core, `/search/usage${refresh ? "?refresh=true" : ""}`));
+    } catch {
+      setUsage(null); // 回数が読めなくても設定は使えるので、ここでは知らせない
+    }
+  };
+
+  /** 「更新」ボタン。押している間はボタンを止める(Tavily に何度も問い合わせないように) */
+  const refreshUsage = async () => {
+    setUsageBusy(true);
+    await loadUsage(true);
+    setUsageBusy(false);
+  };
 
   useEffect(() => {
     void (async () => {
@@ -50,7 +70,9 @@ export function SearchSection() {
         setStatus(await api<SearchStatus>(core, "/search"));
       } catch (e) {
         setError(`読み込めませんでした: ${errText(e)}`);
+        return;
       }
+      await loadUsage(); // 設定が読めたら、今月の回数も読む
     })();
   }, []);
 
@@ -73,8 +95,13 @@ export function SearchSection() {
   };
 
   const saveKey = async () => {
-    if (await patch({ tavily_key: keyInput.trim() })) setKeyInput("");
+    if (await patch({ tavily_key: keyInput.trim() })) {
+      setKeyInput("");
+      void loadUsage(); // 新しいキーで Tavily の使用量を読み直す
+    }
   };
+
+  const tavily = tavilyLine(usage?.tavily ?? null);
 
   return (
     <section>
@@ -163,6 +190,57 @@ export function SearchSection() {
                 "(キーが無いので代わりに使っています)"}
             </dd>
           </dl>
+
+          {usage && (
+            <div className="settings__field search-usage">
+              <span>今月の検索の回数</span>
+              {tavily && (
+                <>
+                  <div className={`search-usage__line search-usage__line--${tavily.level}`}>
+                    Tavily の数え: {tavily.text}
+                    {tavily.level === "warn" && " もうすぐ上限です"}
+                    {tavily.level === "over" && " 上限に達しました"}
+                  </div>
+                  {tavily.ratio != null && (
+                    <div
+                      className={`search-usage__bar search-usage__bar--${tavily.level}`}
+                      role="meter"
+                      aria-label="Tavily の使用量"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={Math.round(tavily.ratio * 100)}
+                    >
+                      <div style={{ width: `${tavily.ratio * 100}%` }} />
+                    </div>
+                  )}
+                </>
+              )}
+              {usage.tavily_error && (
+                <div className="search-usage__line search-usage__line--warn">
+                  Tavily の使用量を読めませんでした: {usage.tavily_error}
+                </div>
+              )}
+              <div className="search-usage__line">
+                このパソコンの記録({monthLabel(usage.month)}): {localLine(usage.local)}
+              </div>
+              <div className="settings__buttons">
+                <button
+                  className="settings__btn"
+                  disabled={usageBusy}
+                  onClick={() => void refreshUsage()}
+                >
+                  更新
+                </button>
+              </div>
+              <p className="settings__note">
+                Tavily の無料枠は月 1,000 回です。Tavily の数えが正で、Tavily
+                の請求期間ごとに戻ります(カレンダーの月とずれることがあります)。上限を超えると
+                Tavily の検索は失敗するので、そのときはエンジンを DuckDuckGo
+                などに切り替えてください。
+              </p>
+            </div>
+          )}
+
           <p className="settings__note">
             外へ出るのは検索語だけで、会話や記憶は送りません。使った検索語と出典は返事の下に出ます。
             件数や文字数は config.yaml の search: で変えられます。

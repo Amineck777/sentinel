@@ -19,6 +19,8 @@ import httpx
 log = logging.getLogger("sentinel.search")
 
 TAVILY_ENDPOINT = "https://api.tavily.com/search"
+# 使った回数(クレジット)を返す Tavily の API。数えるだけでクレジットは減らない
+TAVILY_USAGE_ENDPOINT = "https://api.tavily.com/usage"
 
 
 class SearchError(Exception):
@@ -205,6 +207,52 @@ class TavilyProvider:
 
     async def aclose(self) -> None:
         await self._client.aclose()
+
+
+async def tavily_usage(
+    api_key: str,
+    *,
+    timeout_sec: float = 8,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> dict[str, Any]:
+    """Tavily に「今の請求期間に何回使ったか」を聞く(歯車の「調べもの」に出す)。
+
+    返す形: {"used", "limit", "plan", "key_used", "key_limit"}。
+    - used / limit はアカウント(プラン)全体。無料プランなら limit は 1,000
+    - key_used / key_limit はこのキーだけ(キーに上限を付けていなければ key_limit は None)
+    Tavily の数えは請求期間ごとで、カレンダーの月とずれることがある。
+    読めなければ SearchError(画面には理由を出し、このパソコンの記録だけを見せる)。
+    """
+    try:
+        async with httpx.AsyncClient(timeout=timeout_sec, transport=transport) as client:
+            resp = await client.get(
+                TAVILY_USAGE_ENDPOINT, headers={"Authorization": f"Bearer {api_key}"}
+            )
+    except httpx.HTTPError as e:
+        raise SearchError(f"Tavily に接続できませんでした: {type(e).__name__}") from e
+    if resp.status_code in (401, 403):
+        raise SearchError("Tavily のキーが正しくないようです")
+    if resp.status_code == 429:
+        raise SearchError("問い合わせが多すぎます。少し待ってから更新してください")
+    if resp.status_code >= 400:
+        raise SearchError(f"Tavily がエラーを返しました: HTTP {resp.status_code}")
+    try:
+        data = resp.json()
+    except ValueError as e:
+        raise SearchError("Tavily の応答を読めませんでした") from e
+    key = data.get("key") or {}
+    account = data.get("account") or {}
+
+    def num(v: Any) -> int | None:
+        return int(v) if isinstance(v, int | float) else None
+
+    return {
+        "used": num(account.get("plan_usage")),
+        "limit": num(account.get("plan_limit")),
+        "plan": account.get("current_plan"),
+        "key_used": num(key.get("usage")),
+        "key_limit": num(key.get("limit")),
+    }
 
 
 def make_provider(search_cfg: dict[str, Any], tavily_key: str | None = None) -> SearchProvider:
