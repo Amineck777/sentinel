@@ -21,6 +21,8 @@ import {
   type MoodState,
 } from "./cueChannel";
 import { fitText, fromTriples } from "./lipsync";
+import type { TouchPart } from "./touchParts";
+import { reactionOf, type TouchGesture } from "./touchReactions";
 
 export type BubbleView =
   | { kind: "text"; text: string; speaking: boolean }
@@ -105,23 +107,69 @@ export function useAvatarBehavior(stage: () => AvatarStage | null, options: Beha
     textTimer.current = window.setTimeout(() => setText(null), holdMs);
   }, []);
 
-  /** 何か起きた。眠っていたら慌てて起きる */
-  const touch = useCallback(() => {
-    lastActivity.current = Date.now();
-    if (!asleepRef.current) return;
-    asleepRef.current = false;
-    setAsleep(false);
-    const st = stage();
-    st?.setEmotion("surprised", 0.6);
-    window.clearTimeout(wakeTimer.current);
-    wakeTimer.current = window.setTimeout(() => st?.setEmotion("neutral", 1), 1200);
-  }, [stage]);
+  /**
+   * 何か起きた。眠っていたら慌てて起きる。
+   * gently のときは(撫でで起こされた)驚かず、目を細めたままゆっくり起きる
+   */
+  const touch = useCallback(
+    (gently = false) => {
+      lastActivity.current = Date.now();
+      if (!asleepRef.current) return;
+      asleepRef.current = false;
+      setAsleep(false);
+      const st = stage();
+      if (gently) {
+        st?.setEmotion("relaxed", 0.7);
+        window.clearTimeout(wakeTimer.current);
+        return;
+      }
+      st?.setEmotion("surprised", 0.6);
+      window.clearTimeout(wakeTimer.current);
+      wakeTimer.current = window.setTimeout(() => st?.setEmotion("neutral", 1), 1200);
+    },
+    [stage],
+  );
 
   /** 合図やクリックで起こされた。気分でうとうと・眠っていても起きる(次の気分の知らせまで) */
-  const wakeUp = useCallback(() => {
-    touch();
-    setMoodState((m) => (m === "sleeping" || m === "drowsy" ? null : m));
-  }, [touch]);
+  const wakeUp = useCallback(
+    (gently = false) => {
+      touch(gently);
+      setMoodState((m) => (m === "sleeping" || m === "drowsy" ? null : m));
+    },
+    [touch],
+  );
+
+  // 触れ合い(アバターに触れる機能)。最後に触れた部位と押し方は調整パネルに出す
+  const [lastTouch, setLastTouch] = useState<{ part: TouchPart; gesture: TouchGesture } | null>(
+    null,
+  );
+  const touchTimer = useRef<number | undefined>(undefined);
+
+  /**
+   * 触れられた。部位 × 押し方の表(touchReactions.ts)から表情と小さな動きを出し、
+   * しばらくしたら待機中の顔へ戻す。"stroking" は撫でている最中(往復ごとに呼ばれる)
+   */
+  const touched = useCallback(
+    (part: TouchPart, gesture: TouchGesture | "stroking") => {
+      const soft = gesture !== "tap";
+      wakeUp(soft);
+      const st = stage();
+      st?.setPetting(gesture === "stroking");
+      if (gesture !== "stroking") setLastTouch({ part, gesture });
+      const r = reactionOf(part, gesture);
+      if (!st || !r) return;
+      st.setEmotion(r.face, opts.current.emotionStrength * r.weight);
+      if (r.motion) st.playMotion(r.motion);
+      // 会話の表情と同じく、見せ終えたら待機中の顔へ戻す(会話中なら会話の表情に任せる)
+      lastEmotionAt.current = Date.now();
+      window.clearTimeout(touchTimer.current);
+      touchTimer.current = window.setTimeout(() => {
+        st.setPetting(false);
+        if (baseRef.current === "idle") applyIdleFace();
+      }, r.holdMs);
+    },
+    [stage, wakeUp, applyIdleFace],
+  );
 
   // チャット窓からの合図
   useEffect(
@@ -216,6 +264,7 @@ export function useAvatarBehavior(stage: () => AvatarStage | null, options: Beha
       window.clearTimeout(textTimer.current);
       window.clearTimeout(resetTimer.current);
       window.clearTimeout(wakeTimer.current);
+      window.clearTimeout(touchTimer.current);
     },
     [],
   );
@@ -237,5 +286,5 @@ export function useAvatarBehavior(stage: () => AvatarStage | null, options: Beha
     setAsleep(true);
   }, []);
 
-  return { state, bubble, touch: wakeUp, sleepNow } as const;
+  return { state, bubble, touch: wakeUp, touched, lastTouch, sleepNow } as const;
 }

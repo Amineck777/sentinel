@@ -336,6 +336,45 @@ core\.venv\Scripts\python.exe scripts\bench_memory.py --facts 1000 3000
 - エヴァの声は VOICEVOX「暁記ミタマ」。**公開・配布する前に利用規約を確認し、クレジット「VOICEVOX:暁記ミタマ」を表示する**
 - VOICEVOX CORE は 0.17.0 で固定(`scripts/setup_voicevox_core.py`)。上げるときは学習ノート 08 の手順で確かめる
 
+## アバターに触れる(設計 v0.1。PR1 = 押し方と部位の判定)
+
+設計: Claude Doc「アバターに触れる機能 設計 v0.1」。左クリックで「タッチ・撫で・窓の移動」を見分け、触れた部位ごとに反応を変える。
+2026-12-01 に悠斗が決定: **断る部位は無し**(どの部位も受け入れ、部位ごとに反応を変える)。
+
+### 部位ごとの反応を直す方法
+
+| 直したいこと | 直す場所 | やり方 |
+|---|---|---|
+| 部位ごとの表情・強さ・動き・見せる時間 | `app/src/features/avatar/touchReactions.ts` の `TAP` の表 | 部位の行の `face`(happy / relaxed / surprised / sad / angry / neutral)・`weight`(0〜1)・`motion`(nod / turn / shy / flinch / null)・`holdMs` を書き換える |
+| 撫でている最中・撫で終わり・長押しの反応 | 同じファイルの `STROKING`・`STROKE_END`・`reactionOf` | 長押しを頭以外でも反応させたいときは `reactionOf` の `hold` の行を直す |
+| 撫でられている間の頭の傾き | `app/src/features/avatar/pose.ts` の `PETTING` | `headX`(+でうつむく)・`headZ`(首をかしげる)。ラジアン。0.1 ≒ 6 度 |
+| 動き(うなずき以外)の大きさ・長さ | `pose.ts` の `motionOffset`・`MOTION_SEC` | 角度はラジアン。新しい動きを足すときは `TouchMotion` の型・`MOTION_SEC`・`motionOffset` の3か所に足す |
+| 部位の境目(頭と顔と髪) | `app/src/features/avatar/touchParts.ts` の `HEAD_SHAPE` | 頭の骨(首の付け根あたり)からの高さ・前後・横の距離(メートル)。「頭を触ったのに顔になる」なら `CROWN_Y` を下げる |
+| 部位の分け方(胸とお腹の境など) | `touchParts.ts` の `segmentsOf` | 「骨から骨への線分」ごとに部位を割り当てている。いちばん近い線分の部位になる |
+| 新しい部位を足す | `touchParts.ts` の `TouchPart`・`PART_LABEL`・`segmentsOf` と、`touchReactions.ts` の `TAP` | 型に足すと TAP の表で足りない所が型エラーになるので、それに従う |
+| セリフ | (PR2 でキャラ Pack の `persona/touch.yaml` に入る。ここに追記する) | |
+
+直したら `cd app; npx vitest run src/features/avatar/touch.test.ts` でテストを通し、アバター窓をダブルクリック → 調整パネルの「触れ合い」に、触った部位と押し方が出るので確かめる。
+
+### 押し方のしきい値(`app/src/features/avatar/touchGesture.ts` の `GESTURE`)
+
+アバター窓の中だけで使う値なので config.yaml ではなく、このファイルの先頭の定数にしてある。
+
+| 値 | 今の値 | 何が変わるか | 見直す目安 |
+|---|---|---|---|
+| `MOVE_PX` | 6 | 頭以外で、これ以上動いたら窓の移動 | タッチのつもりが窓が動く → 上げる |
+| `STROKE_SPAN_PX` | 80 | 頭・髪で押したとき、押した点からこれ以上離れたら窓の移動 | 撫でのつもりが窓が動く → 上げる。頭を掴んで動かしにくい → 下げる |
+| `STROKE_DRIFT_FACTOR` | 2 | 撫でている最中は移動とみなす距離をこの倍まで広げる | |
+| `STROKE_TURN_PX` | 8 | 向きが変わったとみなす戻りの大きさ(手ぶれよけ) | 撫でが始まりにくい → 下げる |
+| `STROKE_MIN_TURNS` | 2 | この回数だけ向きが変われば撫で(1 往復 = 2) | |
+| `HOLD_MS` | 1000 | 動かさずこれより長く押せば長押し | |
+| `DOUBLE_MS` | 300 | タッチを確定するまで待つ時間(ダブルクリックと見分ける) | タッチの反応が遅く感じる → 下げる(ダブルクリックしにくくなる) |
+
+### 条件がそろったら見直す
+
+- 本番のアバター(ミルティナ・自作)に替えたら、部位の当たり方を調整パネルで一通り確かめ、`HEAD_SHAPE` を合わせる(モデルの頭の大きさで境目が変わる)
+- 長い髪が髪と判定されないときは、マテリアル名を `touchParts.ts` の `isHairMaterialName` に足す
+
 ## アバター・素材
 
 - テストモデル(ぱぺこ)は再配布・商用不可。**モデルや素材は git に入れない**(CI で .vrm などを止めている)

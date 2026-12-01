@@ -6,6 +6,7 @@
 // 背景を透明にし、操作パネルを隠し、ドラッグで窓ごと動かす。ダブルクリックでパネルを出し入れする。
 // 体以外の透明な部分はクリックが下のアプリへ通る(useClickThrough)。状態・吹き出し・表情は
 // チャット窓からの合図で動く(useAvatarBehavior, ADR 0114)。
+// 左クリックは「タッチ・撫で・窓の移動」を押し方で見分ける(touchGesture.ts・touchParts.ts。アバターに触れる機能)。
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -23,6 +24,9 @@ import { ContextMenu, type MenuAction } from "./ContextMenu";
 import { sendCue, type CueState } from "./cueChannel";
 import { useAvatarBehavior } from "./useAvatarBehavior";
 import { HIT_CLASS, useClickThrough } from "./useClickThrough";
+import { GESTURE, GestureTracker } from "./touchGesture";
+import { PART_LABEL, STROKEABLE } from "./touchParts";
+import type { TouchGesture } from "./touchReactions";
 
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
@@ -42,6 +46,11 @@ const EMOTION_LABEL: Record<Emotion, string> = {
   sad: "かなしい",
   relaxed: "やすらぎ",
   surprised: "おどろき",
+};
+const GESTURE_LABEL: Record<TouchGesture, string> = {
+  tap: "タッチ",
+  stroke: "撫で",
+  hold: "長押し",
 };
 const STATE_LABEL: Record<CueState, string> = {
   idle: "待機",
@@ -82,8 +91,14 @@ export function AvatarApp() {
     emotionStrength: shell.avatarEmotionStrength,
     sleepMinutes: shell.avatarSleepMinutes,
   });
+  // 左ボタンの押し方の見分け(押してから離すまで)。押している間はクリック透過を止める
+  const gestureRef = useRef(new GestureTracker());
+  const tapTimer = useRef<number | undefined>(undefined);
+  const holding = useCallback(() => gestureRef.current.active, []);
+  useEffect(() => () => window.clearTimeout(tapTimer.current), []);
   useClickThrough(getStage, getCanvas, {
     active: IN_TAURI,
+    holding,
     // モデルが無いとき・試験パネルを開いているときは、窓全体でクリックを受ける
     enabled: shell.avatarClickThrough && status.kind === "ready" && !panelOpen,
   });
@@ -192,10 +207,72 @@ export function AvatarApp() {
     if (stageRef.current) stageRef.current.blinkEnabled = blink;
   }, [blink]);
 
-  // 枠なし窓にはタイトルバーが無いので、キャンバスを掴んだら窓ごと動かす
+  /**
+   * 左ボタンを押した。押した瞬間には窓を動かさず、押し方を見てから決める(touchGesture.ts):
+   *   - 少し動かした(頭・髪なら大きく動かした)→ 窓ごと移動(枠なし窓にはタイトルバーが無いため)
+   *   - 頭・髪の上で小さく往復 → 撫で
+   *   - すぐ離した → タッチ(ダブルクリックと見分けるため少し待ってから)
+   *   - 長く押した → 長押し
+   * どこを触ったかは、押した瞬間にレイキャストで決める(touchParts.ts)
+   */
   const onCanvasMouseDown = (e: React.MouseEvent) => {
-    behavior.touch(); // 触ったら起きる
-    if (IN_TAURI && e.button === 0 && e.detail === 1) void getCurrentWindow().startDragging();
+    if (e.button !== 0) return;
+    // 2回目の押下はダブルクリック(調整パネル)。1回目のタッチは出さない
+    if (e.detail >= 2) {
+      window.clearTimeout(tapTimer.current);
+      gestureRef.current.cancel();
+      return;
+    }
+    const stage = stageRef.current;
+    const canvas = canvasRef.current;
+    if (!stage || !canvas || status.kind !== "ready") {
+      // モデルが無いときは、これまでどおり押したらすぐ窓を動かす
+      behavior.touch();
+      if (IN_TAURI) void getCurrentWindow().startDragging();
+      return;
+    }
+    const rect = canvas.getBoundingClientRect();
+    const part = stage.pickPart(e.clientX - rect.left, e.clientY - rect.top);
+    const g = gestureRef.current;
+    g.start(e.clientX, e.clientY, performance.now(), STROKEABLE.has(part));
+
+    // 押している間の動きは窓全体で見る(撫でる手が体の外へはみ出しても追えるように)
+    const cleanup = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    const onMove = (ev: MouseEvent) => {
+      const step = g.move(ev.clientX, ev.clientY);
+      if (step.kind === "drag") {
+        // 窓の移動が始まると OS がマウスを持っていき、mouseup が届かないことがあるので、ここで終える
+        cleanup();
+        stage.setPetting(false);
+        behavior.touch();
+        if (IN_TAURI) void getCurrentWindow().startDragging();
+      } else if (step.kind === "stroke") {
+        behavior.touched(part, "stroking");
+      }
+    };
+    const onUp = (ev: MouseEvent) => {
+      if (ev.button !== 0) return;
+      cleanup();
+      const end = g.end(performance.now());
+      if (end.kind === "tap") {
+        window.clearTimeout(tapTimer.current);
+        tapTimer.current = window.setTimeout(
+          () => behavior.touched(part, "tap"),
+          GESTURE.DOUBLE_MS,
+        );
+      } else if (end.kind === "stroke-end") {
+        behavior.touched(part, "stroke");
+      } else if (end.kind === "hold") {
+        behavior.touched(part, "hold");
+      } else {
+        stage.setPetting(false);
+      }
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
   };
 
   const openChat = () => {
@@ -314,6 +391,15 @@ export function AvatarApp() {
               <p className="avatar-small">未読み込み</p>
             )}
             <input type="file" accept=".vrm" onChange={onPickModel} />
+          </section>
+
+          <section>
+            <h2>触れ合い</h2>
+            <p className="avatar-small">
+              {behavior.lastTouch
+                ? `最後に触れた: ${PART_LABEL[behavior.lastTouch.part]}・${GESTURE_LABEL[behavior.lastTouch.gesture]}`
+                : "体を左クリック(タッチ)・頭の上で小さく往復(撫で)で試せます"}
+            </p>
           </section>
 
           <section>
