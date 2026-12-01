@@ -264,9 +264,9 @@ export function AvatarApp() {
           GESTURE.DOUBLE_MS,
         );
       } else if (end.kind === "stroke-end") {
-        behavior.touched(part, "stroke");
+        behavior.touched(part, "stroke", { strokes: end.strokes, heldMs: end.heldMs });
       } else if (end.kind === "hold") {
-        behavior.touched(part, "hold");
+        behavior.touched(part, "hold", { strokes: 0, heldMs: end.heldMs });
       } else {
         stage.setPetting(false);
       }

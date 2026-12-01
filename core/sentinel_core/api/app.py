@@ -25,6 +25,7 @@ from sentinel_core.api.http import (
     memory_window,
     search,
     system,
+    touch,
     voice,
 )
 from sentinel_core.api.ws import stream
@@ -48,6 +49,7 @@ from sentinel_core.tools.web.config import SearchSettings
 from sentinel_core.tools.web.fetch import SafeFetcher
 from sentinel_core.tools.web.providers import SearchProvider
 from sentinel_core.tools.web.tools import SEARCH_SPEC, WebSearchTool
+from sentinel_core.touch.service import TouchConfig, TouchService
 from sentinel_core.tts.base import TTSEngine
 from sentinel_core.tts.factory import make_engine
 from sentinel_core.tts.service import SpeechService
@@ -302,6 +304,15 @@ def _wire_affect(app: FastAPI, settings: Settings) -> None:
     app.state.chat.attach_affect(app.state.affect, app.state.mood)
     # 記憶づくりのついでに、気持ちと関係の変化も判定する(ADR 0118 PR4)
     app.state.memory.attach_affect(app.state.affect)
+    # 触れ合いの係(アバターに触れる機能。ADR 0120)。気持ちを起こすので疑似感情のあとに作る
+    app.state.touch = TouchService(
+        registry,
+        app.state.affect,
+        app.state.speech,
+        store.path,
+        TouchConfig.from_dict(settings.data["touch"]),
+        is_busy=app.state.chat.is_generating,
+    )
 
 
 def _wire_tools(
@@ -354,4 +365,5 @@ def _include_routers(app: FastAPI, token: str) -> None:
     app.include_router(memory_window.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(affect.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(search.router, prefix="/v1", dependencies=[Depends(guard)])
+    app.include_router(touch.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(stream.router, prefix="/v1")  # WSはハンドラ内でトークン検証

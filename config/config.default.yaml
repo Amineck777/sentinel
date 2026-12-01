@@ -83,5 +83,14 @@ search:                               # ネット検索(docs/adr/0119)。mode �
   safesearch: "moderate"              # セーフサーチ(ddgs: on / moderate / off)
   ddgs_backend: "duckduckgo,brave,startpage,yahoo"  # ddgs が使う検索サイト。wikipedia は外れが先頭に来やすいので外す
   ddgs_fallback_backend: "auto"      # 上で見つからなかったとき、もう1回だけ使う検索サイト("" ならやり直さない)
+touch:                                # アバターに触れる機能(docs/adr/0120)。意味は MAINTENANCE.md「アバターに触れる」
+  repeat_window_sec: 60               # 連打を数える時間(秒)。この間のタッチの回数で段階を決める
+  ticklish_count: 4                   # この回数から「くすぐったい」
+  enough_count: 7                     # この回数から「そのくらいに」。言ったあとは enough_quiet_sec 黙る
+  enough_quiet_sec: 60
+  stroke_oxytocin: 0.05               # 撫で1回で上げるオキシトシン
+  stroke_oxytocin_half_life_min: 60   # その半減期(分)
+  oxytocin_daily_max: 0.2             # 触れ合いから上げるオキシトシンの1日の合計の上限
+  relief_after_strokes: 5             # その日この回数撫でられたら、照れより安心を起こす
 app:
   language: "ja"

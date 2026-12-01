@@ -167,6 +167,17 @@ DEFAULTS: dict[str, Any] = {
         # 上で見つからなかったとき、もう1回だけ使う検索サイト。空文字ならやり直さない
         "ddgs_fallback_backend": "auto",
     },
+    # アバターに触れる機能(設計 v0.1・ADR 0120)。意味は MAINTENANCE.md「アバターに触れる」
+    "touch": {
+        "repeat_window_sec": 60,  # 連打を数える時間(秒)。この間のタッチの回数で段階を決める
+        "ticklish_count": 4,  # この回数から「くすぐったい」
+        "enough_count": 7,  # この回数から「そのくらいに」。言ったあとは enough_quiet_sec 黙る
+        "enough_quiet_sec": 60,
+        "stroke_oxytocin": 0.05,  # 撫で1回で上げるオキシトシン
+        "stroke_oxytocin_half_life_min": 60,  # その半減期(分)
+        "oxytocin_daily_max": 0.2,  # 触れ合いから上げるオキシトシンの1日の合計の上限
+        "relief_after_strokes": 5,  # その日この回数撫でられたら、照れより安心を起こす
+    },
     "app": {"language": "ja"},
 }
 

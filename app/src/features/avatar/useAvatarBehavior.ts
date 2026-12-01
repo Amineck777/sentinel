@@ -15,6 +15,7 @@ import type { AvatarStage, Emotion } from "./avatarStage";
 import {
   onCue,
   sendHello,
+  sendTouch,
   type AvatarState,
   type CoreEmotion,
   type CueState,
@@ -147,12 +148,19 @@ export function useAvatarBehavior(stage: () => AvatarStage | null, options: Beha
 
   /**
    * 触れられた。部位 × 押し方の表(touchReactions.ts)から表情と小さな動きを出し、
-   * しばらくしたら待機中の顔へ戻す。"stroking" は撫でている最中(往復ごとに呼ばれる)
+   * しばらくしたら待機中の顔へ戻す。"stroking" は撫でている最中(往復ごとに呼ばれる)。
+   * 押し方が決まったら(stroking 以外)、チャット窓を通してコアへ知らせ、セリフをもらう
    */
   const touched = useCallback(
-    (part: TouchPart, gesture: TouchGesture | "stroking") => {
+    (
+      part: TouchPart,
+      gesture: TouchGesture | "stroking",
+      info: { strokes: number; heldMs: number } = { strokes: 0, heldMs: 0 },
+    ) => {
       const soft = gesture !== "tap";
+      const woke = asleepRef.current;
       wakeUp(soft);
+      if (gesture !== "stroking") sendTouch({ part, gesture, ...info, woke });
       const st = stage();
       st?.setPetting(gesture === "stroking");
       if (gesture !== "stroking") setLastTouch({ part, gesture });

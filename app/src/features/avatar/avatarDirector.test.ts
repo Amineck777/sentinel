@@ -133,4 +133,17 @@ describe("AvatarDirector", () => {
     expect(sent).toContainEqual({ kind: "mood", avatar: "drowsy", face: "neutral", strength: 0.4 });
     d.dispose();
   });
+
+  it("触れ合いの返事: 声が無ければ吹き出し、声で読んだなら吹き出しは出さない。返事待ちは busy", () => {
+    const d = new AvatarDirector();
+    expect(d.busy).toBe(false);
+    d.touchReply("はい、マスター", "fun", false);
+    expect(sent).toContainEqual({ kind: "emotion", emotion: "fun" });
+    expect(sent).toContainEqual({ kind: "bubble", text: "はい、マスター", final: true });
+    sent.length = 0;
+    d.touchReply("はい、マスター", null, true);
+    expect(sent).toEqual([]);
+    d.startTurn(false);
+    expect(d.busy).toBe(true);
+  });
 });

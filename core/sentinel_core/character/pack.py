@@ -14,6 +14,7 @@ import yaml
 
 from sentinel_core.character.persona import compose_system_fragment
 from sentinel_core.emotion.body import params_from
+from sentinel_core.touch.lines import TouchLines, load_touch_lines
 
 
 @dataclass
@@ -39,6 +40,8 @@ class CharacterPack:
     # 決まった一言(ADR 0119)。LLM を通さずにすぐ出す文。今は searching(検索を始めるとき)だけ。
     # character.yaml の lines: 欄そのまま(書かなければ空 = 汎用の文)
     lines: dict[str, str] = field(default_factory=dict)
+    # 触れ合いのセリフ(アバターに触れる機能)。persona/touch.yaml。無ければ None(汎用の文を使う)
+    touch: TouchLines | None = None
 
 
 # character.yaml の llm.system_prompt に書ける値
@@ -84,6 +87,8 @@ def load_pack(root: Path) -> CharacterPack:
             system_text=system_text,
             affect=affect,
             lines={str(k): str(v).strip() for k, v in lines.items() if v},
+            # 書き間違い(知らない部位・長すぎる文)は不正 Pack にして理由を出す
+            touch=load_touch_lines(root),
         )
     except Exception as e:  # 不正Packでも起動は止めない(§16.3)
         return CharacterPack(id=root.name, display_name=root.name, valid=False, error=str(e))
