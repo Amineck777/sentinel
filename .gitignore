@@ -50,3 +50,6 @@ Thumbs.db
 voicevox_core/
 open_jtalk_dic_utf_8-*/
 app/.env.local
+
+# pytest --cov の結果(手元だけ)
+.coverage
