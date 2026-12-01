@@ -1,4 +1,5 @@
-/* 設定画面(右上のギアから開く)。色はチャット画面(styles.css)の変数をそのまま使う */
+/* 設定画面(右上のギアから開く)。色・角丸は theme/tokens.css の変数だけを使う(UI 手直し設計 v0.1)。
+   見出しは日本語の太字、行の高さは --hit(44px)にそろえて押しやすくする */
 .gear {
   display: inline-grid;
   place-items: center;
@@ -6,20 +7,20 @@
   height: 28px;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   background: transparent;
-  color: var(--dim);
+  color: var(--text-dim);
   cursor: pointer;
 }
 .gear:hover,
 .gear:focus-visible {
   color: var(--text);
-  border-color: var(--dim);
+  border-color: var(--text-dim);
 }
 .settings-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--backdrop);
   display: flex;
   justify-content: flex-end;
   z-index: 10;
@@ -28,8 +29,9 @@
   width: min(380px, 100%);
   height: 100%;
   overflow-y: auto;
-  background: var(--panel);
+  background: var(--surface);
   border-left: 1px solid var(--line);
+  box-shadow: var(--shadow);
   padding: 0 18px 18px;
 }
 .settings__head {
@@ -39,7 +41,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 12px 0;
-  background: var(--panel);
+  background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
 .settings h1 {
@@ -47,16 +49,16 @@
   margin: 0;
 }
 .settings h2 {
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.12em;
-  color: var(--dim);
-  margin: 18px 0 8px;
+  /* 見出しは日本語の太字(以前は英語風の等幅の小文字だった) */
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  margin: 20px 0 4px;
 }
 .settings__close {
   border: none;
   background: transparent;
-  color: var(--dim);
+  color: var(--text-dim);
   font-size: 20px;
   line-height: 1;
   cursor: pointer;
@@ -65,7 +67,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 0;
+  min-height: var(--hit);
+  padding: 4px 0;
   cursor: pointer;
 }
 .settings__field {
@@ -74,12 +77,12 @@
   padding: 6px 0;
 }
 .settings__path {
-  font-family: var(--mono);
+  font-family: var(--font-mono);
   font-size: 12px;
   padding: 6px 8px;
-  background: var(--bg);
+  background: var(--bg-deep);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--radius-s);
   overflow-wrap: anywhere;
 }
 .settings__buttons {
@@ -87,20 +90,25 @@
   gap: 8px;
 }
 .settings__btn {
-  padding: 5px 12px;
+  min-height: 36px;
+  padding: 0 14px;
   border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--user);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
   color: var(--text);
+  font: inherit;
   cursor: pointer;
+}
+.settings__btn:not(:disabled):hover {
+  border-color: var(--text-dim);
 }
 .settings__note {
   font-size: 12px;
-  color: var(--dim);
+  color: var(--text-dim);
   margin: 4px 0;
 }
 .settings__note a {
-  color: var(--cyan);
+  color: var(--accent);
 }
 .settings__error {
   font-size: 12px;
@@ -116,7 +124,7 @@
   margin: 0;
 }
 .settings kbd {
-  font-family: var(--mono);
+  font-family: var(--font-mono);
   font-size: 11px;
   padding: 1px 5px;
   border: 1px solid var(--line);
@@ -125,12 +133,29 @@
 .settings__select,
 .settings__input {
   width: 100%;
-  padding: 5px 8px;
+  min-height: 36px;
+  padding: 0 10px;
   border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg);
+  border-radius: var(--radius-s);
+  background: var(--bg-deep);
   color: var(--text);
   font: inherit;
+}
+.settings__select:focus,
+.settings__input:focus,
+.settings__btn:focus-visible,
+.gear:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+/* チェックボックスと範囲の色を青緑に(OS の青のままだと浮く) */
+.settings input[type="checkbox"],
+.settings input[type="range"] {
+  accent-color: var(--accent);
+}
+.settings input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
 }
 .settings__btn:disabled {
   opacity: 0.5;
@@ -153,10 +178,12 @@
   max-height: 220px;
   overflow-y: auto;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
 }
+/* 部位の一覧は数が多いので、行の高さは詰めたまま */
 .settings__parts .settings__row {
   gap: 8px;
+  min-height: 0;
   padding: 4px 0;
 }
 /* マテリアル名は長いことがあるので 1 行で切る(全体は title で見られる) */
@@ -170,8 +197,8 @@
 
 /* 気持ちの初期化の確認(疑似感情 PR6) */
 .settings__confirm {
-  border: 1px solid rgba(217, 100, 89, 0.5);
-  border-radius: 6px;
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-s);
   padding: 8px 10px;
   font-size: 12px;
 }
@@ -180,5 +207,5 @@
 }
 .settings__btn--danger {
   color: var(--danger);
-  border-color: rgba(217, 100, 89, 0.5);
+  border-color: var(--danger-line);
 }
