@@ -335,3 +335,49 @@ html.avatar-desktop .avatar-panel {
     animation: none;
   }
 }
+
+/* --- 右クリックメニュー(ContextMenu.tsx)。デザイン案「メニューとランチャー」の白い紙のメニュー。
+   吹き出しと同じ --paper にして、デスクトップの上でも読めるようにする。行は押しやすい 44px --- */
+.avatar-menu {
+  position: fixed;
+  z-index: 20;
+  min-width: 188px;
+  padding: 6px;
+  background: var(--paper);
+  color: var(--paper-ink);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow);
+  font: 14px var(--font-ui);
+}
+.avatar-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--hit);
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+/* マウスでもキーボードでも、いま選んでいる行が分かるように同じ色で塗る */
+.avatar-menu__item:hover,
+.avatar-menu__item:focus-visible {
+  background: var(--accent-soft);
+  outline: none;
+}
+.avatar-menu__icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--paper-dim);
+}
+.avatar-menu__sep {
+  height: 1px;
+  margin: 6px 8px;
+  background: var(--paper-line);
+}

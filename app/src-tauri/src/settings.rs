@@ -134,6 +134,16 @@ pub fn toggle_avatar(app: &AppHandle) {
     }
 }
 
+/// アバターを隠して、設定にも「非表示」と残す(次回起動で勝手に出ないように)。
+/// Alt+F4 で閉じたときと、右クリックメニューの「アバターを隠す」で使う。戻すときはトレイから
+pub fn hide_avatar(app: &AppHandle) {
+    let mut next = app.state::<SettingsState>().0.lock().unwrap().clone();
+    next.avatar_visible = false;
+    if let Err(e) = replace(app, next) {
+        eprintln!("[settings] 保存に失敗: {e}");
+    }
+}
+
 #[tauri::command]
 pub fn get_settings(state: tauri::State<'_, SettingsState>) -> ShellSettings {
     state.0.lock().unwrap().clone()

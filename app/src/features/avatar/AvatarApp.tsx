@@ -19,6 +19,7 @@ import {
 } from "../settings/shellSettings";
 import { AvatarStage, EMOTIONS, type Emotion, type ModelInfo } from "./avatarStage";
 import { Bubble } from "./Bubble";
+import { ContextMenu, type MenuAction } from "./ContextMenu";
 import { sendCue, type CueState } from "./cueChannel";
 import { useAvatarBehavior } from "./useAvatarBehavior";
 import { HIT_CLASS, useClickThrough } from "./useClickThrough";
@@ -202,6 +203,22 @@ export function AvatarApp() {
     void import("@tauri-apps/api/core").then(({ invoke }) => invoke("show_chat"));
   };
 
+  // 右クリックメニュー(ContextMenu.tsx)。開いている位置を持ち、null なら閉じている
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const onCanvasContextMenu = (e: React.MouseEvent) => {
+    // ブラウザ標準のメニュー(戻る・検証など)は出さず、アバター用のメニューを出す。
+    // ブラウザで試すとき(Tauri の外)は選んでも何もできないので出さない
+    e.preventDefault();
+    if (!IN_TAURI || status.kind !== "ready") return;
+    behavior.touch(); // 触ったら起きる
+    setMenu({ x: e.clientX, y: e.clientY });
+  };
+  // 選んだ動きは Rust 側(main.rs の avatar_menu)が、トレイやボタンにある既存の処理で行う
+  const onMenuSelect = (action: MenuAction) => {
+    void import("@tauri-apps/api/core").then(({ invoke }) => invoke("avatar_menu", { action }));
+  };
+
   const onDrop = (e: React.DragEvent) => {
     e.preventDefault();
     const file = e.dataTransfer.files[0];
@@ -249,7 +266,9 @@ export function AvatarApp() {
         className="avatar-canvas"
         onMouseDown={onCanvasMouseDown}
         onDoubleClick={() => IN_TAURI && setPanelOpen((v) => !v)}
+        onContextMenu={onCanvasContextMenu}
       />
+      {menu && <ContextMenu x={menu.x} y={menu.y} onSelect={onMenuSelect} onClose={closeMenu} />}
       {status.kind === "ready" && (
         <Bubble view={behavior.bubble} onOpenChat={IN_TAURI ? openChat : undefined} />
       )}
