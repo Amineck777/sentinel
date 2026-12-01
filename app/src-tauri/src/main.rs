@@ -43,6 +43,33 @@ fn open_memory(app: tauri::AppHandle) {
     }
 }
 
+/// アバターの右クリックメニューで選べること(ContextMenu.tsx の MenuAction と同じ名前)
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum AvatarMenuAction {
+    Chat,
+    Memory,
+    Settings,
+    Hide,
+    Quit,
+}
+
+/// アバターの右クリックメニュー(UI 手直し設計 v0.1 の PR 5)。
+/// 中身はトレイやボタンにすでにある動きを呼ぶだけで、新しい機能は足さない。
+/// アバター窓にほかの窓を操作する権限を渡さないよう、窓の操作はここ(Rust 側)でまとめて行う
+#[tauri::command]
+fn avatar_menu(app: tauri::AppHandle, action: AvatarMenuAction) {
+    match action {
+        // アバターの横にチャットを出す(吹き出しの「チャットを開く」と同じ)
+        AvatarMenuAction::Chat => avatar::show_chat(app),
+        AvatarMenuAction::Memory => open_memory(app),
+        AvatarMenuAction::Settings => open_settings(&app),
+        // 設定にも「非表示」と残す。戻すときはトレイから
+        AvatarMenuAction::Hide => settings::hide_avatar(&app),
+        AvatarMenuAction::Quit => app.exit(0),
+    }
+}
+
 /// 窓の表示・非表示を切り替える。窓は tauri.conf.json の label で指す
 fn toggle_window(app: &tauri::AppHandle, label: &str) {
     if let Some(win) = app.get_webview_window(label) {
@@ -132,6 +159,7 @@ fn main() {
             outfit::get_avatar_parts,
             get_hotkey,
             open_memory,
+            avatar_menu,
         ])
         .setup(|app| {
             // --- sidecar起動(リリースビルドのみ。devは make core-dev に接続) ---
@@ -183,15 +211,7 @@ fn main() {
                 api.prevent_close();
                 if window.label() == settings::AVATAR_WINDOW {
                     // Alt+F4 などで閉じたら「非表示」として設定にも残す(次回起動で勝手に出ないように)
-                    let app = window.app_handle();
-                    let mut next = app
-                        .state::<settings::SettingsState>()
-                        .0
-                        .lock()
-                        .unwrap()
-                        .clone();
-                    next.avatar_visible = false;
-                    let _ = settings::replace(app, next);
+                    settings::hide_avatar(window.app_handle());
                 } else {
                     let _ = window.hide();
                 }

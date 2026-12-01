@@ -40,6 +40,7 @@
 | 30 | [窓の位置と大きさを覚える](30-remember-window-layout.md) | 窓を1つにしない理由、位置は物理・大きさは論理ピクセル、設定と別ファイルにする理由、世代番号で保存を間引く(デバウンス)、画面外の位置は使わない、計算を純粋な関数に分ける | 07, 27 |
 | 31 | [色・角丸・書体を 1 か所に集める](31-design-tokens.md) | デザイントークン(CSS 変数)、名前は用途で付ける、画面ごとに PR を分け古い名前は別名で残す、日本語書体の同梱(@fontsource・unicode-range・woff2)、コントラスト比 4.5:1 | 27 |
 | 32 | [CSP を Tauri アプリに設定する](32-content-security-policy.md) | `csp: null` をやめる、「自分とコア以外と話さない」、項目ごとの理由(script・connect・worker・style)、blob の Worker、nonce で unsafe-inline が無視される罠、devCsp との分け方 | 02, 31 |
+| 33 | [アバターの右クリックメニュー](33-avatar-context-menu.md) | 窓の操作を Rust の 1 コマンドに集める(最小権限・enum で弾く)、HIT_CLASS でクリック透過を抜ける、外を押した代わりの blur、useLayoutEffect で窓内に押し戻す、hide_avatar の共通化 | 07, 30, 31, 32 |
 
 ## ノートの書き方(自分用ルール)
 
