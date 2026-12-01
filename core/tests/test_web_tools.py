@@ -26,6 +26,7 @@ from sentinel_core.tools.web.providers import (
 )
 from sentinel_core.tools.web.query import scrub_query
 from sentinel_core.tools.web.sanitize import clean_text, html_to_text, neutralize_markers, truncate
+from sentinel_core.tools.web.tools import focus, main_text, query_bigrams
 
 # --- 掃除 ---
 
@@ -430,3 +431,59 @@ def test_specs_are_openai_tool_compatible(tmp_path: Path):
     fn = tools["web.search_web"]["function"]
     assert fn["name"] == "web__search_web"
     assert fn["parameters"]["required"] == ["query"]
+
+
+# --- 本文のどこを渡すか(2026-12-01 Windows 実機: 天気のページから気温が落ちた) ---
+
+WEATHER_PAGE = "\n".join(
+    [
+        "ホーム",
+        "ニュース",
+        "お知らせ: 12月上旬は体調管理が必要です。関東では寒暖差が大きいでしょう。",
+    ]
+    * 3
+    + ["新橋の天気", "今日 12月1日", "晴れ", "最高 14℃", "最低 6℃"]
+    + ["明日 12月2日", "くもり", "最高 12℃", "最低 7℃", "降水確率 20%"]
+    + ["関連記事: 冬のお出かけ情報をまとめて紹介しています。"] * 10
+)
+
+
+def test_query_bigrams_split_japanese_without_spaces():
+    grams = query_bigrams("明日の東京都新橋の気温")
+    assert {"明日", "新橋", "気温"} <= grams
+    assert "日の" not in grams and "の東" not in grams  # 助詞「の」をまたがない
+
+
+def test_main_text_keeps_short_lines_with_numbers():
+    text = main_text("ホーム\n最高 12℃\n" + "長い本文の行です。" * 3)
+    assert "最高 12℃" in text and "ホーム" not in text
+
+
+def test_focus_picks_the_part_about_the_query():
+    picked = focus(WEATHER_PAGE, "明日の東京都新橋の気温", 120)
+    assert "最高 12℃" in picked and "くもり" in picked and "新橋の天気" in picked
+    assert "関連記事" not in picked.split("\n")[0]
+    # 検索語が無い(URL を渡されたとき)は、本文らしい行を頭から
+    assert focus(WEATHER_PAGE, None, 40).startswith("お知らせ")
+
+
+def test_search_tool_passes_the_relevant_part_of_a_long_page(tmp_path: Path):
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = "".join(f"<p>{line}</p>" for line in WEATHER_PAGE.split("\n"))
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=body)
+
+    provider = FakeProvider(
+        [SearchHit("新橋の天気 - tenki", "https://example.com/w", "新橋の天気予報")]
+    )
+    reg = build_registry(
+        {"max_results": 1, "fetch_pages": 1, "snippet_chars": 160},
+        None,
+        provider=provider,
+        fetcher=_fetcher(handler),
+    )
+    result = asyncio.run(
+        reg.run("web.search_web", {"query": "明日の東京都新橋の気温"}, ToolContext())
+    )
+    text = result.data["sources"][0]["text"]
+    assert text.startswith("新橋の天気予報")  # 検索の抜粋が先頭
+    assert "最高 12°C" in text and len(text) <= 160  # ℃ は掃除(NFKC)で °C になる

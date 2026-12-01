@@ -278,7 +278,7 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8765/v1/affect" -Headers $h | ConvertTo
 |---|---|---|---|
 | `max_results` | 5 | 検索の当たりを何件使うか | 答えが薄い → 増やす。遅い・話がそれる → 減らす |
 | `fetch_pages` | 2 | 上位何件の本文まで読みに行くか(0 なら抜粋だけ) | 調べるターンが 10 秒を超える → 1 か 0 |
-| `snippet_chars` | 600 | 当たり1件あたり LLM に渡す文字数 | 本文が長すぎて答えが散る → 減らす |
+| `snippet_chars` | 600 | 当たり1件あたり LLM に渡す文字数。本文を読んだページは「検索の抜粋(3分の1まで)+ 本文のうち検索語に関係する一続きの部分」(`tools/web/tools.py` の `focus`) | 本文が長すぎて答えが散る → 減らす。天気の表など答えが切れる → 増やす |
 | `page_chars` | 3000 | 貼られた URL のページを読む文字数 | 要約が途中で切れる → 増やす(`context_tokens` も一緒に) |
 | `context_tokens` | 1800 | 検索結果の欄全体の上限 | `num_ctx` 8192 の中で、人格と記憶を押し出さない範囲で |
 | `search_timeout_sec` / `fetch_timeout_sec` | 8 / 5 | 待つ最長の秒数 | 失敗が多い → 少し延ばす |

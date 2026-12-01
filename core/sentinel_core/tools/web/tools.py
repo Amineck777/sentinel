@@ -12,6 +12,7 @@ text は掃除と切り詰めが済んだ文。LLM に渡すのはこれだけ�
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -61,10 +62,72 @@ def _domain(url: str) -> str:
 def main_text(text: str) -> str:
     """ページの本文らしい行だけを残す(メニュー・パンくずなどの短い行を落とす)。
 
-    20 文字以上の行か、句点で終わる行を本文とみなす。何も残らなければ元の文を返す。
+    20 文字以上の行か、句点で終わる行を本文とみなす。
+    短くても数字を含む行は残す: 天気の表(「最高 12℃」)・値段・試合の点数など、
+    答えそのものは短いセルに入っていることが多い(2026-12-01 Windows 実機で、
+    天気のページから気温が消えて答えられなかった)。何も残らなければ元の文を返す。
     """
-    lines = [ln for ln in text.split("\n") if len(ln) >= 20 or ln.endswith(("。", ".", "!", "?"))]
+    lines = [
+        ln
+        for ln in text.split("\n")
+        if len(ln) >= 20 or ln.endswith(("。", ".", "!", "?")) or _DIGIT.search(ln)
+    ]
     return "\n".join(lines) if lines else text
+
+
+_DIGIT = re.compile(r"[0-9０-９]")
+# 検索語を言葉に分けるときの区切り(空白・記号と、助詞の「の」「を」)。
+# 「は」「が」なども助詞だが、言葉の中にもよく出る(「はやぶさ」)ので切らない
+_TERM_SPLIT = re.compile(r"[\s、。,.!?!?「」()()・/]+|(?<=\S)[のを](?=\S)")
+
+
+def query_bigrams(query: str) -> set[str]:
+    """検索語から「2文字の並び」を作る(ページのどこに答えがあるかを探す手がかり)。
+
+    日本語は単語の区切りが無く、「東京都新橋」で探すと「新橋」だけの行に当たらない。
+    2文字ずつに分けておけば「新橋」「気温」のような部分でも当たる。助詞と記号は先に外す。
+    """
+    grams: set[str] = set()
+    for term in _TERM_SPLIT.split(query):
+        term = (term or "").strip().lower()
+        grams.update(term[i : i + 2] for i in range(len(term) - 1))
+    return grams
+
+
+def focus(text: str, query: str | None, limit: int) -> str:
+    """長い本文から、検索語にいちばん関係がありそうな一続きの部分を limit 文字ぶん選ぶ。
+
+    ページの頭はお知らせや別の記事のことが多く、頭から切ると答えが落ちる。
+    text は main_text を通す前の文を渡す(「晴れ」「新橋の天気」のような短い行も表の一部なので
+    落とさない)。検索語の手がかりが1つも無いときだけ、main_text で本文らしい行を頭から使う。
+    行ごとに「検索語の2文字の並びがいくつ入っているか」と「数字があるか」で点を付け、
+    limit 文字に収まる連続した行のうち、点の合計がいちばん高いところを返す
+    (表の行は前後とつながっているので、飛び飛びに拾わず一続きで取る)。
+    """
+    if not query:
+        return truncate(main_text(text), limit)
+    if len(text) <= limit:
+        return text
+    grams = query_bigrams(query)
+    lines = text.split("\n")
+    scores = [
+        sum(1 for g in grams if g in ln.lower()) * 2 + (1 if _DIGIT.search(ln) else 0)
+        for ln in lines
+    ]
+    best_start, best_score = 0, -1
+    for start in range(len(lines)):
+        if scores[start] == 0:
+            continue  # 関係の無い行から始めない(窓のむだ遣い)
+        total, used, end = 0, 0, start
+        while end < len(lines) and used + len(lines[end]) + 1 <= limit:
+            total += scores[end]
+            used += len(lines[end]) + 1
+            end += 1
+        if total > best_score:
+            best_start, best_score = start, total
+    if best_score <= 0:
+        return truncate(main_text(text), limit)  # 手がかりが無ければ、本文らしい行を頭から
+    return truncate("\n".join(lines[best_start:]), limit)
 
 
 def _source(n: int, title: str, url: str, published: str | None, text: str) -> dict[str, Any]:
@@ -138,7 +201,7 @@ class WebSearchTool:
         sources = []
         for i, hit in enumerate(hits):
             page = pages.get(i)
-            text = self._text_for(hit, page)
+            text = self._text_for(hit, page, query)
             title = hit.title or (page.title if page else "")
             src = _source(i + 1, title, hit.url, hit.published, text)
             if page is not None:
@@ -171,15 +234,22 @@ class WebSearchTool:
             # FetchError などは握りつぶす(検索の抜粋だけでも答えられる)
         return pages
 
-    def _text_for(self, hit: SearchHit, page: FetchedPage | None) -> str:
-        """LLM に渡す文: 本文 > エンジンの本文抜粋 > 検索の抜粋 の順に使い、掃除して切る。"""
+    def _text_for(self, hit: SearchHit, page: FetchedPage | None, query: str) -> str:
+        """LLM に渡す文。掃除して snippet_chars 文字に収める。
+
+        本文を読めたページは「検索の抜粋 + 本文のうち検索語に関係する部分(focus)」。
+        検索の抜粋は検索サイトが検索語に合わせて選んだ文なので、先頭に置いておく価値がある。
+        本文を読んでいない当たりは、エンジンの本文抜粋(Tavily)か検索の抜粋だけ。
+        """
+        snippet = clean_text(hit.snippet)
         if page is not None:
-            raw = main_text(page.text)
-        elif hit.content:
-            raw = clean_text(hit.content)
-        else:
-            raw = clean_text(hit.snippet)
-        return truncate(raw, self._snippet_chars)
+            head = truncate(snippet, self._snippet_chars // 3) if snippet else ""
+            room = self._snippet_chars - len(head) - (1 if head else 0)
+            body = focus(page.text, query, room)
+            return truncate("\n".join(x for x in (head, body) if x), self._snippet_chars)
+        if hit.content:
+            return focus(clean_text(hit.content), query, self._snippet_chars)
+        return truncate(snippet, self._snippet_chars)
 
 
 class FetchPageTool:
