@@ -13,9 +13,10 @@ ui-dev:           ## Vite devサーバ(ブラウザでUI開発)
 tauri-dev:        ## Tauriウィンドウで統合確認(core-devを別ターミナルで起動しておく)
 	cd app && npm run tauri dev
 
-test:             ## テスト(コアの pytest とフロントの Vitest)
+test:             ## テスト(コアの pytest・フロントの Vitest・シェルの cargo test)
 	cd core && python -m pytest tests/ -q
 	cd app && npm test
+	cd app/src-tauri && cargo test
 
 lint:             ## 静的解析(ruff+mypy / ESLint+Prettier)
 	cd core && python -m ruff check sentinel_core tests && python -m ruff format --check sentinel_core tests && python -m mypy
