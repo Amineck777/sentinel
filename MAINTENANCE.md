@@ -270,6 +270,32 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8765/v1/affect" -Headers $h | ConvertTo
 
 ---
 
+## ネット検索(ADR 0119、学習ノート 34)
+
+モード(使わない / 頼んだときだけ / おまかせ)・エンジン・Tavily のキーは歯車の「調べもの」で変える。下の表は `config.yaml` の `search:` で詰める値。
+
+| 値 | 今 | 何が変わるか | 見直す目安 |
+|---|---|---|---|
+| `max_results` | 5 | 検索の当たりを何件使うか | 答えが薄い → 増やす。遅い・話がそれる → 減らす |
+| `fetch_pages` | 2 | 上位何件の本文まで読みに行くか(0 なら抜粋だけ) | 調べるターンが 10 秒を超える → 1 か 0 |
+| `snippet_chars` | 600 | 当たり1件あたり LLM に渡す文字数 | 本文が長すぎて答えが散る → 減らす |
+| `page_chars` | 3000 | 貼られた URL のページを読む文字数 | 要約が途中で切れる → 増やす(`context_tokens` も一緒に) |
+| `context_tokens` | 1800 | 検索結果の欄全体の上限 | `num_ctx` 8192 の中で、人格と記憶を押し出さない範囲で |
+| `search_timeout_sec` / `fetch_timeout_sec` | 8 / 5 | 待つ最長の秒数 | 失敗が多い → 少し延ばす |
+| `fetch_max_bytes` | 1,000,000 | ページ1件を読む大きさ | 大きなページで本文が取れない → 増やす |
+| `carry_turns` | 2 | 次の何ターンまで前の結果を短くして持ち越すか | 「さっきの」が通じない → 増やす。古い話を引きずる → 減らす |
+| `region` / `safesearch` | jp-jp / moderate | ddgs の地域とセーフサーチ | 海外の話題が弱い → `wt-wt` |
+| `ddgs_backend` | duckduckgo,brave,startpage,yahoo | ddgs が使う検索サイト。`auto` や `wikipedia` を入れると「東京 天気」→「東京電機大学」のような外れが先頭に来る(2026-12-01 実機) | どれかが止まり続ける → 外す。ddgs を上げたら使えるサイト名を確かめる |
+
+- **ddgs は非公式の検索。** 時々止まる・遅くなる・形が変わることがある。失敗はエヴァが「うまくいきませんでした」と伝え、`tool_calls` 表に `error` で残る。続くようなら `pip install -U ddgs`(配布ビルドも作り直す)か、Tavily に切り替える
+- 失敗や遅さを見るとき:`Invoke-RestMethod http://127.0.0.1:8765/v1/search -Headers $h` で今のモードとエンジン、`/v1/tools` で道具の一覧。かかった時間は `turn_logs.search_ms`、1件ずつの記録は `tool_calls` 表
+- Tavily のキーは Windows の資格情報マネージャー(サービス名 `sentinel`、名前 `tavily_api_key`)にある。`config.yaml` には書かない。消すときは歯車の「キーを消す」
+- 素のモデル(Pack のシステムプロンプトが無いとき)は、検索結果を最後の発話の前に付けて渡す。答え方が崩れるなら Pack を使う
+- 調べる前の決まり文句は Pack の `character.yaml` の `lines: searching:` で変えられる(無ければ「少々お待ちください。お調べします。」)。エヴァの Pack を直したら `scripts/install_pack.py` で入れ直す
+- 調べる合図の言葉は `core/sentinel_core/agent/research.py` の一覧。「調べて」と言わないのに調べてしまう・調べてほしいのに調べない、が続いたらここを直す(テストは `tests/test_search_turns.py`)
+
+---
+
 ## 記憶の重さ(健康診断 H1、学習ノート 21)
 
 記憶が増えたときの重さは `scripts/bench_memory.py` で測る(一時フォルダに偽の記憶を作るので、本物の記憶には触らない)。
@@ -318,4 +344,5 @@ core\.venv\Scripts\python.exe scripts\bench_memory.py --facts 1000 3000
 - `sqlite-vec`(記憶の意味の検索)。配布ビルドでは `scripts/build_sidecar.py` が同梱する。上げたら配布ビルドで記憶の検索が動くか確かめる
 - `networkx`(話題のまとまり。段階5)。純 Python。入っていないとき、話題づくりだけを飛ばす(コアは動く)。上げたら配布ビルドで「今すぐ整理する」を押し、グラフの「色: 話題のまとまり」が出るか確かめる
 - `vite` は 6 系(2026-11-30 に 5 → 6.4.6。esbuild と vite 自身の開発サーバーの脆弱性対応)。7 系は Node 20.19 以上 / 22.12 以上が要る。8 系はビルドの中身が Rolldown に替わる大きな変更なので、上げるときは別の PR で3つの窓(チャット・アバター・記憶)と配布ビルドを確かめる。`npm audit` は時々見る
+- `ddgs`(ネット検索。キー不要の非公式ライブラリ)と `keyring`(Tavily のキーの保存)。配布ビルドでは `scripts/build_sidecar.py` が同梱する。上げたら配布ビルドで「調べて」が通るか、歯車でキーを保存できるか確かめる
 - Ollama は embeddinggemma が動く版が必要(`ollama pull embeddinggemma` が通れば OK)
