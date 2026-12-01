@@ -7,13 +7,16 @@
 //! - 位置は「物理ピクセル」(画面全体の座標。拡大率が違うモニターをまたいでも同じ点を指す)、
 //!   大きさは「論理ピクセル」(拡大率 150% でも見た目の大きさが変わらない)で持つ
 //! - 起動時、覚えた位置がどのモニターにも入らない(モニターを外したなど)ときは、覚えた位置を使わない
-//! - チャットは「アバターの横に出す」がオンなら、起動時もアバターを動かしたときも、アバターの横へ置く
+//! - チャットは「アバターの横に出す」がオンなら、起動時にアバターの横へ置く
+//! - 「一緒に動かす」がオンなら、どちらの窓を動かしても、もう片方が同じだけ付いてくる。
+//!   こちらが動かした窓からも「動いた」の知らせが返ってくるので、それを利用者の操作と
+//!   取り違えないよう、動かす前に行き先を「予約」しておき、知らせが予約と合えば付いていかない
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{
     AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, Window,
 };
@@ -26,6 +29,10 @@ use crate::settings::{SettingsState, AVATAR_WINDOW};
 const SAVE_DELAY: Duration = Duration::from_millis(600);
 /// 初回(覚えた位置が無いとき)、アバターを画面の右下から離す距離(物理ピクセル)
 const EDGE_MARGIN: i32 = 24;
+/// こちらが動かした窓の「動いた」の知らせを待つ時間。これを過ぎた予約は捨てる
+const EXPECT_TTL: Duration = Duration::from_millis(1500);
+/// 予約と知らせの位置のずれをどこまで同じとみなすか(拡大率の丸めで 1px ずれることがある)
+const EXPECT_SLACK: i32 = 2;
 /// 「画面に入っているか」を見るとき、窓の上の端からこの高さ(物理ピクセル)の帯を見る。
 /// 帯の真ん中がどこかのモニターに入っていれば、つかんで動かせるので「入っている」とする
 const GRAB_STRIP: i32 = 40;
@@ -54,6 +61,8 @@ pub struct WindowLayout {
 pub struct LayoutState {
     layout: Mutex<WindowLayout>,
     generation: AtomicU64,
+    /// こちらが動かした窓の行き先(窓のラベル, x, y, 予約した時刻)
+    expected: Mutex<Vec<(String, i32, i32, Instant)>>,
 }
 
 /// 画面の四角(モニター全体や作業領域)。物理ピクセル
@@ -114,6 +123,22 @@ pub fn beside_position(
     }
     x = x.clamp(work.x, (work.right() - cw).max(work.x));
     let y = (ay + ah - ch).clamp(work.y, (work.bottom() - ch).max(work.y));
+    (x, y)
+}
+
+/// 片方の窓が old から new へ動いたとき、もう片方(相方)を置く位置。
+/// 相方も同じだけ動かし、作業領域からはみ出すときは中へ収める。数字はすべて物理ピクセル
+pub fn partner_position(
+    old: (i32, i32),
+    new: (i32, i32),
+    partner_pos: (i32, i32),
+    partner_size: (i32, i32),
+    work: ScreenRect,
+) -> (i32, i32) {
+    let x = partner_pos.0 + (new.0 - old.0);
+    let y = partner_pos.1 + (new.1 - old.1);
+    let x = x.clamp(work.x, (work.right() - partner_size.0).max(work.x));
+    let y = y.clamp(work.y, (work.bottom() - partner_size.1).max(work.y));
     (x, y)
 }
 
@@ -203,6 +228,35 @@ pub fn work_area_of(win: &WebviewWindow) -> Option<ScreenRect> {
     })
 }
 
+/// こちらから窓を動かす。行き先を予約してから動かすので、返ってくる「動いた」の知らせを
+/// 利用者の操作と取り違えない(取り違えると、相方を動かす → 知らせ → また動かす、と行き来する)
+pub fn move_window(app: &AppHandle, win: &WebviewWindow, x: i32, y: i32) {
+    {
+        let state = app.state::<LayoutState>();
+        let mut expected = state.expected.lock().unwrap();
+        expected.retain(|e| e.3.elapsed() < EXPECT_TTL);
+        expected.push((win.label().to_string(), x, y, Instant::now()));
+    }
+    let _ = win.set_position(PhysicalPosition::new(x, y));
+}
+
+/// 知らせがこちらの予約どおりなら、その予約を消して true
+fn take_expected(app: &AppHandle, label: &str, x: i32, y: i32) -> bool {
+    let state = app.state::<LayoutState>();
+    let mut expected = state.expected.lock().unwrap();
+    expected.retain(|e| e.3.elapsed() < EXPECT_TTL);
+    let hit = expected.iter().position(|e| {
+        e.0 == label && (e.1 - x).abs() <= EXPECT_SLACK && (e.2 - y).abs() <= EXPECT_SLACK
+    });
+    match hit {
+        Some(i) => {
+            expected.remove(i);
+            true
+        }
+        None => false,
+    }
+}
+
 /// 覚えた大きさを戻し、覚えた位置がつかめる場所なら位置も戻す。戻せたら true
 fn restore_rect(win: &WebviewWindow, rect: &WindowRect, all_screens: &[ScreenRect]) -> bool {
     let _ = win.set_size(LogicalSize::new(rect.width, rect.height));
@@ -275,8 +329,16 @@ fn beside_enabled(app: &AppHandle) -> bool {
         .chat_beside_avatar
 }
 
+fn move_together_enabled(app: &AppHandle) -> bool {
+    app.state::<SettingsState>()
+        .0
+        .lock()
+        .unwrap()
+        .windows_move_together
+}
+
 /// 窓が動いた・大きさが変わったときに呼ぶ(main.rs の on_window_event から)。
-/// 覚えている位置を更新して保存を予約し、アバターが動いたならチャットも付いていく
+/// 覚えている位置を更新して保存を予約し、「一緒に動かす」がオンなら相方も同じだけ動かす
 pub fn on_moved_or_resized(window: &Window) {
     let label = window.label();
     if label != AVATAR_WINDOW && label != MAIN_WINDOW {
@@ -302,7 +364,8 @@ pub fn on_moved_or_resized(window: &Window) {
     };
 
     let app = window.app_handle();
-    {
+    // 覚えている位置を新しくする。動く前の位置は、相方をどれだけ動かすかの計算に使う
+    let old = {
         let state = app.state::<LayoutState>();
         let mut layout = state.layout.lock().unwrap();
         let slot = if label == AVATAR_WINDOW {
@@ -311,19 +374,55 @@ pub fn on_moved_or_resized(window: &Window) {
             &mut layout.chat
         };
         if *slot == Some(rect) {
-            return; // 変わっていない(横へ置き直した結果の知らせなど)
+            return; // 変わっていない
         }
-        *slot = Some(rect);
-    }
+        slot.replace(rect)
+    };
     schedule_save(app);
 
-    // アバターが動いたら、見えているチャットを横へ連れていく
-    if label == AVATAR_WINDOW && beside_enabled(app) {
-        if let Some(chat) = app.get_webview_window(MAIN_WINDOW) {
-            if chat.is_visible().unwrap_or(false) && !chat.is_minimized().unwrap_or(false) {
-                avatar::place_beside_avatar(app, &chat);
-            }
-        }
+    // こちらが動かした結果の知らせなら、相方は動かさない(行き来を防ぐ)
+    if take_expected(app, label, pos.x, pos.y) {
+        return;
+    }
+    if !move_together_enabled(app) {
+        return;
+    }
+    // 位置が変わっていない(大きさだけ変わった)なら相方は動かさない
+    let Some(old) = old else {
+        return;
+    };
+    if (old.x, old.y) == (pos.x, pos.y) {
+        return;
+    }
+
+    // 相方: アバターが動いたらチャット、チャットが動いたらアバター。見えているときだけ
+    let partner_label = if label == AVATAR_WINDOW {
+        MAIN_WINDOW
+    } else {
+        AVATAR_WINDOW
+    };
+    let Some(partner) = app.get_webview_window(partner_label) else {
+        return;
+    };
+    if !partner.is_visible().unwrap_or(false) || partner.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let (Ok(p_pos), Ok(p_size)) = (partner.outer_position(), partner.outer_size()) else {
+        return;
+    };
+    // 動いた窓がいるモニターの作業領域に収める
+    let Some(work) = app.get_webview_window(label).and_then(|w| work_area_of(&w)) else {
+        return;
+    };
+    let (x, y) = partner_position(
+        (old.x, old.y),
+        (pos.x, pos.y),
+        (p_pos.x, p_pos.y),
+        (p_size.width as i32, p_size.height as i32),
+        work,
+    );
+    if (x, y) != (p_pos.x, p_pos.y) {
+        move_window(app, &partner, x, y);
     }
 }
 
@@ -401,6 +500,20 @@ mod tests {
         assert!(is_reachable(2000, 100, 360, &screens)); // 2 枚目の上
         assert!(!is_reachable(5000, 100, 360, &screens)); // 外したモニターの位置
         assert!(!is_reachable(100, -200, 360, &screens)); // 上の端が画面の上に隠れている
+    }
+
+    #[test]
+    fn partner_moves_by_same_amount() {
+        // チャットを右へ 100、上へ 50 動かしたら、アバターも同じだけ動く
+        let (x, y) = partner_position((600, 360), (700, 310), (1400, 480), (360, 560), WORK);
+        assert_eq!((x, y), (1500, 430));
+    }
+
+    #[test]
+    fn partner_is_clamped_into_work_area() {
+        // 相方が画面の右・下からはみ出す動きでは、作業領域の端で止まる
+        let (x, y) = partner_position((0, 0), (500, 500), (1536, 480), (360, 560), WORK);
+        assert_eq!((x, y), (1920 - 360, 1040 - 560));
     }
 
     #[test]

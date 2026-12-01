@@ -1,23 +1,12 @@
-/* アバター試作ページ。背景は透明にしておき、色はページ側で付ける(透明窓に載せたときに外せるように) */
-:root {
-  --av-bg: #eef1f5;
-  --av-panel: rgba(255, 255, 255, 0.92);
-  --av-text: #1d2430;
-  --av-muted: #5b6575;
-  --av-accent: #2f6fd6;
-  --av-border: #d3d9e2;
-  color-scheme: light dark;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --av-bg: #161a21;
-    --av-panel: rgba(30, 35, 45, 0.92);
-    --av-text: #e6e9ef;
-    --av-muted: #9aa3b2;
-    --av-accent: #6ea0ff;
-    --av-border: #343b48;
-  }
-}
+/* アバター窓(と、ブラウザで試すときのアバター試作ページ)。
+   色・書体・角丸は theme/tokens.css の変数だけを使う(UI 手直し設計 v0.1)。
+   以前は OS の明暗に合わせて白か黒に切り替えていたが、やめた: 透明窓の上の吹き出しは
+   どんな壁紙でも読めるよう常に白い面(--paper)にし、調整パネルは他の画面と同じ紺にそろえる */
+@import "../../theme/tokens.css";
+/* エヴァの言葉(吹き出し)だけは丸みのある Zen Maru Gothic(デザイン案どおり) */
+@import "@fontsource/zen-maru-gothic/500.css";
+@import "@fontsource/zen-maru-gothic/700.css";
+
 html,
 body,
 #root {
@@ -25,9 +14,9 @@ body,
   height: 100%;
 }
 body {
-  background: var(--av-bg);
-  color: var(--av-text);
-  font-family: system-ui, "Yu Gothic UI", "Meiryo", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
   font-size: 14px;
 }
 .avatar-page {
@@ -48,17 +37,17 @@ body {
   place-items: center;
   text-align: center;
   pointer-events: none;
-  color: var(--av-muted);
+  color: var(--text-dim);
 }
 .avatar-error {
-  color: #d64545;
+  color: var(--danger);
 }
 .avatar-panel {
   width: 300px;
   flex-shrink: 0;
   overflow-y: auto;
-  background: var(--av-panel);
-  border-left: 1px solid var(--av-border);
+  background: var(--surface);
+  border-left: 1px solid var(--line);
   padding: 12px 16px;
   box-sizing: border-box;
 }
@@ -70,7 +59,7 @@ body {
 .avatar-panel h2 {
   font-size: 13px;
   margin: 0;
-  color: var(--av-muted);
+  color: var(--text-dim);
 }
 .avatar-panel dl {
   display: grid;
@@ -84,7 +73,7 @@ body {
 }
 .avatar-small {
   font-size: 12px;
-  color: var(--av-muted);
+  color: var(--text-dim);
 }
 .avatar-buttons {
   display: grid;
@@ -93,16 +82,25 @@ body {
 }
 .avatar-panel button {
   padding: 6px 4px;
-  border: 1px solid var(--av-border);
-  border-radius: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
   background: transparent;
   color: inherit;
+  font: inherit;
   cursor: pointer;
 }
 .avatar-panel button.on {
-  background: var(--av-accent);
-  border-color: var(--av-accent);
-  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.avatar-panel button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.avatar-panel input[type="checkbox"],
+.avatar-panel input[type="range"] {
+  accent-color: var(--accent);
 }
 .avatar-panel label {
   display: grid;
@@ -116,6 +114,15 @@ body {
 .avatar-panel textarea {
   font: inherit;
   resize: vertical;
+  /* 入力欄も紺の面に合わせる(既定の白のままだと浮く) */
+  background: var(--bg-deep);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  padding: 6px 8px;
+}
+.avatar-panel input[type="file"] {
+  color: var(--text-dim);
 }
 .avatar-panel audio {
   width: 100%;
@@ -134,7 +141,7 @@ body {
   .avatar-panel {
     width: 100%;
     border-left: none;
-    border-top: 1px solid var(--av-border);
+    border-top: 1px solid var(--line);
   }
 }
 
@@ -152,8 +159,8 @@ html.avatar-desktop .avatar-canvas {
   cursor: grab;
 }
 html.avatar-desktop .avatar-overlay {
-  color: #fff;
-  text-shadow: 0 0 4px #000;
+  color: var(--on-desktop-text);
+  text-shadow: var(--on-desktop-shadow);
 }
 /* 細い窓でも、デスクトップ表示ではキャンバスを窓いっぱいに(上の @media の縦並びを打ち消す) */
 html.avatar-desktop .avatar-page {
@@ -182,13 +189,15 @@ html.avatar-desktop .avatar-panel {
   width: max-content;
   max-width: calc(100% - 28px);
   box-sizing: border-box;
-  background: #ffffff;
-  color: #1d2230;
-  border-radius: 16px;
-  padding: 10px 14px;
-  font-size: 14px;
+  background: var(--paper);
+  color: var(--paper-ink);
+  border-radius: var(--radius-l);
+  padding: 12px 16px;
+  font-family: var(--font-voice);
+  font-size: 15px;
+  font-weight: 500;
   line-height: 1.6;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  box-shadow: var(--shadow);
   animation: bubble-in 0.18s ease-out;
   cursor: default;
 }
@@ -200,7 +209,7 @@ html.avatar-desktop .avatar-panel {
   bottom: -12px;
   transform: translateX(-50%);
   border: 7px solid transparent;
-  border-top: 7px solid #ffffff;
+  border-top: 7px solid var(--paper);
 }
 .avatar-bubble p {
   margin: 0;
@@ -217,8 +226,9 @@ html.avatar-desktop .avatar-panel {
   display: flex;
   align-items: center;
   gap: 5px;
+  font-family: var(--font-ui);
   font-size: 11px;
-  color: #4f5a6e;
+  color: var(--paper-dim);
   margin-bottom: 2px;
 }
 .avatar-bubble--small {
@@ -226,26 +236,32 @@ html.avatar-desktop .avatar-panel {
 }
 .avatar-bubble--error {
   max-width: calc(100% - 20px);
-  border: 1px solid #f0c9c9;
+  border: 1px solid var(--danger-line);
 }
 .avatar-bubble__detail {
+  font-family: var(--font-ui);
   font-size: 12px;
-  color: #6b4040;
+  color: var(--paper-danger);
 }
 .avatar-bubble__btn {
-  margin-top: 8px;
-  min-height: 32px;
-  padding: 0 14px;
+  /* 主ボタン: 青緑の塗り(デザイン案の「休憩する」と同じ形) */
+  margin-top: 10px;
+  min-height: var(--hit);
+  padding: 0 20px;
   border: 0;
-  border-radius: 8px;
-  background: #1d2230;
-  color: #fff;
+  border-radius: var(--radius-m);
+  background: var(--accent);
+  color: var(--accent-ink);
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
+  font-weight: 700;
   cursor: pointer;
 }
+.avatar-bubble__btn:hover {
+  filter: brightness(1.05);
+}
 .avatar-bubble__btn:focus-visible {
-  outline: 2px solid #2f6fd6;
+  outline: 2px solid var(--paper-ink);
   outline-offset: 2px;
 }
 .avatar-dots {
@@ -257,7 +273,7 @@ html.avatar-desktop .avatar-panel {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #4f5a6e;
+  background: var(--paper-dim);
   animation: dot 1.2s infinite;
 }
 .avatar-dots i:nth-child(2) {
@@ -272,8 +288,8 @@ html.avatar-desktop .avatar-panel {
   right: 22%;
   font-size: 22px;
   font-weight: 700;
-  color: #ffffff;
-  text-shadow: 0 0 4px rgba(0, 0, 0, 0.7);
+  color: var(--on-desktop-zz);
+  text-shadow: var(--on-desktop-shadow);
   pointer-events: none;
 }
 .avatar-zz span {

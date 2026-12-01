@@ -8,7 +8,7 @@
 //!   起動時とアバターを動かしたときの横付けは layout.rs が受け持つ
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, PhysicalPosition, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 use crate::layout;
 use crate::settings::{SettingsState, AVATAR_WINDOW};
@@ -99,5 +99,6 @@ pub fn place_beside_avatar(app: &AppHandle, main: &WebviewWindow) {
         work,
         GAP,
     );
-    let _ = main.set_position(PhysicalPosition::new(x, y));
+    // 予約付きで動かす(この移動でアバターが付いてこないように。layout::move_window)
+    layout::move_window(app, main, x, y);
 }
