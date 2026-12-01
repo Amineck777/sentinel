@@ -415,6 +415,10 @@ def test_secret_store_without_backend_reports_error(monkeypatch: pytest.MonkeyPa
         ("明日の予定ググって", "search", "明日の予定"),
         ("マスター、最新のiPhoneを検索してください", "search", "最新のiPhone"),
         ("それ調べといて", "search", None),
+        # 問いかけが残る文は言葉から作らず LLM に任せる(実機で1件も当たらなかった)
+        ("グラコロってなにか分かる？分からないなら調べて教えて", "search", None),
+        ("グラコロを調べて教えて", "search", "グラコロ"),
+        ("来週の土曜日に横浜でやっているイベントで子供と行けるものを調べて", "search", None),
         ("ネットで買った本が届いた", None, None),
         ("こんにちは", None, None),
         ("https://example.com/a を読んで", "fetch", None),
