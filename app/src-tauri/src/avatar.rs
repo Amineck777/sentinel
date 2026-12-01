@@ -4,11 +4,13 @@
 //!   アバター窓はカーソルの位置をここで聞き(`avatar_cursor`)、体や吹き出しの上なら
 //!   クリックを受け、それ以外なら `setIgnoreCursorEvents(true)` で下のアプリへ通す。
 //!   透過中の窓にはマウスのイベントが一切届かないので、位置は OS から直接聞く必要がある
-//! - チャットパネル: ホットキー(Alt+Space)でメイン窓をアバターの横へ出す
+//! - チャットパネル: ホットキー(Alt+Space)でメイン窓をアバターの横へ出す。
+//!   起動時とアバターを動かしたときの横付けは layout.rs が受け持つ
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager, PhysicalPosition, WebviewWindow};
 
+use crate::layout;
 use crate::settings::{SettingsState, AVATAR_WINDOW};
 
 pub const MAIN_WINDOW: &str = "main";
@@ -71,8 +73,9 @@ fn open_chat(app: &AppHandle) {
     let _ = main.set_focus();
 }
 
-/// メイン窓をアバター窓の左(入らなければ右)に、下端をそろえて置く。画面からはみ出さないよう収める
-fn place_beside_avatar(app: &AppHandle, main: &WebviewWindow) {
+/// メイン窓をアバター窓の左(入らなければ右)に、下端をそろえて置く。画面からはみ出さないよう収める。
+/// 位置の計算は layout::beside_position(テストあり)。起動時とアバターを動かしたときにも layout.rs から呼ぶ
+pub fn place_beside_avatar(app: &AppHandle, main: &WebviewWindow) {
     let Some(avatar) = app.get_webview_window(AVATAR_WINDOW) else {
         return;
     };
@@ -86,20 +89,15 @@ fn place_beside_avatar(app: &AppHandle, main: &WebviewWindow) {
     ) else {
         return;
     };
-    let Ok(Some(monitor)) = avatar.current_monitor() else {
+    let Some(work) = layout::work_area_of(&avatar) else {
         return;
     };
-    let area = monitor.work_area();
-    let (left, top) = (area.position.x, area.position.y);
-    let right = left + area.size.width as i32;
-    let bottom = top + area.size.height as i32;
-    let (mw, mh) = (m_size.width as i32, m_size.height as i32);
-
-    let mut x = a_pos.x - mw - GAP;
-    if x < left {
-        x = a_pos.x + a_size.width as i32 + GAP;
-    }
-    x = x.clamp(left, (right - mw).max(left));
-    let y = (a_pos.y + a_size.height as i32 - mh).clamp(top, (bottom - mh).max(top));
+    let (x, y) = layout::beside_position(
+        (a_pos.x, a_pos.y),
+        (a_size.width as i32, a_size.height as i32),
+        (m_size.width as i32, m_size.height as i32),
+        work,
+        GAP,
+    );
     let _ = main.set_position(PhysicalPosition::new(x, y));
 }

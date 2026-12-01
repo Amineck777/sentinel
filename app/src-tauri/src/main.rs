@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod avatar;
+mod layout;
 mod outfit;
 mod settings;
 mod sidecar;
@@ -119,6 +120,7 @@ fn main() {
         .manage(settings::SettingsState::default())
         .manage(HotkeyState::default())
         .manage(outfit::PartsState::default())
+        .manage(layout::LayoutState::default())
         .invoke_handler(tauri::generate_handler![
             sidecar::get_core_info,
             settings::get_settings,
@@ -138,8 +140,13 @@ fn main() {
 
             // --- シェル設定の読み込みと反映(アバター窓の表示・最前面) ---
             let loaded = settings::load(app.handle());
+            *app.state::<settings::SettingsState>().0.lock().unwrap() = loaded.clone();
+            // 窓を見せる前に、覚えた位置と大きさへ戻す(見えてから跳ぶのを防ぐ)
+            layout::restore(app.handle());
             settings::apply(app.handle(), &loaded);
-            *app.state::<settings::SettingsState>().0.lock().unwrap() = loaded;
+            // アバターが見えてから、チャットをその横に置いて見せる。
+            // チャット窓は tauri.conf.json で最初は隠してあり、ここで初めて見せる
+            layout::after_shown(app.handle());
 
             // --- トレイ常駐(EX-05) ---
             let show = MenuItem::with_id(app, "show", "SENTINELを表示", true, None::<&str>)?;
@@ -167,6 +174,11 @@ fn main() {
         })
         // 閉じるボタンは「終了」ではなく「トレイへ隠す」(常駐アプリの流儀)
         .on_window_event(|window, event| {
+            // 動いた・大きさが変わった: 位置を覚え、アバターならチャットも連れていく(layout.rs)
+            if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
+                layout::on_moved_or_resized(window);
+                return;
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 if window.label() == settings::AVATAR_WINDOW {
