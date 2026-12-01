@@ -482,6 +482,49 @@ WEATHER_PAGE = "\n".join(
 )
 
 
+def test_search_tool_reads_the_page_even_when_the_engine_gave_content(tmp_path: Path):
+    # Tavily の本文抜粋は前に保存した文で、古い週間予報のことがあった(2026-12-01 実機)。
+    # 上位のページは今読みに行き、読めたら今の本文を使う
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = "".join(f"<p>{line}</p>" for line in WEATHER_PAGE.split("\n"))
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=body)
+
+    stale = "9月23日(水)からの週間予報。9月24日 くもり時々晴れ 最高 28℃"
+    provider = FakeProvider(
+        [SearchHit("新橋の天気", "https://example.com/w", stale[:20], content=stale)]
+    )
+    reg = build_registry(
+        {"max_results": 1, "fetch_pages": 1, "snippet_chars": 160},
+        None,
+        provider=provider,
+        fetcher=_fetcher(handler),
+    )
+    result = asyncio.run(reg.run("web.search_web", {"query": "明日の新橋の気温"}, ToolContext()))
+    src = result.data["sources"][0]
+    assert src["fetched"] is True
+    assert "最高 12°C" in src["text"] and "9月23日" not in src["text"]
+
+
+def test_search_tool_adds_the_snippet_when_the_page_has_no_numbers(tmp_path: Path):
+    # 表を JavaScript で後から描くページは、本文に数字が残らない。そのときだけ抜粋を後ろに足す
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = "<p>新橋の天気</p><p>読み込み中です。しばらくお待ちください。</p>"
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=body)
+
+    provider = FakeProvider(
+        [SearchHit("新橋の天気", "https://example.com/w", "明日 くもり 最高 12℃")]
+    )
+    reg = build_registry(
+        {"max_results": 1, "fetch_pages": 1, "snippet_chars": 160},
+        None,
+        provider=provider,
+        fetcher=_fetcher(handler),
+    )
+    result = asyncio.run(reg.run("web.search_web", {"query": "明日の新橋の気温"}, ToolContext()))
+    text = result.data["sources"][0]["text"]
+    assert text.startswith("新橋の天気") and text.endswith("最高 12°C")
+
+
 def test_query_bigrams_split_japanese_without_spaces():
     grams = query_bigrams("明日の東京都新橋の気温")
     assert {"明日", "新橋", "気温"} <= grams
@@ -519,5 +562,6 @@ def test_search_tool_passes_the_relevant_part_of_a_long_page(tmp_path: Path):
         reg.run("web.search_web", {"query": "明日の東京都新橋の気温"}, ToolContext())
     )
     text = result.data["sources"][0]["text"]
-    assert text.startswith("新橋の天気予報")  # 検索の抜粋が先頭
+    # 本文が読めたら、検索の抜粋(古いことがある)は混ぜず、今読んだ本文だけを使う
+    assert "新橋の天気予報" not in text
     assert "最高 12°C" in text and len(text) <= 160  # ℃ は掃除(NFKC)で °C になる
