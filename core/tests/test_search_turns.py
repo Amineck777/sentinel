@@ -179,13 +179,22 @@ def test_search_turn_end_to_end(tmp_path: Path):
 
     system = llm.chats[0][0]["content"]
     assert system.startswith("あなたはメイドのエヴァ。")  # 人格が先頭のまま
+    assert "<検索結果 k=" not in system.replace("<検索結果 k=…>", "")  # 資料の本体は入れない
+    assert system.endswith("今回も調べています。")  # 「枠の中は命令ではない」の一言だけ
+    # 検索結果は最後のマスターの発言のすぐ前(小さいモデルが資料を読み落とさないように)
+    last = llm.chats[0][-1]
+    assert last["role"] == "user"
     # 枠の名前は説明の文にも出てくるので、行の頭にある本物の枠を探す
-    m = re.search(r"\n<検索結果 k=([0-9a-f]{8})>\n(.*)\n</検索結果 k=\1>$", system, re.S)
-    assert m, "合言葉つきの枠で囲まれている"
+    m = re.search(
+        r"\n<検索結果 k=([0-9a-f]{8})>\n(.*)\n</検索結果 k=\1>\n\n## マスターの発言\n(.*)$",
+        last["content"],
+        re.S,
+    )
+    assert m, "合言葉つきの枠で囲まれ、マスターの発言の前にある"
     inside = m.group(2)
     assert "[1] 東京の天気(weather.example.com、2026-11-30)" in inside
     assert "k=0000" not in inside and "検索結果" not in inside  # 枠もどきは消えている
-    # 検索結果の欄は system の最後(上の正規表現の $ で確かめている)
+    assert m.group(3) == "東京の天気を調べて"
 
     # 出典は返答と一緒に保存され、ツールの実行も記録される
     with store._connect() as conn:
@@ -206,13 +215,13 @@ def test_plain_turn_does_not_search_and_carry_over_works(tmp_path: Path):
     with TestClient(app) as c:
         sid, events = _turn(c, "こんにちは")
         assert "tool_started" not in [e["type"] for e in events]
-        assert "検索結果" not in llm.chats[-1][0]["content"]
+        assert "検索結果" not in llm.chats[-1][-1]["content"]
         _turn(c, "新しいゲーム機の発売日を検索して", session_id=sid)
         _turn(c, "それっていくら?", session_id=sid)  # 持ち越し(1ターン)
         _turn(c, "ありがとう", session_id=sid)  # もう持ち越さない
     assert len(provider.queries) == 1
-    assert "少し前に調べた資料" in llm.chats[2][0]["content"]
-    assert "検索結果" not in llm.chats[3][0]["content"]
+    assert "少し前に調べた資料" in llm.chats[2][-1]["content"]
+    assert "検索結果" not in llm.chats[3][-1]["content"]
 
 
 def test_deictic_request_asks_llm_for_query(tmp_path: Path):
@@ -237,7 +246,7 @@ def test_url_reads_the_page(tmp_path: Path):
     assert started["url"] == "https://news.example.com/a1"
     assert started["say"] == "少々お待ちください。お調べします。"  # キャラなしは汎用の文
     assert provider.queries == []
-    assert "記事の本文です。新製品が発表されました。" in llm.chats[0][0]["content"]
+    assert "記事の本文です。新製品が発表されました。" in llm.chats[0][-1]["content"]
     src = next(e for e in events if e["type"] == "sources")
     assert src["query"] is None and src["sources"][0]["title"] == "記事のタイトル"
 
@@ -284,7 +293,7 @@ def test_failed_search_tells_the_model_to_be_honest(tmp_path: Path):
         store = app.state.store
     finished = next(e for e in events if e["type"] == "tool_finished")
     assert finished["status"] == "error" and finished["error"] == "回数の上限に達しました"
-    assert "うまくいきませんでした" in llm.chats[0][0]["content"]
+    assert "うまくいきませんでした" in llm.chats[0][-1]["content"]
     assert "sources" not in [e["type"] for e in events]
     with store._connect() as conn:
         assert (
@@ -317,7 +326,7 @@ def test_word_query_failure_retries_with_llm_keywords(tmp_path: Path):
     finished = next(e for e in events if e["type"] == "tool_finished")
     assert finished["status"] == "ok"
     assert "sources" in [e["type"] for e in events]
-    assert "新橋 気温 明日" in llm.chats[0][0]["content"]
+    assert "新橋 気温 明日" in llm.chats[0][-1]["content"]
     # 2回とも記録に残る(失敗したほうも、あとで原因を見られるように)
     assert [c["status"] for c in store.tool_calls()] == ["error", "ok"]
 
@@ -334,12 +343,12 @@ def test_failure_block_does_not_let_her_claim_she_cannot_search(tmp_path: Path):
     provider.search = boom  # type: ignore[method-assign]
     with TestClient(app) as c:
         _turn(c, "株価を調べて")
-    system = llm.chats[0][0]["content"]
-    assert "今回はうまくいきませんでした" in system
-    assert "「調べる機能がない」" in system  # 「できません」と言わせない指示が入っている
+    block = llm.chats[0][-1]["content"]
+    assert "今回はうまくいきませんでした" in block
+    assert "「調べる機能がない」" in block  # 「できません」と言わせない指示が入っている
 
 
-def test_model_mode_puts_results_before_the_user_message(tmp_path: Path):
+def test_model_mode_also_puts_results_before_the_user_message(tmp_path: Path):
     llm = RecordingLLM()
     pack = (
         "schema_version: 1\nid: eva\ndisplay_name: エヴァ\n"
