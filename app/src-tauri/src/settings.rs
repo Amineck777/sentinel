@@ -35,9 +35,11 @@ pub struct ShellSettings {
     pub avatar_emotion_strength: f32,
     /// 操作が無いまま何分で居眠りするか(0 で居眠りしない)
     pub avatar_sleep_minutes: u32,
-    /// チャットをアバターの横に出すか。ホットキーで開くときだけでなく、起動時とアバターを
-    /// 動かしたときもこれを見る(layout.rs)
+    /// チャットをアバターの横に出すか。ホットキーで開くときと、起動時に見る(layout.rs)
     pub chat_beside_avatar: bool,
+    /// アバター窓とチャット窓を一緒に動かすか。どちらを動かしても、もう片方が同じだけ付いてくる
+    /// (layout.rs)。オフなら別々に動かせる
+    pub windows_move_together: bool,
     /// 衣装: モデルごとに「隠している部位(マテリアル名)」の一覧(outfit.rs)。
     /// キーはモデルファイルのパス(avatar_model_path と同じ文字列)。モデルを切り替えても
     /// それぞれの着こなしが残り、戻したときに再現できるよう、モデルごとに分けて持つ
@@ -59,6 +61,7 @@ impl Default for ShellSettings {
             avatar_emotion_strength: 0.45,
             avatar_sleep_minutes: 10,
             chat_beside_avatar: true,
+            windows_move_together: true,
             avatar_hidden_parts: BTreeMap::new(),
         }
     }

@@ -21,8 +21,10 @@ export type ShellSettings = {
   avatarEmotionStrength: number;
   /** 何分操作が無いと居眠りするか。0 で居眠りしない */
   avatarSleepMinutes: number;
-  /** ホットキーでチャットを開くとき、アバターの横に出す */
+  /** 起動時とホットキーでチャットを開くとき、アバターの横に出す */
   chatBesideAvatar: boolean;
+  /** アバター窓とチャット窓を一緒に動かす(どちらを動かしても、もう片方が付いてくる) */
+  windowsMoveTogether: boolean;
   /** 衣装: モデルのパスごとに、隠している部位(マテリアル名)。何も隠していないモデルは載らない */
   avatarHiddenParts: Record<string, string[]>;
 };

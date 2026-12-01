@@ -225,6 +225,16 @@ export function SettingsPanel(props: {
               />
             </label>
           )}
+          {settings && (
+            <label className="settings__row">
+              <span>アバターとチャットを一緒に動かす</span>
+              <input
+                type="checkbox"
+                checked={settings.windowsMoveTogether}
+                onChange={(e) => void change({ windowsMoveTogether: e.target.checked })}
+              />
+            </label>
+          )}
           <p className="settings__note">
             Alt+Space を他のアプリ(PowerToys Run など)が使っていると、Ctrl+Shift+Space →
             Ctrl+Alt+Space の順に代わりを使います。変更は環境変数

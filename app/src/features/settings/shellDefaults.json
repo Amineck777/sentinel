@@ -9,5 +9,6 @@
   "avatarEmotionStrength": 0.45,
   "avatarSleepMinutes": 10,
   "chatBesideAvatar": true,
+  "windowsMoveTogether": true,
   "avatarHiddenParts": {}
 }
