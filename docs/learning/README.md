@@ -39,6 +39,7 @@
 | 29 | [コアが後からつながっても、キャラ一覧を読み直す](29-reconnect-core.md) | 起動時に1回だけ読む弱さ、消されないエラーの状態、React を知らない接続の係、つながるまでと後で間隔を分ける、偽の時計と async、止めた後の返事を捨てる | 20, 24 |
 | 30 | [窓の位置と大きさを覚える](30-remember-window-layout.md) | 窓を1つにしない理由、位置は物理・大きさは論理ピクセル、設定と別ファイルにする理由、世代番号で保存を間引く(デバウンス)、画面外の位置は使わない、計算を純粋な関数に分ける | 07, 27 |
 | 31 | [色・角丸・書体を 1 か所に集める](31-design-tokens.md) | デザイントークン(CSS 変数)、名前は用途で付ける、画面ごとに PR を分け古い名前は別名で残す、日本語書体の同梱(@fontsource・unicode-range・woff2)、コントラスト比 4.5:1 | 27 |
+| 32 | [CSP を Tauri アプリに設定する](32-content-security-policy.md) | `csp: null` をやめる、「自分とコア以外と話さない」、項目ごとの理由(script・connect・worker・style)、blob の Worker、nonce で unsafe-inline が無視される罠、devCsp との分け方 | 02, 31 |
 
 ## ノートの書き方(自分用ルール)
 
@@ -109,3 +110,9 @@ Claude Code では `/learn-note` で下書きを作れます(`.claude/skills/lea
 | コントラスト比 | 文字と地の明るさの差。WCAG の相対輝度で計算し、本文は 4.5:1 以上を目安にする |
 | woff2 | 圧縮された Web 用フォントの形式。WebView2 はこれだけで足りる。古い形式 woff も並べると dist が太る |
 | unicode-range | `@font-face` で、そのファイルが担当する文字の範囲を示す指定。日本語書体を細かく分けて、出た文字の分だけ読ませる |
+| CSP(Content Security Policy) | 画面が読み込んでよいもの・つなぐ先を種類ごとに決める仕組み。`tauri.conf.json` の `app.security.csp`。ノート 32 |
+| オリジン | 方式 + ホスト + ポートの組。`'self'` は自分のオリジン |
+| nonce | インラインの script・style に付ける使い捨ての印。CSP にあれば許される。style-src に付くと `'unsafe-inline'` は無視される |
+| blob: URL | ブラウザのメモリ上のデータを指す URL。VRM・声・グラフの Worker で使う |
+| data: URL | データ自体を URL に埋めた形。小さい画像・書体の埋め込みなど |
+| HMR | Hot Module Replacement。開発中、保存すると画面が自動で入れ替わる Vite の仕組み。devCsp で `ws://localhost:5173` を許す理由 |

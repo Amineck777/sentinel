@@ -159,7 +159,7 @@ tsc+viteビルド成功。**未検証:** Rust/Tauri部分のコンパイル(要�
    仕様§4の「pnpm」からの意図的な逸脱として記録(uv化はPhase 2以降に検討)
 4. 🔶 **ログ基盤** — uvicorn のロガーにトークンのマスクを挟んだ(`logging_setup.py`、2026-11-22)。
    ファイルへの保存や回転はまだ
-5. **CSP** — `tauri.conf.json`の`"csp": null`は開発用。配布ビルド(S2)前に必ず設定
+5. ✅ **CSP** — `tauri.conf.json` の `app.security.csp`(配布)と `devCsp`(開発。Vite の HMR とインラインの準備スクリプトだけ追加で許す)を設定(2026-12-01、健康診断 L4)。外へは通信しない: アプリ自身・Tauri の呼び出し・手元のコア(127.0.0.1)・blob/data だけ。書体は同梱。Web 検索などで外の文や画像を出すときは、ここを見直す。各項目の理由は学習ノート 32
 6. ✅ **ADR運用開始**(仕様 付録A)— `docs/adr/` に 0101〜(2026-11-22〜)
 7. ✅ **設計の健康診断** — `scripts/arch_health.py` と `docs/health/`(2026-11-30)。大きな機能やリファクタリングの区切りごとに測って比べる
 8. ✅ **PR の型** — `.github/pull_request_template.md`(2026-11-30)。Windows での確認結果を PR に残す
