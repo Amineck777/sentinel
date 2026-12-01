@@ -292,6 +292,52 @@ def test_failed_search_tells_the_model_to_be_honest(tmp_path: Path):
         )
 
 
+def test_word_query_failure_retries_with_llm_keywords(tmp_path: Path):
+    """言葉から作った検索語で1件も取れなかったら、LLM の「短い言葉の並び」でもう1回だけ試す。
+    (2026-12-01 Windows 実機:「明日の東京都新橋の気温」で DDGSException になった)"""
+    llm = RecordingLLM(json_reply='{"query": "新橋 気温 明日"}')
+    app, provider = _app(tmp_path, llm)
+    original = provider.search
+
+    async def picky(query: str, max_results: int) -> list[SearchHit]:
+        if " " not in query:  # 文に近い検索語では何も返さない検索サイトのまね
+            provider.queries.append(query)
+            from sentinel_core.tools.web.providers import SearchError
+
+            raise SearchError("検索に失敗しました: DDGSException(No results found.)")
+        return await original(query, max_results)
+
+    provider.search = picky  # type: ignore[method-assign]
+    with TestClient(app) as c:
+        _, events = _turn(c, "明日の東京都新橋の気温を調べて")
+        store = app.state.store
+    assert provider.queries == ["明日の東京都新橋の気温", "新橋 気温 明日"]
+    assert len(llm.json_calls) == 1  # やり直しのときだけ LLM を呼ぶ
+    finished = next(e for e in events if e["type"] == "tool_finished")
+    assert finished["status"] == "ok"
+    assert "sources" in [e["type"] for e in events]
+    assert "新橋 気温 明日" in llm.chats[0][0]["content"]
+    # 2回とも記録に残る(失敗したほうも、あとで原因を見られるように)
+    assert [c["status"] for c in store.tool_calls()] == ["error", "ok"]
+
+
+def test_failure_block_does_not_let_her_claim_she_cannot_search(tmp_path: Path):
+    llm = RecordingLLM()
+    app, provider = _app(tmp_path, llm)
+
+    async def boom(query: str, max_results: int) -> list[SearchHit]:
+        from sentinel_core.tools.web.providers import SearchError
+
+        raise SearchError("検索に失敗しました: DDGSException")
+
+    provider.search = boom  # type: ignore[method-assign]
+    with TestClient(app) as c:
+        _turn(c, "株価を調べて")
+    system = llm.chats[0][0]["content"]
+    assert "今回はうまくいきませんでした" in system
+    assert "「調べる機能がない」" in system  # 「できません」と言わせない指示が入っている
+
+
 def test_model_mode_puts_results_before_the_user_message(tmp_path: Path):
     llm = RecordingLLM()
     pack = (

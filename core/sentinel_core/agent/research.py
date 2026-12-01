@@ -224,6 +224,15 @@ class ResearchService:
             if not query:
                 return Research(trigger, tool_id, ok=False, error="検索語を作れませんでした")
             result = await self._tools.run(tool_id, {"query": query}, ctx)
+            if trigger.query and not (result.ok and result.data.get("sources")):
+                # 言葉から作った検索語(「明日の東京都新橋の気温」のような文に近い形)は、
+                # 検索サイトによっては1件も返らない(2026-12-01 Windows 実機で DDGSException)。
+                # 失敗したときだけ、LLM に「短い言葉の並び」の検索語を作らせてもう1回試す。
+                # 成功したときは LLM を呼ばないので、ふだんの返事は遅くならない
+                retry = await self._make_query(history, model)
+                if retry and retry != query:
+                    log.info("検索語「%s」で見つからず、「%s」でやり直します", query, retry)
+                    result = await self._tools.run(tool_id, {"query": retry}, ctx)
         research = Research(
             trigger=trigger,
             tool_id=tool_id,
@@ -287,9 +296,13 @@ class ResearchService:
         if not research.ok:
             return (
                 "## 検索結果\n"
-                f"マスターに頼まれてネットで調べようとしましたが、うまくいきませんでした"
+                f"マスターに頼まれてネットで調べようとしましたが、今回はうまくいきませんでした"
                 f"(理由: {research.error or '不明'})。\n"
-                "- 最初に、調べられなかったことを、いつもの口調で正直に伝えてください\n"
+                "- あなたはネットで調べることができます。今回だけ失敗しました。"
+                "「調べる機能がない」「リアルタイムの情報は分からない」とは言わないでください\n"
+                "- 最初に、今回は調べられなかったことを、いつもの口調で短く伝えてください。"
+                "理由の英語や記号はそのまま言わないでください\n"
+                "- 少し時間をおいてもう一度試すか、言い方を変えて頼んでほしいと添えてください\n"
                 "- 知っている範囲で答えるときは、"
                 "確かではないこと・古いかもしれないことを添えてください"
             )

@@ -99,7 +99,12 @@ class DdgsProvider:
         except ImportError as e:
             raise SearchError("ddgs が入っていません(pip install ddgs)") from e
         except Exception as e:  # 回数制限・サイトの変更など、ddgs の例外はまとめて扱う
-            raise SearchError(f"検索に失敗しました: {type(e).__name__}") from e
+            # 型の名前だけでは「見つからない」「回数制限」「時間切れ」の区別がつかないので、
+            # ddgs の文も短くして残す(tool_calls 表と画面の小さな知らせに出る)
+            detail = " ".join(str(e).split())[:120]
+            raise SearchError(
+                f"検索に失敗しました: {type(e).__name__}" + (f"({detail})" if detail else "")
+            ) from e
         hits = []
         for r in rows:
             url = str(r.get("href") or r.get("url") or "")
