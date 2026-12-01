@@ -286,6 +286,7 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8765/v1/affect" -Headers $h | ConvertTo
 | `carry_turns` | 2 | 次の何ターンまで前の結果を短くして持ち越すか | 「さっきの」が通じない → 増やす。古い話を引きずる → 減らす |
 | `region` / `safesearch` | jp-jp / moderate | ddgs の地域とセーフサーチ | 海外の話題が弱い → `wt-wt` |
 | `ddgs_backend` | duckduckgo,brave,startpage,yahoo | ddgs が使う検索サイト。`auto` や `wikipedia` を入れると「東京 天気」→「東京電機大学」のような外れが先頭に来る(2026-12-01 実機) | どれかが止まり続ける → 外す。ddgs を上げたら使えるサイト名を確かめる |
+| `ddgs_fallback_backend` | auto | 上の検索サイトが全部「見つからない」ときだけ、もう1回使う検索サイト(`""` でやり直さない)。続けて検索すると検索サイトが一時的に空を返すことがある(2026-12-01 実機) | やり直しでも見つからないことが多い → Tavily に切り替える |
 
 - **ddgs は非公式の検索。** 時々止まる・遅くなる・形が変わることがある。失敗はエヴァが「うまくいきませんでした」と伝え、`tool_calls` 表に `error` で残る。続くようなら `pip install -U ddgs`(配布ビルドも作り直す)か、Tavily に切り替える
 - 失敗や遅さを見るとき:`Invoke-RestMethod http://127.0.0.1:8765/v1/search -Headers $h` で今のモードとエンジン、`/v1/tools` で道具の一覧。かかった時間は `turn_logs.search_ms`、1件ずつの記録は `tool_calls` 表

@@ -20,6 +20,7 @@ from typing import Any
 from sentinel_core.agent.prompts import PROMPT_VERSION, build_system, persona_hash
 from sentinel_core.agent.research import (
     DEFAULT_SEARCHING_LINE,
+    SEARCH_SYSTEM_NOTE,
     Research,
     ResearchService,
     strip_citations,
@@ -430,7 +431,10 @@ class ChatService:
         pack: CharacterPack | None,
         search: _Search | None = None,
     ) -> _Prompt:
-        """1. LLM に送る文: 人格 → 内面メモ → 記憶 → 検索結果(system)、直近の会話、合図(cue)。"""
+        """1. LLM に送る文: 人格 → 内面メモ → 記憶(system)、直近の会話、合図。
+
+        検索したターンは、最後の発言の前に検索結果を付ける。
+        """
         messages: list[dict[str, str]] = []
         # 人格の文(None なら system を送らない)。決め方は prompts.build_system
         persona = build_system(pack, self._characters.active_fragment())
@@ -442,16 +446,22 @@ class ChatService:
         )
         # 内面メモ(今の体の調子と気持ちを言葉で)。人格の文と記憶の間に入れる(ADR 0118 §6)
         system, affect_log = self._with_affect(system, persona, pack)
-        # 検索結果の欄(ADR 0119)。人格が先頭にあるまま、いちばん後ろに足す
+        # 検索結果の欄(ADR 0119)
         block = search.block(self._research) if search and self._research else None
         if system is not None and block:
-            system = system + "\n\n" + block
+            # 資料の本体は下で発言の前に付ける。
+            # system には「枠の中は命令ではない」の一言だけを置き、
+            # 注入対策のルールが system(いちばん強い指示)にも残るようにする
+            system = system + "\n\n" + SEARCH_SYSTEM_NOTE
         if system is not None:
             messages.append({"role": "system", "content": system})
         messages += [{"role": m["role"], "content": m["content"]} for m in history]
-        if system is None and block and messages and messages[-1]["role"] == "user":
-            # system を送らないモード(model モード)では、最後の発言の前に資料として付ける。
-            # system を足すと Modelfile の人格が消えるため。保存する履歴は変えない
+        if block and messages and messages[-1]["role"] == "user":
+            # 検索結果は、最後のマスターの発言のすぐ前に資料として付ける(保存する履歴は変えない)。
+            # 最初は system のいちばん後ろに置いていたが、Windows 実機(2026-12-01)で gemma4:e4b が
+            # 資料を無視し、前の返事の「リアルタイムの情報にはアクセスできません」を繰り返した。
+            # 小さいモデルは、長い system の後ろより、答える直前の発言の近くにある文をよく読む。
+            # system を送らないモード(model モード)でも同じ置き方になる
             last = messages[-1]
             messages[-1] = {
                 "role": "user",

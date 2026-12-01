@@ -292,6 +292,40 @@ def test_ddgs_provider_names_web_engines_not_wikipedia(monkeypatch: pytest.Monke
     assert seen["backend"] == "brave"
 
 
+def test_ddgs_provider_falls_back_when_nothing_is_found(monkeypatch: pytest.MonkeyPatch):
+    """名指しした検索サイトが全部「見つからない」ときだけ、auto でもう1回。
+
+    (2026-12-01 実機で「グラコロとは」が見つからなかった)
+    """
+    import ddgs
+
+    backends: list[str] = []
+
+    class FakeDDGS:
+        def __init__(self, **_: Any) -> None: ...
+
+        def __enter__(self) -> FakeDDGS:
+            return self
+
+        def __exit__(self, *_: Any) -> None: ...
+
+        def text(self, query: str, **kwargs: Any) -> list[dict[str, Any]]:
+            backends.append(kwargs["backend"])
+            if kwargs["backend"] != "auto":
+                raise RuntimeError("No results found.")  # ddgs の DDGSException と同じ文
+            return [{"title": "グラコロ", "href": "https://example.com/g", "body": "冬の定番"}]
+
+    monkeypatch.setattr(ddgs, "DDGS", FakeDDGS)
+    hits = asyncio.run(make_provider({}, None).search("グラコロとは", 5))
+    assert [h.url for h in hits] == ["https://example.com/g"]
+    assert backends == ["duckduckgo,brave,startpage,yahoo", "auto"]
+    # やり直しを切ったときは、そのまま失敗にする
+    backends.clear()
+    with pytest.raises(SearchError, match="No results"):
+        asyncio.run(make_provider({"ddgs_fallback_backend": ""}, None).search("q", 5))
+    assert backends == ["duckduckgo,brave,startpage,yahoo"]
+
+
 # --- 検索ツール・ページ取得ツール・登録と記録 ---
 
 
