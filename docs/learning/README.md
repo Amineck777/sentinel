@@ -42,6 +42,7 @@
 | 32 | [CSP を Tauri アプリに設定する](32-content-security-policy.md) | `csp: null` をやめる、「自分とコア以外と話さない」、項目ごとの理由(script・connect・worker・style)、blob の Worker、nonce で unsafe-inline が無視される罠、devCsp との分け方 | 02, 31 |
 | 33 | [アバターの右クリックメニュー](33-avatar-context-menu.md) | 窓の操作を Rust の 1 コマンドに集める(最小権限・enum で弾く)、HIT_CLASS でクリック透過を抜ける、外を押した代わりの blur、useLayoutEffect で窓内に押し戻す、hide_avatar の共通化 | 07, 30, 31, 32 |
 | 34 | [ネット検索 v1](34-web-search.md) | 調べるかは core が決める(ADR 0119)、枠 + nonce・taint・出典は core が渡したものだけ、SSRF 対策(全 IP・IPv4 埋め込み IPv6・リダイレクトを毎回確認)、記憶づくりに検索の本文を渡さない、`[1]` を声から抜く | 09, 32, 33 |
+| 35 | [アバターに触れる(つつく・撫でる)](35-avatar-touch.md) | 押し方の見分け(しきい値を超えて初めて startDragging)、いちばん近い骨の線分で部位を決める、反応の表、連打の段階と疑似感情、2割の LLM の一言、touch_log → 1日1件の出来事、手のカーソル | 07, 10, 19, 33 |
 
 ## ノートの書き方(自分用ルール)
 
@@ -123,4 +124,8 @@ Claude Code では `/learn-note` で下書きを作れます(`.claude/skills/lea
 | DNS 再束縛 | 名前解決の確認の後に DNS の答えを内側に変える攻撃。v1 では完全には防げない(FUTURE_IDEAS) |
 | nonce(検索の枠) | 検索結果の枠に毎回付けるランダムな鍵 `<検索結果 k=…>`。ページ側は予測できず、枠を閉じたふりができない。CSP の nonce とは別物 |
 | taint(汚れの印) | そのターンに外部の文が入ったことを示す印。`ToolContext.tainted`。印があると書き込み・削除・送信は承認制 |
+| レイキャスト | カメラから画面の点へ光線を飛ばし、3D の物に当たった点を求めること。触れた部位の判定に使う。ノート 35 |
+| raw / normalized の骨 | VRM の骨の2組。normalized は姿勢を書き込むための写し、raw が実際に体を動かす骨。世界座標は raw から読む |
+| 撫で(stroke) | 頭・髪の上で押したまま小さく往復すること。向きが変わった回数で見分ける。`touchGesture.ts` |
+| touch_log | アバターに触れた1回ずつの記録。前の日の分を1日1件の出来事にまとめる。`touch/log.py` |
 | ToolSpec / ToolRegistry | ツールの宣言(名前・引数の形・危険度)と、実行・記録をまとめる登録簿。`as_openai_tool()` でモデルに見せる形にできる |
