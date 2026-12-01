@@ -1,19 +1,8 @@
-/* SENTINEL — 静かな計器盤(ops console)トーン。
-   彩度を抑えた鋼青のサーフェスに、シアンは「リンク状態」だけに使う。
-   琥珀(amber)は警告・オフライン専用。装飾より状態表示が主役。 */
-
-:root {
-  --bg: #0c1116;
-  --panel: #121a22;
-  --line: #1f2b36;
-  --text: #d8e2ec;
-  --dim: #7c8b99;
-  --cyan: #4cc2cf;
-  --amber: #d9a03f;
-  --danger: #d96459;
-  --user: #1a2733;
-  --mono: ui-monospace, "Cascadia Code", "JetBrains Mono", monospace;
-}
+/* SENTINEL のチャット画面(と記憶の窓の土台)。
+   色・書体・角丸は theme/tokens.css の変数だけを使う(UI 手直し設計 v0.1)。
+   上の帯は「計器盤」の名残で、英語の等幅ラベルのまま(2026-12-01 悠斗の決定)。
+   青緑(--accent)は「つながっている・押せる主ボタン」、琥珀(--warn)は警告・オフライン専用 */
+@import "./theme/tokens.css";
 
 * {
   box-sizing: border-box;
@@ -27,12 +16,7 @@ body,
 body {
   background: var(--bg);
   color: var(--text);
-  font:
-    14px/1.7 -apple-system,
-    "Segoe UI",
-    "Hiragino Sans",
-    "Noto Sans JP",
-    sans-serif;
+  font: 14px/1.7 var(--font-ui);
 }
 
 .shell {
@@ -41,18 +25,18 @@ body {
   height: 100%;
 }
 
-/* --- ステータスレール(署名要素) --- */
+/* --- ステータスレール(署名要素)。マウスで使う帯なので高さは詰めたまま --- */
 .rail {
   display: flex;
   align-items: center;
   gap: 16px;
   padding: 8px 14px;
-  background: var(--panel);
+  background: var(--surface);
   border-bottom: 1px solid var(--line);
-  font-family: var(--mono);
+  font-family: var(--font-mono);
   font-size: 11px;
   letter-spacing: 0.08em;
-  color: var(--dim);
+  color: var(--text-dim);
   user-select: none;
 }
 .brand {
@@ -69,24 +53,24 @@ body {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--dim);
+  background: var(--text-dim);
 }
 .link--linked {
-  color: var(--cyan);
+  color: var(--accent);
 }
 .link--linked .dot {
-  background: var(--cyan);
+  background: var(--accent);
   animation: pulse 2.4s ease-in-out infinite;
 }
 .link--offline {
-  color: var(--amber);
+  color: var(--warn);
 }
 .link--offline .dot {
-  background: var(--amber);
+  background: var(--warn);
 }
 .link--error,
 .link--connecting {
-  color: var(--dim);
+  color: var(--text-dim);
 }
 @keyframes pulse {
   50% {
@@ -107,12 +91,15 @@ body {
   gap: 8px;
 }
 .char select {
-  background: var(--bg);
+  height: 28px;
+  background: var(--bg-deep);
   color: var(--text);
   border: 1px solid var(--line);
-  border-radius: 4px;
-  font: inherit;
-  padding: 3px 6px;
+  border-radius: var(--radius-s);
+  /* キャラ名は日本語なので、帯の等幅ではなく画面の書体で出す */
+  font: 13px var(--font-ui);
+  letter-spacing: normal;
+  padding: 0 8px;
 }
 
 /* --- 会話ログ --- */
@@ -122,13 +109,13 @@ body {
   padding: 20px 16px;
 }
 .empty {
-  color: var(--dim);
+  color: var(--text-dim);
   text-align: center;
   margin-top: 15vh;
 }
 /* キャラ切替などのお知らせ。発言ではないので吹き出しにしない */
 .sysnote {
-  color: var(--dim);
+  color: var(--text-dim);
   font-size: 12px;
   text-align: center;
   margin: 8px 0;
@@ -143,60 +130,69 @@ body {
 .bubble {
   max-width: 72ch;
   padding: 10px 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-m);
   white-space: pre-wrap;
   word-break: break-word;
 }
+/* マスターの発言は青緑寄り、エヴァの発言は面の色。どちらの発言か一目で分かるように */
 .msg--user .bubble {
-  background: var(--user);
-  border: 1px solid var(--line);
+  background: var(--user-bubble);
+  border: 1px solid transparent;
 }
 .msg--assistant .bubble {
-  background: var(--panel);
+  background: var(--surface);
   border: 1px solid var(--line);
 }
 
 /* --- 入力 --- */
 .composer {
   display: flex;
+  align-items: flex-end;
   gap: 10px;
   padding: 12px 16px;
   border-top: 1px solid var(--line);
-  background: var(--panel);
+  background: var(--surface);
 }
 .composer textarea {
   flex: 1;
+  min-height: var(--hit);
   resize: none;
-  background: var(--bg);
+  background: var(--bg-deep);
   color: var(--text);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   padding: 10px 12px;
   font: inherit;
+}
+.composer textarea::placeholder {
+  color: var(--text-dim);
 }
 .composer textarea:focus,
 .char select:focus,
 .composer button:focus-visible {
-  outline: 1px solid var(--cyan);
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
-  border-color: var(--cyan);
+  border-color: var(--accent);
 }
+/* 送信は主ボタン: 青緑で塗る(デザイン案の「休憩する」ボタンと同じ形) */
 .composer button {
-  background: transparent;
-  color: var(--cyan);
-  border: 1px solid var(--cyan);
-  border-radius: 8px;
+  min-height: var(--hit);
+  background: var(--accent);
+  color: var(--accent-ink);
+  border: none;
+  border-radius: var(--radius-m);
   padding: 0 20px;
   font: inherit;
+  font-weight: 600;
   cursor: pointer;
 }
 .composer button:disabled {
-  color: var(--dim);
-  border-color: var(--line);
+  background: var(--surface-2);
+  color: var(--text-dim);
   cursor: default;
 }
 .composer button:not(:disabled):hover {
-  background: rgba(76, 194, 207, 0.08);
+  filter: brightness(1.08);
 }
 /* レールの VOICE は押すとオン/オフが切り替わる(見た目は他の表示と同じ) */
 .rail__toggle {
@@ -235,15 +231,16 @@ body {
   height: 28px;
   padding: 0 10px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-s);
   background: transparent;
-  color: var(--dim);
-  font: inherit;
-  letter-spacing: 0.04em;
+  color: var(--text-dim);
+  /* 「記憶」は日本語なので画面の書体で */
+  font: 13px var(--font-ui);
+  letter-spacing: normal;
   cursor: pointer;
 }
 .rail__memory:hover,
 .rail__memory:focus-visible {
   color: var(--text);
-  border-color: var(--dim);
+  border-color: var(--text-dim);
 }

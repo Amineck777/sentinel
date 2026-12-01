@@ -1,0 +1,56 @@
+/* 色・文字・角丸の決まり(UI 手直し設計 v0.1、健康診断 L6)。
+   値はデザイン案「デスクトップ常駐3Dキャラクター 仮ビジュアル」から取った。
+   画面の CSS はここの変数だけを使い、色を直書きしない。色を変えるときはここだけを直す。
+   sigma(記憶のグラフ)など CSS 変数を読めない所の色は theme/palette.ts に同じ値を置く */
+
+/* 書体はアプリに同梱する(ネットが無くても同じ見た目。CSP で外を読まなくて済む)。
+   日本語は文字ごとに小さなファイルに分かれていて、画面に出た文字の分だけ読まれる */
+@import "@fontsource/ibm-plex-sans-jp/400.css";
+@import "@fontsource/ibm-plex-sans-jp/600.css";
+
+:root {
+  /* --- 地と面(暗い順) --- */
+  --bg-deep: #0d1320; /* 入力欄など、一段沈んだ所 */
+  --bg: #131c2e; /* 窓の地 */
+  --surface: #182032; /* 上の帯・パネル・エヴァの吹き出し */
+  --surface-2: #1b2740; /* 選んだ行・カード・普通のボタン */
+  --line: #2b3752; /* 区切り線・枠 */
+
+  /* --- 文字 --- */
+  --text: #e8ecf4; /* 本文 */
+  --text-dim: #9aa6bd; /* 補足・ラベル */
+
+  /* --- 色の意味 --- */
+  --accent: #4cc9c6; /* 主ボタン・つながった印・選んだタブ */
+  --accent-ink: #07282b; /* 青緑の上に載せる文字 */
+  --accent-soft: #ddf3f2; /* 白い面(--paper)の上で選んだ行 */
+  --user-bubble: #213e4d; /* マスターの吹き出し(--surface に青緑を 18% 混ぜた色) */
+  --warn: #e8ae52; /* オフライン・推測 */
+  --danger: #e0736a; /* 削除・エラー(面 --surface-2 の上でも明るさの差 4.5:1 以上) */
+  --danger-line: rgba(224, 115, 106, 0.5); /* 危ない操作の枠 */
+  --backdrop: rgba(4, 8, 16, 0.55); /* 設定などを開いたときに後ろを暗くする幕 */
+
+  /* --- 白い面(アバターの吹き出し・右クリックメニュー) --- */
+  --paper: #f6f7fa;
+  --paper-ink: #1b2233;
+
+  /* --- 形 --- */
+  --radius-s: 8px; /* ボタン・入力欄 */
+  --radius-m: 12px; /* パネル・チャットの吹き出し */
+  --radius-l: 18px; /* アバターの吹き出し */
+  --hit: 44px; /* 押す物の高さ(主ボタン・設定の行) */
+  --shadow: 0 16px 40px rgba(4, 8, 16, 0.4);
+
+  /* --- 書体 --- */
+  --font-ui: "IBM Plex Sans JP", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+  --font-voice: "Zen Maru Gothic", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "JetBrains Mono", monospace;
+
+  /* --- 古い名前(記憶の窓 memory.css がまだ使っている)。記憶の窓の PR で消す --- */
+  --panel: var(--surface);
+  --dim: var(--text-dim);
+  --cyan: var(--accent);
+  --amber: var(--warn);
+  --user: var(--surface-2);
+  --mono: var(--font-mono);
+}
