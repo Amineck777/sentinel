@@ -1,0 +1,412 @@
+//! 窓の位置と大きさを覚えて、起動時に戻す(UI 手直し設計 v0.1「アバター窓とチャット窓を対にする」)。
+//!
+//! - 覚えるもの: アバター窓とチャット窓(main)の位置と大きさ
+//! - 保存先: OS のアプリ設定フォルダの `window-layout.json`
+//!   設定(shell-settings.json)とは分ける。設定は画面から丸ごと書き換えられる
+//!   (update_settings)ので、同じファイルに入れると、画面が持っている古い位置で上書きされてしまうため
+//! - 位置は「物理ピクセル」(画面全体の座標。拡大率が違うモニターをまたいでも同じ点を指す)、
+//!   大きさは「論理ピクセル」(拡大率 150% でも見た目の大きさが変わらない)で持つ
+//! - 起動時、覚えた位置がどのモニターにも入らない(モニターを外したなど)ときは、覚えた位置を使わない
+//! - チャットは「アバターの横に出す」がオンなら、起動時もアバターを動かしたときも、アバターの横へ置く
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+use tauri::{
+    AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, Window,
+};
+
+use crate::avatar::{self, MAIN_WINDOW};
+use crate::settings::{SettingsState, AVATAR_WINDOW};
+
+/// 動かし終わってから保存するまでの待ち時間。ドラッグ中は位置の知らせが何十回も来るので、
+/// 止まってから 1 回だけ書く
+const SAVE_DELAY: Duration = Duration::from_millis(600);
+/// 初回(覚えた位置が無いとき)、アバターを画面の右下から離す距離(物理ピクセル)
+const EDGE_MARGIN: i32 = 24;
+/// 「画面に入っているか」を見るとき、窓の上の端からこの高さ(物理ピクセル)の帯を見る。
+/// 帯の真ん中がどこかのモニターに入っていれば、つかんで動かせるので「入っている」とする
+const GRAB_STRIP: i32 = 40;
+
+/// 1 つの窓の位置と大きさ
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
+pub struct WindowRect {
+    /// 左上の位置(物理ピクセル)
+    pub x: i32,
+    pub y: i32,
+    /// 大きさ(論理ピクセル)
+    pub width: f64,
+    pub height: f64,
+}
+
+/// 保存する中身。まだ一度も動かしていない窓は None
+#[derive(Clone, Serialize, Deserialize, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct WindowLayout {
+    pub avatar: Option<WindowRect>,
+    pub chat: Option<WindowRect>,
+}
+
+/// 覚えている位置と、保存の予約番号。予約番号は「最後に動いたのはいつか」を見分けるのに使う
+#[derive(Default)]
+pub struct LayoutState {
+    layout: Mutex<WindowLayout>,
+    generation: AtomicU64,
+}
+
+/// 画面の四角(モニター全体や作業領域)。物理ピクセル
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScreenRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl ScreenRect {
+    fn right(&self) -> i32 {
+        self.x + self.width
+    }
+    fn bottom(&self) -> i32 {
+        self.y + self.height
+    }
+    fn contains(&self, px: i32, py: i32) -> bool {
+        px >= self.x && px < self.right() && py >= self.y && py < self.bottom()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 計算だけの関数(窓に触らないので、テストで確かめられる)
+// ---------------------------------------------------------------------------
+
+/// 窓の上の端の帯の真ん中が、どれかのモニターに入っているか。
+/// 入っていなければ、その窓はつかめない場所にあるので、覚えた位置を使わない
+pub fn is_reachable(x: i32, y: i32, width_px: i32, screens: &[ScreenRect]) -> bool {
+    let cx = x + width_px / 2;
+    let cy = y + GRAB_STRIP / 2;
+    screens.iter().any(|s| s.contains(cx, cy))
+}
+
+/// 初回のアバターの位置: 作業領域(タスクバーを除いた所)の右下
+pub fn default_avatar_position(work: ScreenRect, width_px: i32, height_px: i32) -> (i32, i32) {
+    let x = (work.right() - width_px - EDGE_MARGIN).max(work.x);
+    let y = (work.bottom() - height_px).max(work.y);
+    (x, y)
+}
+
+/// チャットをアバターの左(入らなければ右)に、下の端をそろえて置く位置。
+/// 作業領域からはみ出さないよう収める。数字はすべて物理ピクセル
+pub fn beside_position(
+    avatar_pos: (i32, i32),
+    avatar_size: (i32, i32),
+    chat_size: (i32, i32),
+    work: ScreenRect,
+    gap: i32,
+) -> (i32, i32) {
+    let (ax, ay) = avatar_pos;
+    let (aw, ah) = avatar_size;
+    let (cw, ch) = chat_size;
+    let mut x = ax - cw - gap;
+    if x < work.x {
+        x = ax + aw + gap;
+    }
+    x = x.clamp(work.x, (work.right() - cw).max(work.x));
+    let y = (ay + ah - ch).clamp(work.y, (work.bottom() - ch).max(work.y));
+    (x, y)
+}
+
+// ---------------------------------------------------------------------------
+// 保存と読み込み
+// ---------------------------------------------------------------------------
+
+fn layout_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|d| d.join("window-layout.json"))
+}
+
+/// 起動時に読む。無い・壊れているときは「何も覚えていない」として続ける
+fn load(app: &AppHandle) -> WindowLayout {
+    layout_path(app)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn save(app: &AppHandle, layout: &WindowLayout) {
+    let Some(path) = layout_path(app) else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    match serde_json::to_string_pretty(layout) {
+        Ok(text) => {
+            if let Err(e) = std::fs::write(&path, text) {
+                eprintln!("[layout] {} に書けません: {e}", path.display());
+            }
+        }
+        Err(e) => eprintln!("[layout] 位置を JSON にできません: {e}"),
+    }
+}
+
+/// 保存を予約する。SAVE_DELAY のあいだに次の動きが来たら、古い予約は何もせずに終わる
+fn schedule_save(app: &AppHandle) {
+    let state = app.state::<LayoutState>();
+    let my_generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(SAVE_DELAY);
+        let state = app.state::<LayoutState>();
+        if state.generation.load(Ordering::SeqCst) != my_generation {
+            return; // この後にまた動いた。最後の予約が保存する
+        }
+        let snapshot = state.layout.lock().unwrap().clone();
+        save(&app, &snapshot);
+    });
+}
+
+// ---------------------------------------------------------------------------
+// 窓とのやりとり
+// ---------------------------------------------------------------------------
+
+/// 今つながっているモニター全体の四角の一覧
+fn screens(app: &AppHandle) -> Vec<ScreenRect> {
+    app.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| ScreenRect {
+            x: m.position().x,
+            y: m.position().y,
+            width: m.size().width as i32,
+            height: m.size().height as i32,
+        })
+        .collect()
+}
+
+/// 窓が今いるモニターの作業領域(無ければ主モニター)
+pub fn work_area_of(win: &WebviewWindow) -> Option<ScreenRect> {
+    let monitor = win
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| win.primary_monitor().ok().flatten())?;
+    let area = monitor.work_area();
+    Some(ScreenRect {
+        x: area.position.x,
+        y: area.position.y,
+        width: area.size.width as i32,
+        height: area.size.height as i32,
+    })
+}
+
+/// 覚えた大きさを戻し、覚えた位置がつかめる場所なら位置も戻す。戻せたら true
+fn restore_rect(win: &WebviewWindow, rect: &WindowRect, all_screens: &[ScreenRect]) -> bool {
+    let _ = win.set_size(LogicalSize::new(rect.width, rect.height));
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let width_px = (rect.width * scale).round() as i32;
+    if !is_reachable(rect.x, rect.y, width_px, all_screens) {
+        return false;
+    }
+    let _ = win.set_position(PhysicalPosition::new(rect.x, rect.y));
+    true
+}
+
+/// 起動時、窓を見せる前に呼ぶ: アバター窓とチャット窓の位置と大きさを戻す。
+/// チャットを横へ置くのは、アバターが見えてから(after_shown)
+pub fn restore(app: &AppHandle) {
+    let layout = load(app);
+    let all_screens = screens(app);
+
+    if let Some(avatar) = app.get_webview_window(AVATAR_WINDOW) {
+        let restored = layout
+            .avatar
+            .as_ref()
+            .is_some_and(|r| restore_rect(&avatar, r, &all_screens));
+        if !restored {
+            // 初回やモニターを外したとき: 主モニターの右下に立たせる
+            let primary = avatar.primary_monitor().ok().flatten();
+            if let (Some(m), Ok(size)) = (primary, avatar.outer_size()) {
+                let area = m.work_area();
+                let work = ScreenRect {
+                    x: area.position.x,
+                    y: area.position.y,
+                    width: area.size.width as i32,
+                    height: area.size.height as i32,
+                };
+                let (x, y) = default_avatar_position(work, size.width as i32, size.height as i32);
+                let _ = avatar.set_position(PhysicalPosition::new(x, y));
+            }
+        }
+    }
+
+    if let Some(chat) = app.get_webview_window(MAIN_WINDOW) {
+        if let Some(rect) = &layout.chat {
+            // 位置は、横へ置かないときだけ意味がある。横へ置くときは after_shown で上書きされる
+            if !restore_rect(&chat, rect, &all_screens) {
+                let _ = chat.center();
+            }
+        } else {
+            let _ = chat.center();
+        }
+    }
+
+    *app.state::<LayoutState>().layout.lock().unwrap() = layout;
+}
+
+/// 起動時、アバター窓の表示を反映した後に呼ぶ: 必要ならチャットをアバターの横に置いてから見せる
+pub fn after_shown(app: &AppHandle) {
+    if let Some(chat) = app.get_webview_window(MAIN_WINDOW) {
+        if beside_enabled(app) {
+            avatar::place_beside_avatar(app, &chat);
+        }
+        let _ = chat.show();
+    }
+}
+
+fn beside_enabled(app: &AppHandle) -> bool {
+    app.state::<SettingsState>()
+        .0
+        .lock()
+        .unwrap()
+        .chat_beside_avatar
+}
+
+/// 窓が動いた・大きさが変わったときに呼ぶ(main.rs の on_window_event から)。
+/// 覚えている位置を更新して保存を予約し、アバターが動いたならチャットも付いていく
+pub fn on_moved_or_resized(window: &Window) {
+    let label = window.label();
+    if label != AVATAR_WINDOW && label != MAIN_WINDOW {
+        return; // 記憶の窓などは覚えない
+    }
+    // 最小化した窓は Windows では (-32000, -32000) へ動いたことになる。それは覚えない
+    if window.is_minimized().unwrap_or(false) || !window.is_visible().unwrap_or(false) {
+        return;
+    }
+    let (Ok(pos), Ok(size), Ok(scale)) = (
+        window.outer_position(),
+        window.inner_size(),
+        window.scale_factor(),
+    ) else {
+        return;
+    };
+    let logical: LogicalSize<f64> = PhysicalSize::new(size.width, size.height).to_logical(scale);
+    let rect = WindowRect {
+        x: pos.x,
+        y: pos.y,
+        width: logical.width,
+        height: logical.height,
+    };
+
+    let app = window.app_handle();
+    {
+        let state = app.state::<LayoutState>();
+        let mut layout = state.layout.lock().unwrap();
+        let slot = if label == AVATAR_WINDOW {
+            &mut layout.avatar
+        } else {
+            &mut layout.chat
+        };
+        if *slot == Some(rect) {
+            return; // 変わっていない(横へ置き直した結果の知らせなど)
+        }
+        *slot = Some(rect);
+    }
+    schedule_save(app);
+
+    // アバターが動いたら、見えているチャットを横へ連れていく
+    if label == AVATAR_WINDOW && beside_enabled(app) {
+        if let Some(chat) = app.get_webview_window(MAIN_WINDOW) {
+            if chat.is_visible().unwrap_or(false) && !chat.is_minimized().unwrap_or(false) {
+                avatar::place_beside_avatar(app, &chat);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 1920×1080 のモニター。タスクバーが下に 40 ある
+    const WORK: ScreenRect = ScreenRect {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1040,
+    };
+
+    #[test]
+    fn avatar_default_is_bottom_right() {
+        // 360×560 のアバターは、右から 24 離れ、作業領域の下の端に立つ
+        assert_eq!(default_avatar_position(WORK, 360, 560), (1536, 480));
+    }
+
+    #[test]
+    fn avatar_default_stays_inside_small_screen() {
+        // 作業領域より大きい窓でも、左上より外には出さない
+        let small = ScreenRect {
+            x: 0,
+            y: 0,
+            width: 300,
+            height: 400,
+        };
+        assert_eq!(default_avatar_position(small, 360, 560), (0, 0));
+    }
+
+    #[test]
+    fn chat_goes_left_of_avatar_with_bottoms_aligned() {
+        // アバター(1536,480) 360×560、チャット 920×680 → 左に置き、下の端(1040)をそろえる
+        let (x, y) = beside_position((1536, 480), (360, 560), (920, 680), WORK, 12);
+        assert_eq!((x, y), (1536 - 920 - 12, 1040 - 680));
+    }
+
+    #[test]
+    fn chat_goes_right_when_left_has_no_room() {
+        // アバターが左の端にいるときは右へ
+        let (x, _) = beside_position((10, 480), (360, 560), (920, 680), WORK, 12);
+        assert_eq!(x, 10 + 360 + 12);
+    }
+
+    #[test]
+    fn chat_is_clamped_into_work_area() {
+        // 右にも入りきらないときは、作業領域の右の端に収める
+        let narrow = ScreenRect {
+            x: 0,
+            y: 0,
+            width: 1200,
+            height: 1040,
+        };
+        let (x, y) = beside_position((100, 0), (360, 300), (920, 680), narrow, 12);
+        assert_eq!(x, 1200 - 920);
+        assert_eq!(y, 0); // 上にはみ出さない
+    }
+
+    #[test]
+    fn reachable_needs_top_strip_on_some_screen() {
+        let screens = [
+            WORK,
+            // 右にもう 1 枚(拡大率は関係ない。物理ピクセルで並ぶ)
+            ScreenRect {
+                x: 1920,
+                y: 0,
+                width: 2560,
+                height: 1440,
+            },
+        ];
+        assert!(is_reachable(100, 100, 360, &screens));
+        assert!(is_reachable(2000, 100, 360, &screens)); // 2 枚目の上
+        assert!(!is_reachable(5000, 100, 360, &screens)); // 外したモニターの位置
+        assert!(!is_reachable(100, -200, 360, &screens)); // 上の端が画面の上に隠れている
+    }
+
+    #[test]
+    fn layout_file_tolerates_missing_fields() {
+        // 古い・手で書き換えたファイルに項目が足りなくても読める
+        let layout: WindowLayout = serde_json::from_str("{}").unwrap();
+        assert_eq!(layout, WindowLayout::default());
+    }
+}

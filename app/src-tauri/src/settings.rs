@@ -35,7 +35,8 @@ pub struct ShellSettings {
     pub avatar_emotion_strength: f32,
     /// 操作が無いまま何分で居眠りするか(0 で居眠りしない)
     pub avatar_sleep_minutes: u32,
-    /// ホットキーでチャットを開くとき、アバターの横に出すか
+    /// チャットをアバターの横に出すか。ホットキーで開くときだけでなく、起動時とアバターを
+    /// 動かしたときもこれを見る(layout.rs)
     pub chat_beside_avatar: bool,
     /// 衣装: モデルごとに「隠している部位(マテリアル名)」の一覧(outfit.rs)。
     /// キーはモデルファイルのパス(avatar_model_path と同じ文字列)。モデルを切り替えても
