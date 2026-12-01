@@ -20,7 +20,7 @@
 
 ## クイックスタート(S1: 開発モード)
 
-前提: Python 3.11+ / Node 20+(npm)。(Tauri確認には Rust toolchain も)
+前提: Python 3.11+ / Node 20+(npm)。(Tauri確認には Rust toolchain も)CI は Python 3.11・3.13 / Node 22(手元の版)で確かめている。
 
 ```bash
 make setup        # 依存インストール
