@@ -1,0 +1,179 @@
+"""検索エンジンの差し替え口(ADR 0119)。声の TTS(tts/factory.py)と同じ作り。
+
+search.engine の値:
+  - "ddgs"   … DuckDuckGo などの検索ページを読む ddgs ライブラリ(キー不要・既定)。
+               非公式なので、サイト側の変更や回数制限で失敗することがある
+  - "tavily" … Tavily の検索 API(無料で月1,000回・キーが要る)。本文の抜粋まで返す
+新しいエンジン(Brave・SearXNG など)は make_provider に足す。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+import httpx
+
+log = logging.getLogger("sentinel.search")
+
+TAVILY_ENDPOINT = "https://api.tavily.com/search"
+
+
+class SearchError(Exception):
+    """検索できなかった(回数制限・キー違い・通信の失敗など)。文は記録と知らせに使う。"""
+
+
+@dataclass(frozen=True)
+class SearchHit:
+    """検索の当たり1件。snippet はエンジンが返した短い抜粋(掃除前)。"""
+
+    title: str
+    url: str
+    snippet: str
+    # 記事の日付(エンジンが返したときだけ。ISO 8601 の文字列のまま)
+    published: str | None = None
+    # エンジンが本文の抜粋まで返したとき(Tavily)。あればページを取りに行かずに使える
+    content: str | None = None
+
+
+class SearchProvider(Protocol):
+    name: str
+
+    async def search(self, query: str, max_results: int) -> list[SearchHit]: ...
+
+    async def aclose(self) -> None: ...
+
+
+class DdgsProvider:
+    """ddgs ライブラリ(同期)を別スレッドで呼ぶ。キー不要。"""
+
+    name = "ddgs"
+
+    def __init__(
+        self, *, region: str = "jp-jp", safesearch: str = "moderate", timeout_sec: float = 8
+    ) -> None:
+        self._region = region
+        self._safesearch = safesearch
+        self._timeout = timeout_sec
+
+    def _search_sync(self, query: str, max_results: int) -> list[dict[str, Any]]:
+        # 読み込みは使うときだけ(起動を遅くしない・入っていなくてもコアは動く)
+        from ddgs import DDGS
+
+        with DDGS(timeout=int(self._timeout)) as ddgs:
+            return list(
+                ddgs.text(
+                    query,
+                    region=self._region,
+                    safesearch=self._safesearch,
+                    max_results=max_results,
+                )
+            )
+
+    async def search(self, query: str, max_results: int) -> list[SearchHit]:
+        try:
+            rows = await asyncio.wait_for(
+                asyncio.to_thread(self._search_sync, query, max_results),
+                timeout=self._timeout + 2,  # ライブラリ側の打ち切りより少しだけ長く待つ
+            )
+        except TimeoutError as e:
+            raise SearchError("検索が時間内に終わりませんでした") from e
+        except ImportError as e:
+            raise SearchError("ddgs が入っていません(pip install ddgs)") from e
+        except Exception as e:  # 回数制限・サイトの変更など、ddgs の例外はまとめて扱う
+            raise SearchError(f"検索に失敗しました: {type(e).__name__}") from e
+        hits = []
+        for r in rows:
+            url = str(r.get("href") or r.get("url") or "")
+            if url:
+                hits.append(
+                    SearchHit(
+                        title=str(r.get("title") or ""),
+                        url=url,
+                        snippet=str(r.get("body") or ""),
+                        published=str(r["date"]) if r.get("date") else None,
+                    )
+                )
+        return hits
+
+    async def aclose(self) -> None:
+        return None
+
+
+class TavilyProvider:
+    """Tavily の検索 API。基本の検索(1回 = 1 クレジット)で、本文の抜粋も受け取る。"""
+
+    name = "tavily"
+
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        timeout_sec: float = 8,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        if not api_key:
+            raise SearchError("Tavily のキーが設定されていません")
+        self._key = api_key
+        self._client = httpx.AsyncClient(timeout=timeout_sec, transport=transport)
+
+    async def search(self, query: str, max_results: int) -> list[SearchHit]:
+        payload = {
+            "query": query,
+            "search_depth": "basic",
+            "max_results": max_results,
+            "include_answer": False,  # 向こうの AI の要約は使わない(エヴァが自分で読む)
+        }
+        try:
+            resp = await self._client.post(
+                TAVILY_ENDPOINT,
+                json=payload,
+                headers={"Authorization": f"Bearer {self._key}"},
+            )
+        except httpx.HTTPError as e:
+            raise SearchError(f"Tavily に接続できませんでした: {type(e).__name__}") from e
+        if resp.status_code in (401, 403):
+            raise SearchError("Tavily のキーが正しくないようです")
+        if resp.status_code in (429, 432):  # 432 は Tavily の「プランの上限」
+            raise SearchError("Tavily の回数の上限に達しました")
+        if resp.status_code >= 400:
+            raise SearchError(f"Tavily がエラーを返しました: HTTP {resp.status_code}")
+        try:
+            rows = resp.json().get("results") or []
+        except ValueError as e:
+            raise SearchError("Tavily の応答を読めませんでした") from e
+        hits = []
+        for r in rows:
+            url = str(r.get("url") or "")
+            if url:
+                content = str(r.get("content") or "")
+                hits.append(
+                    SearchHit(
+                        title=str(r.get("title") or ""),
+                        url=url,
+                        snippet=content[:300],
+                        published=str(r["published_date"]) if r.get("published_date") else None,
+                        content=content or None,
+                    )
+                )
+        return hits
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+
+def make_provider(search_cfg: dict[str, Any], tavily_key: str | None = None) -> SearchProvider:
+    """設定から検索エンジンを作る。Tavily を選んでいてもキーが無ければ ddgs に戻す。"""
+    name = str(search_cfg.get("engine") or "ddgs")
+    timeout = float(search_cfg.get("search_timeout_sec") or 8)
+    if name == "tavily":
+        if tavily_key:
+            return TavilyProvider(tavily_key, timeout_sec=timeout)
+        log.warning("Tavily のキーが無いので、ddgs で検索します")
+    return DdgsProvider(
+        region=str(search_cfg.get("region") or "jp-jp"),
+        safesearch=str(search_cfg.get("safesearch") or "moderate"),
+        timeout_sec=timeout,
+    )

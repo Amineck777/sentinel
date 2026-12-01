@@ -16,6 +16,8 @@ dependencies = [
     "sqlite-vec>=0.1.6",
     # 記憶の話題のまとまり(記憶のグラフ 段階5)。グラフの分析。純 Python で配布が楽
     "networkx>=3.2",
+    # ネット検索の既定エンジン(ADR 0119)。DuckDuckGo などの検索ページを読む(キー不要)
+    "ddgs>=9.0",
 ]
 
 [project.optional-dependencies]

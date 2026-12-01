@@ -144,6 +144,24 @@ DEFAULTS: dict[str, Any] = {
         # 気分(脳波モード)を画面へ知らせる間隔(秒)。0 で知らせない(休んでいる間の記憶の整理も止まる)
         "mood_interval_seconds": 60,
     },
+    # ネット検索(ADR 0119)。mode と engine は画面の設定(歯車 → 調べもの)の方が優先
+    "search": {
+        # off(検索しない)/ on_request(「調べて」・URL・検索ボタンのときだけ)/ auto(毎ターン判定)
+        "mode": "on_request",
+        # ddgs(キー不要)/ tavily(キーが要る。無ければ ddgs に戻る)
+        "engine": "ddgs",
+        "max_results": 5,  # 検索の当たりを何件使うか
+        "fetch_pages": 2,  # そのうち上位何件の本文を取りに行くか。0 なら検索の抜粋だけ
+        "snippet_chars": 600,  # 当たり1件あたり LLM に渡す文字数
+        "page_chars": 3000,  # マスターが渡した URL のページを読むときの文字数
+        "context_tokens": 1800,  # 検索結果の欄全体のトークン数の上限
+        "search_timeout_sec": 8,  # 検索を待つ最長の秒数
+        "fetch_timeout_sec": 5,  # ページ1件を読むのを待つ最長の秒数
+        "fetch_max_bytes": 1000000,  # ページ1件を読む大きさの上限(バイト)
+        "carry_turns": 2,  # 次の何ターンまで、直前の検索結果を短くして持ち越すか
+        "region": "jp-jp",  # 検索の地域(ddgs)
+        "safesearch": "moderate",  # セーフサーチ(ddgs: on / moderate / off)
+    },
     "app": {"language": "ja"},
 }
 
