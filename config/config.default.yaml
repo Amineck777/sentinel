@@ -81,5 +81,6 @@ search:                               # ネット検索(docs/adr/0119)。mode �
   carry_turns: 2                      # 次の何ターンまで、直前の検索結果を短くして持ち越すか
   region: "jp-jp"                     # 検索の地域(ddgs)
   safesearch: "moderate"              # セーフサーチ(ddgs: on / moderate / off)
+  ddgs_backend: "duckduckgo,brave,startpage,yahoo"  # ddgs が使う検索サイト。wikipedia は外れが先頭に来やすいので外す
 app:
   language: "ja"
