@@ -336,7 +336,7 @@ core\.venv\Scripts\python.exe scripts\bench_memory.py --facts 1000 3000
 - エヴァの声は VOICEVOX「暁記ミタマ」。**公開・配布する前に利用規約を確認し、クレジット「VOICEVOX:暁記ミタマ」を表示する**
 - VOICEVOX CORE は 0.17.0 で固定(`scripts/setup_voicevox_core.py`)。上げるときは学習ノート 08 の手順で確かめる
 
-## アバターに触れる(設計 v0.1。PR1 = 押し方と部位の判定)
+## アバターに触れる(設計 v0.1・ADR 0120。PR1 = 押し方と部位の判定、PR2 = セリフと疑似感情)
 
 設計: Claude Doc「アバターに触れる機能 設計 v0.1」。左クリックで「タッチ・撫で・窓の移動」を見分け、触れた部位ごとに反応を変える。
 2026-12-01 に悠斗が決定: **断る部位は無し**(どの部位も受け入れ、部位ごとに反応を変える)。
@@ -352,9 +352,30 @@ core\.venv\Scripts\python.exe scripts\bench_memory.py --facts 1000 3000
 | 部位の境目(頭と顔と髪) | `app/src/features/avatar/touchParts.ts` の `HEAD_SHAPE` | 頭の骨(首の付け根あたり)からの高さ・前後・横の距離(メートル)。「頭を触ったのに顔になる」なら `CROWN_Y` を下げる |
 | 部位の分け方(胸とお腹の境など) | `touchParts.ts` の `segmentsOf` | 「骨から骨への線分」ごとに部位を割り当てている。いちばん近い線分の部位になる |
 | 新しい部位を足す | `touchParts.ts` の `TouchPart`・`PART_LABEL`・`segmentsOf` と、`touchReactions.ts` の `TAP` | 型に足すと TAP の表で足りない所が型エラーになるので、それに従う |
-| セリフ | (PR2 でキャラ Pack の `persona/touch.yaml` に入る。ここに追記する) | |
+| **セリフ(部位 × 押し方)** | キャラ Pack の `persona/touch.yaml`(エヴァは私的 Pack `persona_private\sentinel_pack\eva\persona\touch.yaml`) | `tap:`・`stroke:`・`hold:` の下に「部位: [文, 文, ...]」。複数書くとランダムに選ぶ。1文 60 文字まで。書き方の見本は `character_pack_template/persona/touch.yaml` |
+| 連打・起こされた・気持ちのセリフ | 同じ `touch.yaml` の `ticklish:`・`enough:`・`wake:`・`mood: sulky / lonely` | 優先の順: 起こされた > 連打 > 断る部位 > 気持ち > 部位 × 押し方 |
+| 断る部位(キャラごと) | 同じ `touch.yaml` の `refuse_parts:`・`refusal:` | エヴァは空(断らない)。書いた部位は `refusal:` のセリフになる |
+| 触れたときに起こす気持ち | `core/sentinel_core/touch/service.py` の `_feel` | 種類(feelings.py の KINDS)と強さ。理由の文もここ |
+| 汎用の文(touch.yaml に無い欄) | `core/sentinel_core/touch/lines.py` の `DEFAULT_LINES` | キャラを選ばない控えめな文 |
 
-直したら `cd app; npx vitest run src/features/avatar/touch.test.ts` でテストを通し、アバター窓をダブルクリック → 調整パネルの「触れ合い」に、触った部位と押し方が出るので確かめる。
+`touch.yaml` を直したら、エヴァは `scripts/install_pack.py` を流し直してからアプリを再起動する(書き間違いがあると Pack が無効になり、歯車のキャラの欄に理由が出る)。
+コードを直したら `cd app; npx vitest run src/features/avatar/touch.test.ts`(コアは `core\.venv\Scripts\python.exe -m pytest core/tests/test_touch.py`)でテストを通し、アバター窓をダブルクリック → 調整パネルの「触れ合い」に、触った部位と押し方が出るので確かめる。
+
+### 連打と疑似感情(設定 `touch.`)
+
+| 値 | 今の値 | 何が変わるか | 見直す目安 |
+|---|---|---|---|
+| `repeat_window_sec` | 60 | 連打を数える時間(秒)。撫で・長押しは数えない | |
+| `ticklish_count` | 4 | この回数から「くすぐったい」 | すぐ嫌がる → 上げる |
+| `enough_count` | 7 | この回数から「そのくらいに」。少しだけ苛立ちが起きる | |
+| `enough_quiet_sec` | 60 | 「そのくらいに」のあと、セリフを出さず表情だけにする秒数 | |
+| `stroke_oxytocin` | 0.05 | 撫で1回で上げるオキシトシン(効きやすさを掛ける前) | 撫でても気分が変わらない → 上げる |
+| `stroke_oxytocin_half_life_min` | 60 | その半減期(分) | |
+| `oxytocin_daily_max` | 0.2 | 触れ合いから上げるオキシトシンの1日の合計の上限(撫でるほど機嫌が上がり続けないように) | 気持ちの窓の「ホルモン」でオキシトシンが張り付くなら下げる |
+| `relief_after_strokes` | 5 | その日この回数撫でられたら、照れより安心を起こす | |
+
+- 触れ合いで起きた気持ち・ホルモンは `source = "touch"`。記憶の窓の「気持ち」で見分けられ、取り消しもできる
+- 話している最中・返事を作っている最中に触れても、セリフは出さない(表情と動きだけ)。会話の履歴には残さない
 
 ### 押し方のしきい値(`app/src/features/avatar/touchGesture.ts` の `GESTURE`)
 

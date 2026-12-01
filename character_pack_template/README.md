@@ -14,7 +14,8 @@
 │   ├── persona.md        ← ②人格(判断傾向)
 │   ├── speech_style.md   ← ③口調ルール(yamlと一致させる)
 │   ├── examples.jsonl    ← ④対話例(品質の核心・少しずつ育てる)
-│   └── knowledge.md      ← ⑤設定知識(必要になったら)
+│   ├── knowledge.md      ← ⑤設定知識(必要になったら)
+│   └── touch.yaml        ← 触れ合いのセリフ(任意。アバターに触れたとき。ADR 0120)
 ├── voice/
 │   ├── model/            ← X2でSBV2学習済みモデルを配置(それまで空)
 │   └── reference/        ← GPT-SoVITS用参照音声(使う場合のみ)

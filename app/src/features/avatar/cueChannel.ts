@@ -36,12 +36,27 @@ export type AvatarCue =
    */
   | { kind: "mood"; avatar: MoodState | null; face: CoreEmotion; strength: number };
 
+/**
+ * アバター窓 → チャット窓: 体に触れられた(アバターに触れる機能。ADR 0120)。
+ * アバター窓はコアへの接続権限を持たないので、チャット窓がコアの POST /v1/touch へ取り次ぐ。
+ * 部位・押し方の名前は touchParts.ts・touchReactions.ts と同じ(コアの touch/lines.py とも同じ)
+ */
+export type TouchReport = {
+  part: string;
+  gesture: "tap" | "stroke" | "hold";
+  strokes: number;
+  heldMs: number;
+  /** 居眠り中に触れて起こしたか */
+  woke: boolean;
+};
+
 const CUE_EVENT = "avatar://cue";
 const HELLO_EVENT = "avatar://hello";
+const TOUCH_EVENT = "avatar://touch";
 const CHANNEL = "sentinel-avatar-cue";
 const isTauri = () => "__TAURI_INTERNALS__" in window;
 
-type Wire = { t: "cue"; cue: AvatarCue } | { t: "hello" };
+type Wire = { t: "cue"; cue: AvatarCue } | { t: "hello" } | { t: "touch"; touch: TouchReport };
 
 let channel: BroadcastChannel | null = null;
 const getChannel = () => (channel ??= new BroadcastChannel(CHANNEL));
@@ -93,4 +108,15 @@ export function sendHello(): void {
 export function onHello(cb: () => void): () => void {
   if (isTauri()) return listenTauri<null>(HELLO_EVENT, () => cb());
   return listenChannel((w) => w.t === "hello" && cb());
+}
+
+/** アバター窓 → チャット窓: 触れられた */
+export function sendTouch(touch: TouchReport): void {
+  if (isTauri()) emitTo("main", TOUCH_EVENT, touch);
+  else getChannel().postMessage({ t: "touch", touch } satisfies Wire);
+}
+
+export function onTouch(cb: (touch: TouchReport) => void): () => void {
+  if (isTauri()) return listenTauri<TouchReport>(TOUCH_EVENT, cb);
+  return listenChannel((w) => w.t === "touch" && cb(w.touch));
 }

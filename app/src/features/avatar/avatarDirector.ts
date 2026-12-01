@@ -128,6 +128,20 @@ export class AvatarDirector {
     this.update();
   }
 
+  /** 話している・返事を待っている・書いている最中か(触れ合いのセリフで遮らないため) */
+  get busy(): boolean {
+    return this.waiting || this.streaming || this.audioPlaying;
+  }
+
+  /**
+   * 触れ合いの返事(アバターに触れる機能)。声で読み上げたときは、吹き出しは声と一緒に
+   * lipsync 側から届くので、ここでは声が無いときだけ吹き出しを出す。face はコアが重ねる表情
+   */
+  touchReply(line: string | null, face: CoreEmotion | null, spoke: boolean): void {
+    if (face) sendCue({ kind: "emotion", emotion: face });
+    if (line && !spoke) sendCue({ kind: "bubble", text: line, final: true });
+  }
+
   /** 返事の音声が届いた(鳴り始めは audioActivity で知る) */
   audioArrived(): void {
     this.audioThisTurn = true;

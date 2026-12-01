@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, CoreInfo, openStream, StreamEvent } from "../../api/client";
 import type { AvatarDirector } from "../avatar/avatarDirector";
+import { onTouch, type CoreEmotion } from "../avatar/cueChannel";
 import type { VoicePlayer } from "../voice/voicePlayer";
 import { Msg, Searching } from "./types";
 
@@ -81,6 +82,28 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
       }
     });
   }, [core, player, director]);
+
+  // アバターに触れられた(アバター窓から)。コアにセリフと表情をもらい、アバターへ返す(ADR 0120)。
+  // 表情と小さな動きはアバター窓がもう出しているので、失敗しても黙って何もしない
+  useEffect(() => {
+    if (!core) return;
+    return onTouch((t) => {
+      void api<{ line: string | null; face: CoreEmotion | null; spoke: boolean }>(core, "/touch", {
+        method: "POST",
+        body: JSON.stringify({
+          part: t.part,
+          gesture: t.gesture,
+          strokes: t.strokes,
+          held_ms: Math.round(t.heldMs),
+          woke: t.woke,
+          speaking: director.busy,
+          session_id: sessionRef.current,
+        }),
+      })
+        .then((r) => director.touchReply(r.line, r.face, r.spoke))
+        .catch(() => {});
+    });
+  }, [core, director]);
 
   /** 送信する。search なら、このターンは必ずネット検索する(入力欄の検索ボタン) */
   const send = async (content: string, search = false) => {
