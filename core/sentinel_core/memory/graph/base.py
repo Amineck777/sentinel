@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
-import uuid
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from sentinel_core.db import new_id
 
 # 変更を記録する対象と、その表。entity(人物・組織・場所・概念・目標)はノード表そのもの
 TABLES = {"fact": "facts", "episode": "episodes", "entity": "mem_nodes", "edge": "mem_edges"}
@@ -74,10 +74,6 @@ class ConflictError(GraphError):
     """取り消そうとした変更のあとに、同じところへ別の変更が入っている。"""
 
 
-def new_id() -> str:
-    return uuid.uuid4().hex
-
-
 @dataclass
 class Batch:
     """1回の操作(まとめて取り消せる単位)。
@@ -120,14 +116,6 @@ def item_text(item_type: str, row: dict[str, Any]) -> str:
 
 def _short(text: str) -> str:
     return text if len(text) <= _PREVIEW_CHARS else text[: _PREVIEW_CHARS - 1] + "…"
-
-
-def _json_list(value: Any) -> list[str]:
-    try:
-        data = json.loads(value or "[]")
-    except (TypeError, ValueError):
-        return []
-    return [str(x) for x in data] if isinstance(data, list) else []
 
 
 def _item_type_of(kind: str | None) -> str:

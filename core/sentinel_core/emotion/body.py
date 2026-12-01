@@ -119,7 +119,8 @@ class BodyState:
 # --- 計算の部品 ---
 
 
-def _clamp(x: float, lo: float = 0.0, hi: float = 1.0) -> float:
+def clamp(x: float, lo: float = 0.0, hi: float = 1.0) -> float:
+    """x を lo〜hi に収める(感情の値の多くは 0〜1、PAD は -1〜1)。"""
     return max(lo, min(hi, x))
 
 
@@ -157,7 +158,7 @@ def melatonin(now: datetime, p: BodyParams) -> float:
     if x >= length:
         return p.melatonin_base
     # sin² で「なだらかに上がって、なだらかに下がる」山にする
-    return _clamp(p.melatonin_base + p.melatonin_peak * math.sin(math.pi * x / length) ** 2)
+    return clamp(p.melatonin_base + p.melatonin_peak * math.sin(math.pi * x / length) ** 2)
 
 
 def cortisol_rhythm(now: datetime, p: BodyParams) -> float:
@@ -205,7 +206,7 @@ def sleep_pressure_at(state: SleepState | None, now: datetime, p: BodyParams) ->
         else:
             s = 1 - (1 - s) * math.exp(-step / rise)
         done += step
-    return _clamp(s)
+    return clamp(s)
 
 
 def touch(state: BodyState, now: datetime, p: BodyParams) -> BodyState:
@@ -251,7 +252,7 @@ def levels(state: BodyState, now: datetime, p: BodyParams) -> dict[str, float]:
         )
         if name == "cortisol":
             value += cortisol_rhythm(now, p)
-        out[name] = _clamp(value)
+        out[name] = clamp(value)
     out["melatonin"] = melatonin(now, p)
     out["sleep_pressure"] = sleep_pressure_at(state.sleep, now, p)
     return out
@@ -276,9 +277,9 @@ def body_pad(lv: Mapping[str, float], p: BodyParams) -> tuple[float, float, floa
     dominance = 0.5 * dev("serotonin") - 0.5 * dev("cortisol") + 0.2 * dev("dopamine")
     t = p.temperament
     return (
-        _clamp(t[0] + pleasure, -1, 1),
-        _clamp(t[1] + arousal, -1, 1),
-        _clamp(t[2] + dominance, -1, 1),
+        clamp(t[0] + pleasure, -1, 1),
+        clamp(t[1] + arousal, -1, 1),
+        clamp(t[2] + dominance, -1, 1),
     )
 
 

@@ -8,16 +8,14 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-from sentinel_core.db import now_iso
+from sentinel_core.db import json_str_list, new_id, now_iso
 from sentinel_core.memory.graph.base import (
     _ENTITY_IN,
     TABLES,
     NotFoundError,
     _check_type,
-    _json_list,
     connect,
     item_text,
-    new_id,
 )
 from sentinel_core.memory.graph.revisions import snapshot
 
@@ -99,7 +97,7 @@ def _purge_plan(
     if messages:
         for t, table in (("fact", "facts"), ("episode", "episodes")):
             for r in c.execute(f"SELECT id, source_message_ids FROM {table}"):
-                if (t, r["id"]) not in items and messages & set(_json_list(r[1])):
+                if (t, r["id"]) not in items and messages & set(json_str_list(r[1])):
                     related.add((t, r["id"]))
         related = _with_versions(c, related) - items
     if with_related:
@@ -127,7 +125,7 @@ def _forget_traces(c: sqlite3.Connection, ids: set[str], edges: set[str]) -> Non
             "SELECT turn_id, position, edge_ids FROM recall_traces WHERE edge_ids LIKE ?",
             (f'%"{e}"%',),
         ).fetchall():
-            kept = [x for x in _json_list(r["edge_ids"]) if x != e]
+            kept = [x for x in json_str_list(r["edge_ids"]) if x != e]
             c.execute(
                 "UPDATE recall_traces SET edge_ids=? WHERE turn_id=? AND position=?",
                 (json.dumps(kept), r["turn_id"], r["position"]),
@@ -191,7 +189,7 @@ def _sources(c: sqlite3.Connection, items: set[tuple[str, str]]) -> set[str]:
             continue
         row = c.execute(f"SELECT source_message_ids FROM {TABLES[t]} WHERE id=?", (i,)).fetchone()
         if row:
-            out |= set(_json_list(row[0]))
+            out |= set(json_str_list(row[0]))
     return out
 
 

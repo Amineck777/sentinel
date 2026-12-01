@@ -33,8 +33,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sentinel_core.db import now_iso
+from sentinel_core.db import json_str_list, now_iso
 from sentinel_core.llm.client import LLMClient, LLMUnavailableError
+from sentinel_core.llm.json_reply import json_object
 from sentinel_core.memory import graph, topics
 from sentinel_core.memory.inferrer import KIND_NAME
 from sentinel_core.memory.longterm import LongTermStore
@@ -127,13 +128,7 @@ async def judge(
 
 def parse(text: str, cands: Sequence[Candidate]) -> dict[int, Verdict]:
     """LLM の出力を読む。使えない項目(知らない判断・範囲外の番号・ものの食い違い)は捨てる。"""
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end <= start:
-        raise OrganizeError(f"JSON が見つかりません: {text[:80]!r}")
-    try:
-        data = json.loads(text[start : end + 1])
-    except json.JSONDecodeError as e:
-        raise OrganizeError(f"JSON として読めません: {e}") from e
+    data = json_object(text, OrganizeError)
     items = data.get("results") if isinstance(data, dict) else None
     out: dict[int, Verdict] = {}
     for x in items if isinstance(items, list) else []:
@@ -407,7 +402,7 @@ class Organizer:
         with graph.connect(self._path) as c:
             used: set[str] = set()
             for r in c.execute("SELECT edge_ids FROM recall_traces WHERE edge_ids<>'[]'"):
-                used.update(_json_list(r[0]))
+                used.update(json_str_list(r[0]))
             rows = c.execute(
                 "SELECT e.id, e.confidence, e.created_at FROM mem_edges e "
                 "JOIN mem_nodes s ON s.id=e.src JOIN mem_nodes d ON d.id=e.dst "
@@ -655,14 +650,6 @@ def _zero() -> dict[str, int]:
         "weak_edges": 0,
         "topics": 0,
     }
-
-
-def _json_list(value: Any) -> list[str]:
-    try:
-        data = json.loads(value or "[]")
-    except (TypeError, ValueError):
-        return []
-    return [str(x) for x in data] if isinstance(data, list) else []
 
 
 def _describe(c: Any, item_type: str, item_id: str) -> tuple[str, str]:

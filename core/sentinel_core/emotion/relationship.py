@@ -17,6 +17,8 @@
 
 from __future__ import annotations
 
+from sentinel_core.emotion.body import clamp
+
 TRUST_INIT = 0.5
 CLOSENESS_INIT = 0.3
 # 1回の変化の上限と、1日の合計の上限(どちらも絶対値)
@@ -28,22 +30,18 @@ FIRST_OF_DAY = 0.005
 OXYTOCIN_PER_CLOSENESS = 0.25
 
 
-def _clamp(x: float, lo: float, hi: float) -> float:
-    return max(lo, min(hi, x))
-
-
 def capped(delta: float, used_today: float) -> float:
     """変化量を、1回の上限と、その日すでに動いた分(used_today)を見て縮める。
 
     例: その日すでに +0.08 動いていれば、+0.05 を頼まれても +0.02 しか動かさない。
     逆向き(下げる)は、その日の上げを打ち消す分には使える。
     """
-    d = _clamp(delta, -STEP_MAX, STEP_MAX)
-    return _clamp(used_today + d, -DAY_MAX, DAY_MAX) - used_today
+    d = clamp(delta, -STEP_MAX, STEP_MAX)
+    return clamp(used_today + d, -DAY_MAX, DAY_MAX) - used_today
 
 
 def apply(value: float, delta: float) -> float:
-    return _clamp(value + delta, 0.0, 1.0)
+    return clamp(value + delta, 0.0, 1.0)
 
 
 def oxytocin_shift(closeness: float) -> float:
