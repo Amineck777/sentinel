@@ -22,6 +22,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from sentinel_core.agent.prompts import PROMPT_VERSION
 from sentinel_core.agent.research import (
     ResearchService,
     Trigger,
@@ -196,7 +197,7 @@ def test_search_turn_end_to_end(tmp_path: Path):
     [call] = store.tool_calls(session_id=sid)
     assert call["tool_id"] == "web.search_web" and call["tainted"] is True
     [log] = store.turn_logs(sid)
-    assert log["search_ms"] is not None and log["prompt_version"] == "2026-12-01.1"
+    assert log["search_ms"] is not None and log["prompt_version"] == PROMPT_VERSION
 
 
 def test_plain_turn_does_not_search_and_carry_over_works(tmp_path: Path):
