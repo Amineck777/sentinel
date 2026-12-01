@@ -24,6 +24,7 @@ import {
 import { call, itemTypeOf, type GraphData, type ItemType, type Origin } from "./memoryApi";
 import { buildBins, nodesInPeriod } from "./timeline";
 import { TimelineBand } from "./TimelineBand";
+import { readGraphColors, type GraphColors } from "../../theme/palette";
 
 /**
  * 記憶のグラフ(段階2)。Obsidian の Graph View のように、記憶を点、関係を線で描く。
@@ -46,10 +47,6 @@ type Mode = "global" | "local";
 const NODE_LIMIT = 2000;
 /** 力学の配置を動かす時間(ミリ秒)。点が多いほど長く */
 const layoutMs = (n: number) => Math.min(6000, 1500 + n * 4);
-const DIM_NODE = "#1f2a34";
-const DIM_EDGE = "#18222b";
-/** 光らせる道すじの線の色(参照履歴) */
-const TRAIL_EDGE = "#7fe3ee";
 
 /** 光らせる点と線(参照履歴で、返答に使った記憶と通った線) */
 export type Highlight = { nodes: Set<string>; edges: Set<string> };
@@ -218,21 +215,23 @@ export function GraphView(props: {
     });
     graphRef.current = g;
 
+    // 地・文字・光らせる色は theme/tokens.css から読む(描画のたびではなく、ここで 1 回)
+    const colors = readGraphColors();
     let renderer: Sigma<NodeAttrs, EdgeAttrs>;
     try {
       renderer = new Sigma<NodeAttrs, EdgeAttrs>(g, container, {
         renderEdgeLabels: false,
         // 狭い窓の参照履歴ではグラフを隠す(幅 0)。そのときも作っておき、広げたら描く
         allowInvalidContainer: true,
-        labelColor: { color: "#d8e2ec" },
-        labelFont: "-apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif",
+        labelColor: { color: colors.label },
+        labelFont: colors.font,
         labelSize: 12,
         labelRenderedSizeThreshold: 7,
         // 名札どうしが重ならないよう、画面を区切った枠ごとに出す名札の数を絞る
         labelDensity: 0.6,
         labelGridCellSize: 140,
         defaultEdgeType: "line",
-        defaultDrawNodeHover: drawHover,
+        defaultDrawNodeHover: makeDrawHover(colors),
         zIndex: true,
         nodeReducer: (node, attrs) => {
           const v = viewRef.current;
@@ -244,7 +243,7 @@ export function GraphView(props: {
             return { ...attrs, hidden: true };
           }
           const dimmed = (v.focus && !v.focus.has(node)) || (v.matches && !v.matches.has(node));
-          if (dimmed) return { ...attrs, color: DIM_NODE, label: "", zIndex: 0 };
+          if (dimmed) return { ...attrs, color: colors.dimNode, label: "", zIndex: 0 };
           const lit = v.focus?.has(node) || v.matches?.has(node);
           // 話題で色分け: 使っている記憶だけ話題の色にする(忘れた・古い版は灰色のまま)
           // 期間で絞るとき: その期間に本当だった古い版・しまった記憶も、ふつうの色で描く
@@ -281,11 +280,11 @@ export function GraphView(props: {
           if (v.trailEdges) {
             // 道すじの線だけを太く明るく。ほかの線は、光っている点どうしでも暗くする
             return v.trailEdges.has(edge)
-              ? { ...attrs, color: TRAIL_EDGE, size: attrs.size + 1.5, zIndex: 2 }
-              : { ...attrs, color: DIM_EDGE, zIndex: 0 };
+              ? { ...attrs, color: colors.trail, size: attrs.size + 1.5, zIndex: 2 }
+              : { ...attrs, color: colors.dimEdge, zIndex: 0 };
           }
           if (v.focus && !(v.focus.has(src) && v.focus.has(dst))) {
-            return { ...attrs, color: DIM_EDGE };
+            return { ...attrs, color: colors.dimEdge };
           }
           return attrs;
         },
@@ -571,25 +570,27 @@ export function GraphView(props: {
 }
 
 /** マウスを置いた点の名札。既定は白い箱なので、暗い画面に合う色で描き直す */
-const drawHover: NodeHoverDrawingFunction<NodeAttrs, EdgeAttrs> = (ctx, data, settings) => {
-  const label = data.label ?? "";
-  const size = settings.labelSize;
-  ctx.font = `${settings.labelWeight} ${size}px ${settings.labelFont}`;
-  const w = ctx.measureText(label).width + 12;
-  const h = size + 10;
-  const x = data.x + data.size + 4;
-  const y = data.y - h / 2;
-  ctx.fillStyle = "#121a22";
-  ctx.strokeStyle = "#4cc2cf";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.arc(data.x, data.y, data.size + 2, 0, Math.PI * 2);
-  ctx.stroke();
-  if (!label) return;
-  ctx.beginPath();
-  ctx.rect(x, y, w, h);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = "#d8e2ec";
-  ctx.fillText(label, x + 6, data.y + size / 3);
-};
+const makeDrawHover =
+  (colors: GraphColors): NodeHoverDrawingFunction<NodeAttrs, EdgeAttrs> =>
+  (ctx, data, settings) => {
+    const label = data.label ?? "";
+    const size = settings.labelSize;
+    ctx.font = `${settings.labelWeight} ${size}px ${settings.labelFont}`;
+    const w = ctx.measureText(label).width + 12;
+    const h = size + 10;
+    const x = data.x + data.size + 4;
+    const y = data.y - h / 2;
+    ctx.fillStyle = colors.labelBox;
+    ctx.strokeStyle = colors.hoverRing;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(data.x, data.y, data.size + 2, 0, Math.PI * 2);
+    ctx.stroke();
+    if (!label) return;
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = colors.label;
+    ctx.fillText(label, x + 6, data.y + size / 3);
+  };
