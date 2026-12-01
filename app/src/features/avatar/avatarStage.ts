@@ -21,7 +21,14 @@ import { Gaze, type Look } from "./gaze";
 import type { Segment } from "./lipsync";
 import { Mouth } from "./mouth";
 import { applyHiddenParts, collectParts, type Parts } from "./outfit";
-import { Posture } from "./pose";
+import { Posture, type TouchMotion } from "./pose";
+import {
+  classifyPoint,
+  isHairMaterialName,
+  TOUCH_BONES,
+  type BoneMap,
+  type TouchPart,
+} from "./touchParts";
 import { approach } from "./smooth";
 
 // 表情の名前は face.ts へ移した。AvatarApp などはこれまでどおりここから読める
@@ -185,6 +192,71 @@ export class AvatarStage {
   /** 小さくうなずく(送信した瞬間・文の切れ目) */
   nod(): void {
     this.posture.nod(this.elapsed);
+  }
+
+  /** 触れたときの小さな動き(pose.ts の TouchMotion) */
+  playMotion(motion: TouchMotion): void {
+    this.posture.play(motion, this.elapsed);
+  }
+
+  /** 撫でられている間は頭を手のほうへ少し傾ける */
+  setPetting(on: boolean): void {
+    this.posture.petting = on;
+  }
+
+  /**
+   * キャンバスの点(左上からの CSS ピクセル)で触れた部位(アバターに触れる機能。touchParts.ts)。
+   * カメラからその点へ光線を飛ばし、体に当たった点にいちばん近い骨で決める。
+   * 光線が当たらない(輪郭の数 px など、画素だけ当たった)ときは、頭の骨より上なら頭、それ以外は「体」
+   */
+  pickPart(x: number, y: number): TouchPart {
+    const vrm = this.vrm;
+    if (!vrm) return "body";
+    const w = this.canvas.clientWidth || 1;
+    const h = this.canvas.clientHeight || 1;
+    const ndc = new THREE.Vector2((x / w) * 2 - 1, 1 - (y / h) * 2);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    // 揺れもの(髪・スカート)の位置は毎フレーム変わるので、押した瞬間の姿で調べる
+    vrm.scene.updateMatrixWorld(true);
+    const hits = this.raycaster.intersectObject(vrm.scene, true);
+    // 衣装で隠した部位(マテリアルの visible = false)には当たらないことにする
+    const hit = hits.find((it) => this.materialOf(it)?.visible !== false);
+
+    const bones: BoneMap = {};
+    const v = new THREE.Vector3();
+    for (const name of TOUCH_BONES) {
+      // 位置は実際に体を動かしている骨(raw)から読む。normalized は姿勢を書き込むための写し
+      const node = vrm.humanoid.getRawBoneNode(name);
+      if (node) {
+        node.getWorldPosition(v);
+        bones[name] = { x: v.x, y: v.y, z: v.z };
+      }
+    }
+
+    if (!hit) {
+      // 光線は外れたが画素は当たった: 頭の骨の画面上の高さで大まかに分ける
+      const head = bones.head;
+      if (!head) return "body";
+      const sy = new THREE.Vector3(head.x, head.y, head.z).project(this.camera).y;
+      return ndc.y > sy ? "head" : "body";
+    }
+    const p = hit.point;
+    const material = this.materialOf(hit);
+    return classifyPoint(
+      { x: p.x, y: p.y, z: p.z },
+      bones,
+      isHairMaterialName(material?.name ?? ""),
+    );
+  }
+
+  private readonly raycaster = new THREE.Raycaster();
+
+  /** 光線が当たった面のマテリアル(1つのメッシュが複数持つときは、当たった面の組のもの) */
+  private materialOf(hit: THREE.Intersection): THREE.Material | undefined {
+    const mesh = hit.object as THREE.Mesh;
+    if (!Array.isArray(mesh.material)) return mesh.material;
+    const index = hit.face?.materialIndex ?? 0;
+    return mesh.material[index];
   }
 
   /** マウスカーソルの位置(キャンバス左上からの CSS ピクセル)。null なら正面を見る */

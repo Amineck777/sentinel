@@ -18,9 +18,17 @@ export const HIT_CLASS = "avatar-hit";
 export function useClickThrough(
   stage: () => AvatarStage | null,
   canvas: () => HTMLCanvasElement | null,
-  options: { enabled: boolean; active: boolean },
+  options: {
+    enabled: boolean;
+    active: boolean;
+    /**
+     * 左ボタンで押している最中か(アバターに触れる機能)。撫でている間にカーソルが体の外へ出ても、
+     * 透過に切り替えてマウスを見失わないよう、押している間は必ずクリックを受ける
+     */
+    holding?: () => boolean;
+  },
 ) {
-  const { enabled, active } = options;
+  const { enabled, active, holding } = options;
   useEffect(() => {
     if (!active) return;
     let stopped = false;
@@ -46,7 +54,7 @@ export function useClickThrough(
           const r = cv.getBoundingClientRect();
           st.setCursor({ x: pos.x - r.left, y: pos.y - r.top });
         }
-        if (!enabled) {
+        if (!enabled || holding?.()) {
           await setIgnore(false);
           return;
         }
@@ -79,5 +87,5 @@ export function useClickThrough(
         getCurrentWindow().setIgnoreCursorEvents(false),
       );
     };
-  }, [stage, canvas, enabled, active]);
+  }, [stage, canvas, enabled, active, holding]);
 }
