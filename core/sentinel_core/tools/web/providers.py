@@ -46,17 +46,32 @@ class SearchProvider(Protocol):
     async def aclose(self) -> None: ...
 
 
+# ddgs に使わせる検索サイト(並びは ddgs が優先度で決め直す)。
+# 既定の "auto" は百科事典(wikipedia・grokipedia)を必ず先に引く。
+# wikipedia は「いちばん近い記事を1件」だけあいまいに探すので、
+# 「東京 天気」が「東京電機大学」になるなど、ふつうの調べものでは外れが先頭に来る。
+# そのためウェブ検索のサイトだけを名指しする。duckduckgo と yahoo は中身が同じ Bing なので、
+# 片方が当たればもう片方は ddgs が飛ばす(止まったときの控え)
+DEFAULT_DDGS_BACKEND = "duckduckgo,brave,startpage,yahoo"
+
+
 class DdgsProvider:
     """ddgs ライブラリ(同期)を別スレッドで呼ぶ。キー不要。"""
 
     name = "ddgs"
 
     def __init__(
-        self, *, region: str = "jp-jp", safesearch: str = "moderate", timeout_sec: float = 8
+        self,
+        *,
+        region: str = "jp-jp",
+        safesearch: str = "moderate",
+        timeout_sec: float = 8,
+        backend: str = DEFAULT_DDGS_BACKEND,
     ) -> None:
         self._region = region
         self._safesearch = safesearch
         self._timeout = timeout_sec
+        self._backend = backend
 
     def _search_sync(self, query: str, max_results: int) -> list[dict[str, Any]]:
         # 読み込みは使うときだけ(起動を遅くしない・入っていなくてもコアは動く)
@@ -69,6 +84,7 @@ class DdgsProvider:
                     region=self._region,
                     safesearch=self._safesearch,
                     max_results=max_results,
+                    backend=self._backend,
                 )
             )
 
@@ -176,4 +192,5 @@ def make_provider(search_cfg: dict[str, Any], tavily_key: str | None = None) -> 
         region=str(search_cfg.get("region") or "jp-jp"),
         safesearch=str(search_cfg.get("safesearch") or "moderate"),
         timeout_sec=timeout,
+        backend=str(search_cfg.get("ddgs_backend") or DEFAULT_DDGS_BACKEND),
     )

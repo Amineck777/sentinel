@@ -15,8 +15,18 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from sentinel_core import __version__
+from sentinel_core.agent.research import ResearchService
 from sentinel_core.agent.service import ChatService
-from sentinel_core.api.http import affect, characters, chat, memory, memory_window, system, voice
+from sentinel_core.api.http import (
+    affect,
+    characters,
+    chat,
+    memory,
+    memory_window,
+    search,
+    system,
+    voice,
+)
 from sentinel_core.api.ws import stream
 from sentinel_core.auth import TOKEN_HEADER, make_http_guard
 from sentinel_core.character.registry import CharacterRegistry
@@ -33,6 +43,11 @@ from sentinel_core.memory.organizer import Organizer
 from sentinel_core.memory.recall import Recaller
 from sentinel_core.memory.scheduler import MemoryScheduler
 from sentinel_core.settings import Settings
+from sentinel_core.tools.setup import build_registry
+from sentinel_core.tools.web.config import SearchSettings
+from sentinel_core.tools.web.fetch import SafeFetcher
+from sentinel_core.tools.web.providers import SearchProvider
+from sentinel_core.tools.web.tools import SEARCH_SPEC, WebSearchTool
 from sentinel_core.tts.base import TTSEngine
 from sentinel_core.tts.factory import make_engine
 from sentinel_core.tts.service import SpeechService
@@ -59,6 +74,8 @@ def create_app(
     llm: LLMClient | None = None,
     tts: TTSEngine | None = None,
     embedder: Embedder | None = None,
+    search_provider: SearchProvider | None = None,
+    search_fetcher: SafeFetcher | None = None,
 ) -> FastAPI:
     """依存をすべて組み立てた FastAPI を返す。
 
@@ -70,6 +87,7 @@ def create_app(
     _wire_conversation(app, settings, token, llm, tts)
     _wire_memory(app, settings, embedder)
     _wire_affect(app, settings)
+    _wire_tools(app, settings, search_provider, search_fetcher)
     _include_routers(app, token)
     return app
 
@@ -88,6 +106,8 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
             flush_timeout=float(settings.data["memory"]["extract_on_exit_timeout_sec"])
         )
         await app.state.speech.aclose()
+        await app.state.search_tool.provider.aclose()
+        await app.state.search_fetcher.aclose()
         emb_close = getattr(app.state.embedder, "aclose", None)  # テスト用の偽物は持たなくてよい
         if emb_close:
             await emb_close()
@@ -284,6 +304,46 @@ def _wire_affect(app: FastAPI, settings: Settings) -> None:
     app.state.memory.attach_affect(app.state.affect)
 
 
+def _wire_tools(
+    app: FastAPI,
+    settings: Settings,
+    provider: SearchProvider | None,
+    fetcher: SafeFetcher | None,
+) -> None:
+    """ツール(ネット検索・ページ取得)と、会話の中の検索の係(ADR 0119)。
+
+    provider / fetcher はテストで外から渡す(本物のネットに出ないように)。
+    """
+    store: Store = app.state.store
+    search_cfg = settings.data["search"]
+    app.state.search_settings = SearchSettings(store, search_cfg)
+    search_settings: SearchSettings = app.state.search_settings
+    app.state.search_provider_fixed = provider is not None
+    app.state.search_fetcher = fetcher or SafeFetcher(
+        timeout_sec=float(search_cfg["fetch_timeout_sec"]),
+        max_bytes=int(search_cfg["fetch_max_bytes"]),
+    )
+    app.state.tools = build_registry(
+        search_settings.provider_config(),
+        store,
+        # Tavily のキーは、Tavily を選んでいるときだけ OS の保存先から読む
+        tavily_key=search_settings.tavily_key() if search_settings.engine() == "tavily" else None,
+        provider=provider,
+        fetcher=app.state.search_fetcher,
+    )
+    tool = app.state.tools.get(SEARCH_SPEC.id)
+    assert isinstance(tool, WebSearchTool)
+    app.state.search_tool = tool  # エンジンの差し替え(api/http/search.py)に使う
+    app.state.research = ResearchService(
+        app.state.tools,
+        app.state.llm,
+        mode=search_settings.mode,
+        context_tokens=int(search_cfg["context_tokens"]),
+        carry_turns=int(search_cfg["carry_turns"]),
+    )
+    app.state.chat.attach_research(app.state.research)
+
+
 def _include_routers(app: FastAPI, token: str) -> None:
     guard = make_http_guard(token)
     app.include_router(system.router, prefix="/v1", dependencies=[Depends(guard)])
@@ -293,4 +353,5 @@ def _include_routers(app: FastAPI, token: str) -> None:
     app.include_router(memory.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(memory_window.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(affect.router, prefix="/v1", dependencies=[Depends(guard)])
+    app.include_router(search.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(stream.router, prefix="/v1")  # WSはハンドラ内でトークン検証

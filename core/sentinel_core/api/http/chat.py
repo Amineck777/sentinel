@@ -14,6 +14,7 @@ class ChatIn(BaseModel):
     content: str
     session_id: str | None = None
     character_id: str | None = None  # 指定時はこのターンから切替
+    search: bool = False  # 検索ボタン: このターンは必ずネット検索する(ADR 0119)
 
 
 class ChatOut(BaseModel):
@@ -27,6 +28,7 @@ async def post_chat(body: ChatIn, request: Request) -> ChatOut:
         content=body.content,
         session_id=body.session_id,
         character_id=body.character_id,
+        search=body.search,
     )
     return ChatOut(session_id=sid, message_id=mid)
 

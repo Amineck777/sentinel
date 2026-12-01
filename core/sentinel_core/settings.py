@@ -161,6 +161,9 @@ DEFAULTS: dict[str, Any] = {
         "carry_turns": 2,  # 次の何ターンまで、直前の検索結果を短くして持ち越すか
         "region": "jp-jp",  # 検索の地域(ddgs)
         "safesearch": "moderate",  # セーフサーチ(ddgs: on / moderate / off)
+        # ddgs が使う検索サイト(カンマ区切り)。
+        # wikipedia を入れると外れが先頭に来やすい(providers.py)
+        "ddgs_backend": "duckduckgo,brave,startpage,yahoo",
     },
     "app": {"language": "ja"},
 }

@@ -261,6 +261,36 @@ def test_ddgs_provider_maps_library_errors(monkeypatch: pytest.MonkeyPatch):
         asyncio.run(p.search("q", 3))
 
 
+def test_ddgs_provider_names_web_engines_not_wikipedia(monkeypatch: pytest.MonkeyPatch):
+    """ddgs の既定(auto)は wikipedia を先に引き、
+    「東京 天気」が「東京電機大学」になった(Windows 実機)。
+    ウェブ検索のサイトだけを名指しして渡していることを確かめる"""
+    import ddgs
+
+    seen: dict[str, Any] = {}
+
+    class FakeDDGS:
+        def __init__(self, **_: Any) -> None: ...
+
+        def __enter__(self) -> FakeDDGS:
+            return self
+
+        def __exit__(self, *_: Any) -> None: ...
+
+        def text(self, query: str, **kwargs: Any) -> list[dict[str, Any]]:
+            seen.update(kwargs)
+            return [{"title": "天気", "href": "https://example.com/w", "body": "晴れ"}]
+
+    monkeypatch.setattr(ddgs, "DDGS", FakeDDGS)
+    hits = asyncio.run(make_provider({}, None).search("東京 天気", 5))
+    assert [h.url for h in hits] == ["https://example.com/w"]
+    assert "wikipedia" not in seen["backend"] and "duckduckgo" in seen["backend"]
+    assert seen["region"] == "jp-jp"
+    # 設定で差し替えられる
+    asyncio.run(make_provider({"ddgs_backend": "brave"}, None).search("q", 5))
+    assert seen["backend"] == "brave"
+
+
 # --- 検索ツール・ページ取得ツール・登録と記録 ---
 
 

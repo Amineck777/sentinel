@@ -158,14 +158,27 @@ class Store:
         content: str,
         model: str | None = None,
         character_id: str | None = None,
+        sources: dict[str, Any] | None = None,
     ) -> str:
-        """発言を1件追記する。character_id は「どのキャラとの会話か」(汎用モードは None)。"""
+        """発言を1件追記する。character_id は「どのキャラとの会話か」(汎用モードは None)。
+
+        sources は検索の結果を使って答えた返答の出典(版19。agent/service.py が渡す)。
+        """
         mid = new_id()
         with closing(self._connect()) as c, c:
             c.execute(
-                "INSERT INTO messages(id,session_id,role,content,created_at,model,character_id) "
-                "VALUES(?,?,?,?,?,?,?)",
-                (mid, session_id, role, content, now_iso(), model, character_id),
+                "INSERT INTO messages(id,session_id,role,content,created_at,model,character_id,"
+                "sources) VALUES(?,?,?,?,?,?,?,?)",
+                (
+                    mid,
+                    session_id,
+                    role,
+                    content,
+                    now_iso(),
+                    model,
+                    character_id,
+                    json.dumps(sources, ensure_ascii=False) if sources is not None else None,
+                ),
             )
             c.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now_iso(), session_id))
         return mid
@@ -242,19 +255,21 @@ class Store:
         query_message_id: str | None = None,
         traces: Sequence[dict[str, Any]] = (),
         affect: dict[str, Any] | None = None,
+        search_ms: int | None = None,
     ) -> str:
         """返答1回分の観測を記録する(項目の意味は版4の turn_logs と版10の recall_traces)。
 
         traces は思い出した記憶ごとの「なぜ入れたか」(memory/recall.py の RecallResult.trace)。
         affect はそのターンの体と気持ちの要約(版15。emotion/engine/views.py の inner_state)。
+        search_ms はそのターンの検索にかかった時間(版19。検索しなければ None)。
         """
         lid = new_id()
         with closing(self._connect()) as c, c:
             c.execute(
                 "INSERT INTO turn_logs(id,session_id,message_id,character_id,model,persona_hash,"
                 "prompt_version,recalled_ids,started_at,first_token_ms,total_ms,"
-                "prompt_tokens_est,prompt_tokens,completion_tokens,error,query_message_id,affect) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "prompt_tokens_est,prompt_tokens,completion_tokens,error,query_message_id,affect,"
+                "search_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     lid,
                     session_id,
@@ -273,6 +288,7 @@ class Store:
                     error,
                     query_message_id,
                     json.dumps(affect, ensure_ascii=False) if affect is not None else None,
+                    search_ms,
                 ),
             )
             for pos, t in enumerate(traces):

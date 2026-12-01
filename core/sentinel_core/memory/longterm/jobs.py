@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from sentinel_core.db import new_id
@@ -28,16 +29,23 @@ class JobsMixin(StoreBase):
         return int(row[0] or 0)
 
     def pending_messages(self, session_id: str) -> list[PendingMessage]:
-        """そのセッションで、まだ記憶にしていない発言(古い順)。"""
+        """そのセッションで、まだ記憶にしていない発言(古い順)。
+
+        検索の結果を使って答えた返答(messages.sources あり。ADR 0119)は、中身の代わりに
+        「何を調べて伝えたか」だけにする。ネットの話をマスターの事実として覚えないため。
+        """
         mark = self.watermark(session_id)
         with self._tx() as c:
             rows = c.execute(
-                "SELECT rowid, id, role, content, created_at FROM messages "
+                "SELECT rowid, id, role, content, created_at, sources FROM messages "
                 "WHERE session_id=? AND rowid>? AND role IN ('user','assistant') "
                 "ORDER BY rowid",
                 (session_id, mark),
             ).fetchall()
-        return [PendingMessage(r[0], r[1], r[2], r[3], r[4]) for r in rows]
+        return [
+            PendingMessage(r[0], r[1], r[2], _searched_summary(r[5]) if r[5] else r[3], r[4])
+            for r in rows
+        ]
 
     def sessions_with_pending(self) -> list[tuple[str, str | None]]:
         """記憶にしていない発言が残っているセッション(session_id, character_id)。古い順。"""
@@ -140,3 +148,15 @@ class JobsMixin(StoreBase):
                 (limit,),
             ).fetchall()
         return [dict(r) for r in rows]
+
+
+def _searched_summary(sources_json: str) -> str:
+    """検索して答えた返答の、記憶づくり用の言い換え(中身のネットの話は渡さない)。"""
+    try:
+        data = json.loads(sources_json)
+    except (TypeError, ValueError):
+        data = {}
+    query = data.get("query") if isinstance(data, dict) else None
+    if query:
+        return f"(ネットで「{query}」を調べて、その結果をマスターに伝えた)"
+    return "(マスターが渡したページを読んで、その内容をマスターに伝えた)"
