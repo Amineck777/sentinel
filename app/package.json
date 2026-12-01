@@ -16,7 +16,6 @@
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans-jp": "^5.3.1",
-    "@fontsource/zen-maru-gothic": "^5.3.1",
     "@pixiv/three-vrm": "^3.5.5",
     "@tauri-apps/api": "^2.12.5",
     "@tauri-apps/plugin-dialog": "^2.8.4",
