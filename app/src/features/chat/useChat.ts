@@ -69,6 +69,10 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
           if (prev[i]?.role !== "assistant") return prev;
           return [...prev.slice(0, i), { ...prev[i], sources: set }];
         });
+      } else if (e.type === "touch_reply") {
+        // 触れ合いの一言の差し替え。会話のログには出さず、アバターの吹き出しだけ(声なら lipsync 側)
+        if (e.session_id && sessionRef.current && e.session_id !== sessionRef.current) return;
+        director.touchReply(e.line, e.face, e.spoke);
       } else if (e.type === "notice") {
         setSearching(null);
         // 生成の失敗(LLM に繋がらない等)では message_done が来ないので、考え中を解く

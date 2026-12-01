@@ -336,7 +336,7 @@ core\.venv\Scripts\python.exe scripts\bench_memory.py --facts 1000 3000
 - エヴァの声は VOICEVOX「暁記ミタマ」。**公開・配布する前に利用規約を確認し、クレジット「VOICEVOX:暁記ミタマ」を表示する**
 - VOICEVOX CORE は 0.17.0 で固定(`scripts/setup_voicevox_core.py`)。上げるときは学習ノート 08 の手順で確かめる
 
-## アバターに触れる(設計 v0.1・ADR 0120。PR1 = 押し方と部位の判定、PR2 = セリフと疑似感情)
+## アバターに触れる(設計 v0.1・ADR 0120。PR1 = 押し方と部位の判定、PR2 = セリフと疑似感情、PR3 = ときどき LLM の一言)
 
 設計: Claude Doc「アバターに触れる機能 設計 v0.1」。左クリックで「タッチ・撫で・窓の移動」を見分け、触れた部位ごとに反応を変える。
 2026-12-01 に悠斗が決定: **断る部位は無し**(どの部位も受け入れ、部位ごとに反応を変える)。
@@ -373,9 +373,15 @@ core\.venv\Scripts\python.exe scripts\bench_memory.py --facts 1000 3000
 | `stroke_oxytocin_half_life_min` | 60 | その半減期(分) | |
 | `oxytocin_daily_max` | 0.2 | 触れ合いから上げるオキシトシンの1日の合計の上限(撫でるほど機嫌が上がり続けないように) | 気持ちの窓の「ホルモン」でオキシトシンが張り付くなら下げる |
 | `relief_after_strokes` | 5 | その日この回数撫でられたら、照れより安心を起こす | |
+| `llm_probability` | 0.2 | セリフを出すとき、LLM に一言を作らせる割合。0 で使わない | 固定のセリフに飽きたら上げる。GPU が忙しく会話が遅くなるなら下げる |
+| `llm_cooldown_sec` | 120 | 前に LLM の一言を作ってから、次に作れるまでの秒数 | |
+| `llm_wait_sec` | 4 | LLM の一言を待つ最長の秒数。過ぎたら固定のセリフのまま(声も固定のほうを読む) | 間に合わないことが多いなら上げる(声がオンだと、その分だけ読み始めが遅れる) |
+| `llm_max_chars` | 40 | LLM の一言の長さの上限。長ければ文の切れ目で切る | |
 
 - 触れ合いで起きた気持ち・ホルモンは `source = "touch"`。記憶の窓の「気持ち」で見分けられ、取り消しもできる
 - 話している最中・返事を作っている最中に触れても、セリフは出さない(表情と動きだけ)。会話の履歴には残さない
+- LLM の一言への合図の文は `core/sentinel_core/touch/service.py` の `touch_cue`(押し方ごとの言い方は `_GESTURE_WORDS`)。人格の文・内面メモ・直近の会話を少し添えて `ChatService.quick_line` が作る。合図も答えも履歴には保存しない
+- 声がオンで LLM の一言を待つときは、確定してから読む(固定のセリフの文字はすぐ出る)
 
 ### 押し方のしきい値(`app/src/features/avatar/touchGesture.ts` の `GESTURE`)
 

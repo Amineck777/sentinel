@@ -312,6 +312,8 @@ def _wire_affect(app: FastAPI, settings: Settings) -> None:
         store.path,
         TouchConfig.from_dict(settings.data["touch"]),
         is_busy=app.state.chat.is_generating,
+        quick_line=lambda cue, timeout: app.state.chat.quick_line(cue, timeout=timeout),
+        hub=app.state.hub,
     )
 
 

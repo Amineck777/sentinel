@@ -31,7 +31,7 @@ from sentinel_core.db import Store, now_iso
 from sentinel_core.emotion.engine import AffectEngine
 from sentinel_core.emotion.ticker import MoodTicker
 from sentinel_core.events import EventHub
-from sentinel_core.expression import TurnExpression
+from sentinel_core.expression import Tag, TagFilter, TurnExpression
 from sentinel_core.llm.client import LLMClient, LLMUnavailableError
 from sentinel_core.memory.recall import Recaller, RecallResult
 from sentinel_core.memory.scheduler import MemoryScheduler
@@ -274,6 +274,53 @@ class ChatService:
         if self._memory:
             # 返答が終わった。ここから一定時間話さなければ「会話の区切り」として記憶を作る
             self._memory.on_turn_finished()
+
+    async def quick_line(
+        self, cue: str, *, timeout: float, history_tokens: int = 400
+    ) -> tuple[str, str] | None:
+        """会話の外の短い一言(触れ合いの「ときどき LLM の一言」。ADR 0120)。
+
+        人格の文と内面メモ(今の気持ち)、直近の会話を少しだけ添えて、合図 cue に一言で答えさせる。
+        合図も答えも会話の履歴には保存しない。返すのは (文, 感情の名前)。
+        timeout 秒で間に合わない・失敗した・汎用モードなら None(呼ぶ側は固定のセリフのままにする)。
+        """
+        pack = self._characters.active_pack()
+        if pack is None:
+            return None
+        persona = build_system(pack, self._characters.active_fragment())
+        system, _ = self._with_affect(persona, persona, pack)
+        messages: list[dict[str, str]] = []
+        if system is not None:
+            messages.append({"role": "system", "content": system})
+        # 直近の会話を少しだけ(話の流れに合う一言にするため。多いと遅くなる)
+        sid = self._store.resumable_session(self._characters.active_id, self._session_resume_hours)
+        if sid:
+            rows = self._store.recent_history_rows(sid, history_tokens)
+            messages += [{"role": m["role"], "content": m["content"]} for m in rows]
+        messages.append({"role": "user", "content": cue})
+
+        async def collect() -> tuple[str, str]:
+            tags = TagFilter()
+            text: list[str] = []
+            emotion = "neutral"
+            async for delta in self._llm.stream_chat(messages, model=pack.model):
+                for item in tags.feed(delta):
+                    if isinstance(item, Tag):
+                        if emotion == "neutral":
+                            emotion = str(item)  # 最初の感情タグを、その一言の表情にする
+                    else:
+                        text.append(item)
+            text.append(tags.flush())
+            return "".join(text).strip(), emotion
+
+        try:
+            got = await asyncio.wait_for(collect(), timeout)
+        except (
+            Exception
+        ) as e:  # 時間切れ・LLM に繋がらない など。固定のセリフで十分なので黙って諦める
+            log.info("触れ合いの一言を作れませんでした(%s)", type(e).__name__)
+            return None
+        return got if got[0] else None
 
     def active_model(self) -> str:
         """今のキャラで使うモデル名(Packの指定 > 設定の llm.chat_model)。"""
