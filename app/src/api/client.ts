@@ -56,6 +56,14 @@ export type StreamEvent =
       count: number;
     }
   | ({ type: "sources"; session_id: string; message_id: string } & SourceSet)
+  // 触れ合いの「ときどき LLM の一言」(ADR 0120)。固定のセリフのあとに、間に合えば差し替えとして届く
+  | {
+      type: "touch_reply";
+      session_id: string | null;
+      line: string;
+      face: CoreEmotion | null;
+      spoke: boolean;
+    }
   | { type: "approval_required"; approval_id: string; risk: string; summary: string }; // Phase 2予約
 
 const isTauri = () => "__TAURI_INTERNALS__" in window;

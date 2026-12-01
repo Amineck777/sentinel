@@ -92,5 +92,9 @@ touch:                                # アバターに触れる機能(docs/adr/
   stroke_oxytocin_half_life_min: 60   # その半減期(分)
   oxytocin_daily_max: 0.2             # 触れ合いから上げるオキシトシンの1日の合計の上限
   relief_after_strokes: 5             # その日この回数撫でられたら、照れより安心を起こす
+  llm_probability: 0.2                # セリフを出すときに LLM に一言を作らせる割合。0 で使わない
+  llm_cooldown_sec: 120               # 前に LLM の一言を作ってから、次に作れるまでの秒数
+  llm_wait_sec: 4                     # LLM の一言を待つ最長の秒数。過ぎたら固定のセリフのまま
+  llm_max_chars: 40                   # LLM の一言の長さの上限(文字)。長ければ文の切れ目で切る
 app:
   language: "ja"

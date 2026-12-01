@@ -4,7 +4,8 @@
   1. 連打の段階を数える(直近 60 秒のタッチの回数)
   2. Pack の touch.yaml から、段階・今の気持ち・部位 × 押し方でセリフを1つ選ぶ
   3. 疑似感情に気持ちを起こし、撫でならオキシトシンを少し上げる(1日の上限つき)
-  4. 声がオンなら読み上げる
+  4. ときどき(2割・2分に1回まで)LLM に一言を作らせ、間に合えば固定のセリフと差し替える(PR3)
+  5. 声がオンなら、確定したほうのセリフを読み上げる
 を行い、セリフと表情を返す。表情と小さな動きはアバター窓がすぐ出しているので、
 ここが返す表情は「連打・拗ね」のように、窓だけでは決められないときだけ。
 
@@ -13,12 +14,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import random
+import re
 import sqlite3
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -28,6 +31,7 @@ from typing import Any
 from sentinel_core.character.registry import CharacterRegistry
 from sentinel_core.emotion.engine import AffectEngine
 from sentinel_core.emotion.engine.base import to_iso
+from sentinel_core.events import EventHub
 from sentinel_core.touch.lines import DEFAULT_LINES, TouchLines
 from sentinel_core.tts.service import SpeechService
 
@@ -55,6 +59,11 @@ class TouchConfig:
     stroke_oxytocin_half_life_min: float = 60
     oxytocin_daily_max: float = 0.2
     relief_after_strokes: int = 5
+    # ときどき LLM の一言(PR3)
+    llm_probability: float = 0.2
+    llm_cooldown_sec: float = 120
+    llm_wait_sec: float = 4
+    llm_max_chars: int = 40
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> TouchConfig:
@@ -67,6 +76,10 @@ class TouchConfig:
             stroke_oxytocin_half_life_min=float(d["stroke_oxytocin_half_life_min"]),
             oxytocin_daily_max=float(d["oxytocin_daily_max"]),
             relief_after_strokes=int(d["relief_after_strokes"]),
+            llm_probability=float(d["llm_probability"]),
+            llm_cooldown_sec=float(d["llm_cooldown_sec"]),
+            llm_wait_sec=float(d["llm_wait_sec"]),
+            llm_max_chars=int(d["llm_max_chars"]),
         )
 
 
@@ -91,10 +104,18 @@ class TouchResult:
     face: str | None = None
     stage: str = NORMAL
     spoke: bool = False  # 声で読み上げたか(読み上げたなら、吹き出しは声と一緒に出る)
+    # LLM の一言を作っている(間に合えば WS の touch_reply で差し替えが届く)
+    llm_pending: bool = False
     feelings: list[str] = field(default_factory=list)  # 起こした気持ち(テスト・ログ用)
 
     def to_json(self) -> dict[str, Any]:
-        return {"line": self.line, "face": self.face, "stage": self.stage, "spoke": self.spoke}
+        return {
+            "line": self.line,
+            "face": self.face,
+            "stage": self.stage,
+            "spoke": self.spoke,
+            "llm_pending": self.llm_pending,
+        }
 
 
 # 部位の日本語(気持ちの理由に書く)
@@ -112,6 +133,51 @@ _PART_WORDS = {
     "body": "体",
 }
 
+# LLM への合図に使う、押し方ごとの言い方
+_GESTURE_WORDS = {
+    "tap": "{where}を指先で軽くつつきました",
+    "stroke": "{where}をやさしく撫でています",
+    "hold": "{where}にそっと手を置いています",
+}
+# 文の終わり(長すぎる一言をここで切る)
+_SENTENCE_END = re.compile(r"[。!?！？…]")
+
+# LLM に一言を作らせる関数: (合図, 待つ秒数) → (文, 感情) か None(ChatService.quick_line)
+QuickLine = Callable[[str, float], Awaitable[tuple[str, str] | None]]
+
+
+def touch_cue(t: Touch, stage: str, max_chars: int) -> str:
+    """LLM に渡す合図(会話の履歴には保存しない。起動時の挨拶と同じ仕組み)。"""
+    action = _GESTURE_WORDS.get(t.gesture, _GESTURE_WORDS["tap"]).format(
+        where=_PART_WORDS.get(t.part, "体")
+    )
+    extra = ""
+    if t.woke:
+        extra = "あなたはうたた寝をしていて、今その手で起こされました。"
+    elif stage == TICKLISH:
+        extra = "さっきから何度もつついてきます。"
+    return (
+        f"(マスターが、あなたの{action}。{extra}"
+        f"今の気持ちのまま、{max_chars}文字くらいの一言だけで反応してください。"
+        "説明や括弧書きはせず、セリフだけを返してください。"
+        "この括弧の文そのものには触れないでください)"
+    )
+
+
+def trim_line(text: str, max_chars: int) -> str:
+    """LLM の一言を吹き出しに収まる長さにする。
+
+    1行目だけ使い、かぎ括弧を外し、長ければ文の切れ目(無ければ途中)で切る。
+    """
+    line = text.strip().splitlines()[0].strip() if text.strip() else ""
+    line = line.strip("「」『』\"' ")
+    if len(line) <= max_chars:
+        return line
+    ends = [m.end() for m in _SENTENCE_END.finditer(line) if m.end() <= max_chars]
+    if ends:
+        return line[: ends[-1]]
+    return line[: max_chars - 1] + "…"
+
 
 class TouchService:
     def __init__(
@@ -123,10 +189,15 @@ class TouchService:
         config: TouchConfig,
         *,
         is_busy: Callable[[], bool] = lambda: False,
+        quick_line: QuickLine | None = None,
+        hub: EventHub | None = None,
+        llm_enabled: Callable[[], bool] = lambda: True,
         clock: Callable[[], float] = time.monotonic,
         rng: random.Random | None = None,
     ) -> None:
-        """is_busy: 返事を生成中か(生成中はセリフを出さない)。clock は秒(テストで進める)。"""
+        """is_busy: 返事を生成中か(生成中はセリフを出さない)。clock は秒(テストで進める)。
+        quick_line・hub: ときどき LLM の一言を作って画面へ届ける(無ければ固定のセリフだけ)。
+        llm_enabled: LLM の一言を使うか(歯車の設定。PR4)"""
         self._characters = characters
         self._affect = affect
         self._speech = speech
@@ -143,6 +214,11 @@ class TouchService:
         self._last_intimate: dict[str, float] = {}
         # 今日撫でられた回数(安心に移るため)。日付が変わったら数え直す
         self._strokes_today: dict[str, tuple[str, int]] = {}
+        self._quick_line = quick_line
+        self._hub = hub
+        self._llm_enabled = llm_enabled
+        self._last_llm: dict[str, float] = {}
+        self._tasks: set[asyncio.Task[None]] = set()
 
     def handle(self, t: Touch, session_id: str | None = None) -> TouchResult:
         cid = self._characters.active_id
@@ -164,16 +240,71 @@ class TouchService:
         # 2) 疑似感情
         result.feelings = self._feel(cid, t, stage, now)
 
-        # 3) 声
-        if result.line and self._speech:
-            utter = self._speech.begin(session_id or "touch")
-            if utter:
-                utter.say(result.line, result.face or "neutral")
-                utter.finish()
-                result.spoke = True
+        # 3) ときどき LLM の一言。固定のセリフはすぐ返し、間に合えば後から差し替える
+        if result.line and self._want_llm(cid, now):
+            self._last_llm[cid] = now
+            result.llm_pending = True
+            self._spawn(self._llm_line(t, stage, result.line, result.face, session_id))
+
+        # 4) 声(LLM の一言を待つときは、確定してから読む)
+        if result.line and not result.llm_pending:
+            result.spoke = self._say(result.line, result.face, session_id)
         if result.line:
             self._last_line[cid] = result.line
         return result
+
+    # --- ときどき LLM の一言(PR3) ---
+
+    def _want_llm(self, cid: str, now: float) -> bool:
+        if self._quick_line is None or self._hub is None or not self._llm_enabled():
+            return False
+        if now - self._last_llm.get(cid, -1e9) < self._cfg.llm_cooldown_sec:
+            return False
+        return self._rng.random() < self._cfg.llm_probability
+
+    def _spawn(self, coro: Coroutine[Any, Any, None]) -> None:
+        task = asyncio.get_running_loop().create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _llm_line(
+        self, t: Touch, stage: str, fixed: str, face: str | None, session_id: str | None
+    ) -> None:
+        """LLM の一言を待ち、間に合えば画面へ差し替えを送る。どちらにしても確定したほうを読む。"""
+        assert self._quick_line is not None and self._hub is not None
+        cue = touch_cue(t, stage, self._cfg.llm_max_chars)
+        got = await self._quick_line(cue, self._cfg.llm_wait_sec)
+        line = trim_line(got[0], self._cfg.llm_max_chars) if got else ""
+        if not line or self._is_busy():
+            # 間に合わなかった・空だった・その間に会話が始まった: 固定のセリフのまま
+            if not self._is_busy():
+                self._say(fixed, face, session_id)
+            return
+        assert got is not None
+        cid = self._characters.active_id
+        if cid:
+            self._last_line[cid] = line
+        spoke = self._say(line, got[1], session_id)
+        await self._hub.publish(
+            {
+                "type": "touch_reply",
+                "session_id": session_id,
+                "line": line,
+                "face": got[1] if got[1] != "neutral" else None,
+                "spoke": spoke,
+            }
+        )
+
+    def _say(self, line: str, face: str | None, session_id: str | None) -> bool:
+        """声がオンなら読み上げる。読み上げたら True。"""
+        if not self._speech:
+            return False
+        utter = self._speech.begin(session_id or "touch")
+        if not utter:
+            return False
+        utter.say(line, face or "neutral")
+        utter.finish()
+        return True
 
     # --- 連打 ---
 

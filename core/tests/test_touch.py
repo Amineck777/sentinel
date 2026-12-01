@@ -60,6 +60,8 @@ def _write_pack(root: Path, touch_yaml: str | None = TOUCH_YAML) -> Path:
 
 
 def _client(tmp_path: Path, active: str = "eva", extra: str = "") -> TestClient:
+    # LLM の一言はくじ引きなので、ここでは使わない(下の専用のテストで確かめる)
+    extra = extra or "touch:\n  llm_probability: 0\n"
     (tmp_path / "config.yaml").write_text(
         f"character:\n  active: {active}\n{extra}", encoding="utf-8"
     )
@@ -159,7 +161,13 @@ def test_generic_mode_has_no_line(tmp_path: Path):
     _write_pack(tmp_path)
     with _client(tmp_path, active="none") as c:
         r = _touch(c, "head")
-    assert r == {"line": None, "face": None, "stage": "normal", "spoke": False}
+    assert r == {
+        "line": None,
+        "face": None,
+        "stage": "normal",
+        "spoke": False,
+        "llm_pending": False,
+    }
 
 
 def test_bad_part_is_rejected(tmp_path: Path):
@@ -194,7 +202,7 @@ def _touch_oxytocin(db: Path) -> list[float]:
 def test_stroke_makes_shy_and_raises_oxytocin_up_to_daily_cap(tmp_path: Path):
     _write_pack(tmp_path)
     # 上限を 1 回分ちょっとにして、2 回目で頭打ちになるのを確かめる
-    extra = "touch:\n  stroke_oxytocin: 0.05\n  oxytocin_daily_max: 0.07\n"
+    extra = "touch:\n  stroke_oxytocin: 0.05\n  oxytocin_daily_max: 0.07\n  llm_probability: 0\n"
     with _client(tmp_path, extra=extra) as c:
         _touch(c, "head", "stroke", strokes=3)
         assert "shy" in _feelings(c)
@@ -215,3 +223,128 @@ def test_intimate_part_is_accepted_with_surprise_and_shy(tmp_path: Path):
         kinds = _feelings(c)
     assert "surprise" in kinds and "shy" in kinds
     assert "irritation" not in kinds
+
+
+# --- ときどき LLM の一言(PR3) ---
+
+
+class FakeHub:
+    def __init__(self) -> None:
+        self.events: list[dict] = []
+
+    async def publish(self, event: dict) -> None:
+        self.events.append(event)
+
+
+def _service(tmp_path: Path, quick_line, hub: FakeHub, **cfg: float):
+    """Pack を読んだ登録簿と、LLM の一言を必ず作る(くじが必ず当たる)触れ合いの係。"""
+    from sentinel_core.character.registry import CharacterRegistry
+    from sentinel_core.touch.service import TouchConfig, TouchService
+
+    _write_pack(tmp_path)
+    reg = CharacterRegistry(tmp_path / "characters")
+    reg.activate("eva", remember=False)
+    clock = [0.0]
+    svc = TouchService(
+        reg,
+        None,
+        None,
+        tmp_path / "unused.db",
+        TouchConfig(llm_probability=1.0, **cfg),
+        quick_line=quick_line,
+        hub=hub,
+        clock=lambda: clock[0],
+    )
+    return svc, clock
+
+
+def test_llm_line_replaces_fixed_line_when_in_time(tmp_path: Path):
+    import asyncio
+
+    from sentinel_core.touch.service import Touch
+
+    hub = FakeHub()
+    cues: list[str] = []
+
+    async def quick(cue: str, timeout: float):
+        cues.append(cue)
+        return "「……マスター、撫でていただけるのですね。とても落ち着きます。」", "joy"
+
+    async def run() -> dict:
+        svc, _ = _service(tmp_path, quick, hub, llm_max_chars=20)
+        r = svc.handle(Touch("head", "stroke", strokes=3)).to_json()
+        await asyncio.sleep(0.05)  # 作らせた一言が届くのを待つ
+        return r
+
+    r = asyncio.run(run())
+    assert r["line"] == "……マスター。少しだけ、このままでも"  # まず固定のセリフ
+    assert r["llm_pending"] is True
+    assert "頭をやさしく撫でています" in cues[0]
+    assert hub.events == [
+        {
+            "type": "touch_reply",
+            "session_id": None,
+            # かぎ括弧を外し、20 文字を超えるので文の切れ目で切る
+            "line": "……マスター、撫でていただけるのですね。",
+            "face": "joy",
+            "spoke": False,
+        }
+    ]
+
+
+def test_llm_line_has_cooldown_and_failure_keeps_fixed_line(tmp_path: Path):
+    import asyncio
+
+    from sentinel_core.touch.service import Touch
+
+    hub = FakeHub()
+    calls = 0
+
+    async def quick(cue: str, timeout: float):
+        nonlocal calls
+        calls += 1
+        return None  # 間に合わなかった
+
+    async def run() -> list[dict]:
+        svc, clock = _service(tmp_path, quick, hub)
+        out = [svc.handle(Touch("head", "tap")).to_json()]
+        clock[0] = 30  # 2 分たっていない: 作らせない
+        out.append(svc.handle(Touch("hand", "tap")).to_json())
+        clock[0] = 200
+        out.append(svc.handle(Touch("hand", "tap")).to_json())
+        await asyncio.sleep(0.05)
+        return out
+
+    out = asyncio.run(run())
+    assert [o["llm_pending"] for o in out] == [True, False, True]
+    assert calls == 2
+    assert hub.events == []  # 失敗したら差し替えは送らない(固定のセリフのまま)
+
+
+def test_trim_line():
+    from sentinel_core.touch.service import trim_line
+
+    assert trim_line("はい\n(説明)", 40) == "はい"
+    assert trim_line("あ" * 50, 10) == "あ" * 9 + "…"
+
+
+class TaggedLLM(QuietLLM):
+    async def stream_chat(self, messages, *, model=None) -> AsyncIterator[str]:
+        self.calls += 1
+        self.last = messages
+        yield "[joy]はい、"
+        yield "マスター。"
+
+
+def test_quick_line_strips_tags_and_saves_nothing(tmp_path: Path):
+    _write_pack(tmp_path)
+    (tmp_path / "config.yaml").write_text("character:\n  active: eva\n", encoding="utf-8")
+    llm = TaggedLLM()
+    app = create_app(settings=Settings.load(data_dir=tmp_path), token=TOKEN, dev=True, llm=llm)
+    with TestClient(app) as c:
+        got = c.portal.call(lambda: app.state.chat.quick_line("(合図)", timeout=2))
+        sessions = c.get("/v1/sessions", headers=H).json()["sessions"]
+    assert got == ("はい、マスター。", "joy")
+    assert llm.last[-1] == {"role": "user", "content": "(合図)"}
+    assert llm.last[0]["role"] == "system"  # 人格の文を付ける
+    assert sessions == []  # 会話の履歴には何も残らない
