@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import "./settings.css";
 import type { Health } from "../chat/types";
+import { SearchSection } from "../search/SearchSection";
 import { VoiceSection } from "../voice/VoiceSection";
 import type { Voice } from "../voice/useVoice";
 import { AffectResetSection } from "./AffectResetSection";
@@ -181,6 +182,8 @@ export function SettingsPanel(props: {
         </section>
 
         <VoiceSection voice={voice} characterName={characterName} />
+
+        <SearchSection />
 
         <AffectResetSection characterName={characterName} />
 

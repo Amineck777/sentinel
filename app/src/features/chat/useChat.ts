@@ -2,14 +2,16 @@ import { useEffect, useRef, useState } from "react";
 import { api, CoreInfo, openStream, StreamEvent } from "../../api/client";
 import type { AvatarDirector } from "../avatar/avatarDirector";
 import type { VoicePlayer } from "../voice/voicePlayer";
-import { Msg } from "./types";
+import { Msg, Searching } from "./types";
 
 /**
- * 会話状態: WSイベント(token / message_done / notice)の購読と送信。
+ * 会話状態: WSイベント(token / message_done / notice / 検索の知らせ)の購読と送信。
  * 他セッション由来のイベントは session_id で除外する。
  */
 export function useChat(core: CoreInfo | null, player: VoicePlayer, director: AvatarDirector) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
+  // ネット検索の最中か(ADR 0119)。null なら検索していない
+  const [searching, setSearching] = useState<Searching | null>(null);
   const sessionRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -42,7 +44,32 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
       } else if (e.type === "emotion") {
         if (sessionRef.current && e.session_id !== sessionRef.current) return;
         director.emotion(e.emotion);
+      } else if (e.type === "tool_started") {
+        if (sessionRef.current && e.session_id !== sessionRef.current) return;
+        // 検索を始めた。決まった一言をアバターの吹き出しへ(声がオンならコアが読み上げる)
+        setSearching({ query: e.query, url: e.url });
+        director.searching(e.say);
+      } else if (e.type === "tool_finished") {
+        if (sessionRef.current && e.session_id !== sessionRef.current) return;
+        setSearching(null);
+        if (e.status === "error") {
+          // 失敗の理由は小さなお知らせで。エヴァ自身も返答で「調べられなかった」と言う
+          setMsgs((prev) => [
+            ...prev,
+            { role: "system", text: `検索できませんでした: ${e.error ?? "理由不明"}` },
+          ]);
+        }
+      } else if (e.type === "sources") {
+        if (sessionRef.current && e.session_id !== sessionRef.current) return;
+        // 出典は返答の文字が流れ終わったあと・message_done の前に届く。いま流している返答に付ける
+        const set = { query: e.query, tool_id: e.tool_id, sources: e.sources };
+        setMsgs((prev) => {
+          const i = prev.length - 1;
+          if (prev[i]?.role !== "assistant") return prev;
+          return [...prev.slice(0, i), { ...prev[i], sources: set }];
+        });
       } else if (e.type === "notice") {
+        setSearching(null);
         // 生成の失敗(LLM に繋がらない等)では message_done が来ないので、考え中を解く
         if (e.level !== "info") director.cancelWaiting();
         // info はただのお知らせ(小さく中央に)。⚠ は注意が要るもの(warn/error)だけに付ける
@@ -55,7 +82,8 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
     });
   }, [core, player, director]);
 
-  const send = async (content: string) => {
+  /** 送信する。search なら、このターンは必ずネット検索する(入力欄の検索ボタン) */
+  const send = async (content: string, search = false) => {
     if (!core) return;
     player.stop(); // 話している途中でも、こちらが話しかけたら黙る
     director.startTurn(true);
@@ -63,7 +91,7 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
     try {
       const r = await api<{ session_id: string }>(core, "/chat", {
         method: "POST",
-        body: JSON.stringify({ content, session_id: sessionRef.current }),
+        body: JSON.stringify({ content, session_id: sessionRef.current, search }),
       });
       sessionRef.current = r.session_id;
     } catch (e) {
@@ -89,5 +117,5 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
     sessionRef.current = null;
   };
 
-  return { msgs, send, greet, resetSession } as const;
+  return { msgs, searching, send, greet, resetSession } as const;
 }

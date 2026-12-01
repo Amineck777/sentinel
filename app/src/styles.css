@@ -48,6 +48,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap; /* 「CORE LINK」などを2行に割らない */
 }
 .dot {
   width: 7px;
@@ -243,4 +244,82 @@ body {
 .rail__memory:focus-visible {
   color: var(--text);
   border-color: var(--text-dim);
+}
+
+/* --- ネット検索(ADR 0119) --- */
+/* 入力欄の検索ボタン: ふだんは控えめな枠、押すと青緑の枠(次の送信で検索する印) */
+.composer .composer__search {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  border: 1px solid var(--line);
+  padding: 0 12px;
+}
+.composer .composer__search--on {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+/* 検索中の一行(何を外へ問い合わせているか) */
+.sysnote--search {
+  color: var(--accent);
+}
+/* 返答の下の出典。本文より小さく、区切り線の下に並べる */
+.sources {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  white-space: normal;
+}
+.sources__query {
+  margin: 0 0 4px;
+  color: var(--text-dim);
+}
+.sources__hint {
+  margin-left: 6px;
+  opacity: 0.8;
+}
+.sources__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.sources__link {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 2px 4px;
+  border: none;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sources__link:hover,
+.sources__link:focus-visible {
+  background: var(--surface-2);
+  outline: none;
+}
+.sources__n {
+  color: var(--accent);
+  font-family: var(--font-mono);
+}
+.sources__title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sources__domain {
+  color: var(--text-dim);
+  white-space: nowrap;
 }

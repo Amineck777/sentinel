@@ -15,10 +15,12 @@ export function StatusRail(props: {
   onOpenMemory: () => void;
   voice: VoiceStatus | null;
   onToggleVoice: () => void;
+  /** ネット検索の最中か(ADR 0119)。最中は LLM の欄に SEARCHING を出す */
+  searching?: boolean;
 }) {
   const { coreState, health, characters, active, onSwitchCharacter, onOpenSettings } = props;
   const { onOpenMemory } = props;
-  const { voice, onToggleVoice } = props;
+  const { voice, onToggleVoice, searching } = props;
   // 声: オフ=灰、オンで VOICEVOX(同梱 CORE かアプリ)が使える=水色、オンなのに使えない=黄
   const voiceState = !voice?.enabled ? "connecting" : voice.available ? "linked" : "offline";
   return (
@@ -27,8 +29,10 @@ export function StatusRail(props: {
       <span className={`link link--${coreState}`}>
         <i className="dot" /> CORE {coreState === "linked" ? "LINK" : coreState.toUpperCase()}
       </span>
+      {/* ネット検索の最中は READY の代わりに SEARCHING(帯の幅を増やさないよう、同じ場所に出す) */}
       <span className={`link link--${health?.llm_reachable ? "linked" : "offline"}`}>
-        <i className="dot" /> LLM {health?.llm_reachable ? "READY" : "OFFLINE"}
+        <i className="dot" /> LLM{" "}
+        {searching ? "SEARCHING" : health?.llm_reachable ? "READY" : "OFFLINE"}
       </span>
       {voice && (
         <button

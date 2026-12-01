@@ -209,3 +209,20 @@
   color: var(--danger);
   border-color: var(--danger-line);
 }
+
+/* --- 調べもの(ネット検索 ADR 0119): 検索のしかたの選択肢。下に小さく説明を添える --- */
+.settings__choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 0;
+  cursor: pointer;
+}
+.settings__choice input {
+  margin-top: 3px;
+}
+.settings__choice small {
+  display: block;
+  font-size: 12px;
+  color: var(--text-dim);
+}
