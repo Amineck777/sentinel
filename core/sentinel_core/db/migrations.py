@@ -454,6 +454,32 @@ ALTER TABLE facts ADD COLUMN subject TEXT NOT NULL DEFAULT 'master';
 ALTER TABLE affect_state ADD COLUMN drift_at TEXT
 """
 
+# 版18: ツールの実行の記録(仕様 §6 の tool_calls。ADR 0119 のネット検索で作った)
+# - arguments: ツールに渡した引数(JSON。検索語・URL など、外へ出たもの)
+# - result: 結果の短い要約(JSON。URL とタイトル・使った抜粋など。ページ本文の全文は残さない)
+# - risk: read / write / destructive / external_send(tools/base.py の Risk)
+# - status: ok / error / blocked(承認が要るので実行しなかった)
+# - tainted: 実行した時点で、そのターンに外部の文が入っていたか(1 = 入っていた)
+# 承認ゲートの段階で approvals 表(仕様 §6)をこの id につなぐ
+_V18 = """
+CREATE TABLE IF NOT EXISTS tool_calls (
+  id TEXT PRIMARY KEY,
+  session_id TEXT,
+  message_id TEXT,
+  tool_id TEXT NOT NULL,
+  arguments TEXT NOT NULL DEFAULT '{}',
+  result TEXT NOT NULL DEFAULT '{}',
+  risk TEXT NOT NULL,
+  status TEXT NOT NULL,
+  error TEXT,
+  tainted INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT NOT NULL,
+  duration_ms INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_tool_calls_message ON tool_calls(message_id);
+CREATE INDEX IF NOT EXISTS idx_tool_calls_session ON tool_calls(session_id, started_at)
+"""
+
 MIGRATIONS: list[str] = [
     _V1,
     _V2,
@@ -472,6 +498,7 @@ MIGRATIONS: list[str] = [
     _V15,
     _V16,
     _V17,
+    _V18,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 

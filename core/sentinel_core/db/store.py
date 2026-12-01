@@ -294,6 +294,67 @@ class Store:
                 )
         return lid
 
+    def add_tool_call(
+        self,
+        *,
+        session_id: str | None,
+        message_id: str | None,
+        tool_id: str,
+        arguments: dict[str, Any],
+        result: dict[str, Any],
+        risk: str,
+        status: str,
+        error: str | None,
+        tainted: bool,
+        started_at: str,
+        duration_ms: int,
+    ) -> str:
+        """ツールの実行1回を記録する(版18の tool_calls。tools/registry.py が呼ぶ)。"""
+        cid = new_id()
+        with closing(self._connect()) as c, c:
+            c.execute(
+                "INSERT INTO tool_calls(id,session_id,message_id,tool_id,arguments,result,risk,"
+                "status,error,tainted,started_at,duration_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    cid,
+                    session_id,
+                    message_id,
+                    tool_id,
+                    json.dumps(arguments, ensure_ascii=False),
+                    json.dumps(result, ensure_ascii=False),
+                    risk,
+                    status,
+                    error,
+                    1 if tainted else 0,
+                    started_at,
+                    duration_ms,
+                ),
+            )
+        return cid
+
+    def tool_calls(
+        self, *, session_id: str | None = None, message_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """ツールの実行の記録(古い順)。セッションか発言で絞る。引数と結果は JSON を読んで返す。"""
+        where, params = [], []
+        if session_id is not None:
+            where.append("session_id=?")
+            params.append(session_id)
+        if message_id is not None:
+            where.append("message_id=?")
+            params.append(message_id)
+        sql = "SELECT * FROM tool_calls"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY started_at, rowid"
+        with closing(self._connect()) as c:
+            rows = [dict(r) for r in c.execute(sql, params).fetchall()]
+        for r in rows:
+            r["arguments"] = json.loads(r["arguments"] or "{}")
+            r["result"] = json.loads(r["result"] or "{}")
+            r["tainted"] = bool(r["tainted"])
+        return rows
+
     def turn_logs(self, session_id: str) -> list[dict[str, Any]]:
         """セッションの観測ログ(古い順)。評価や確認用。"""
         with closing(self._connect()) as c:
