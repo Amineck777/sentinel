@@ -53,6 +53,11 @@ class SearchProvider(Protocol):
 # そのためウェブ検索のサイトだけを名指しする。duckduckgo と yahoo は中身が同じ Bing なので、
 # 片方が当たればもう片方は ddgs が飛ばす(止まったときの控え)
 DEFAULT_DDGS_BACKEND = "duckduckgo,brave,startpage,yahoo"
+# 上の全部が「見つからない」と返したときに、もう1回だけ使う検索サイト。
+# 続けて検索すると、検索サイトが一時的に空の結果を返すことがある(2026-12-01 Windows 実機で
+# 「グラコロとは」も見つからなかった)。auto は wikipedia などの百科事典も含むので外れも混ざるが、
+# 何も無いよりはよい
+DEFAULT_DDGS_FALLBACK = "auto"
 
 
 class DdgsProvider:
@@ -67,32 +72,49 @@ class DdgsProvider:
         safesearch: str = "moderate",
         timeout_sec: float = 8,
         backend: str = DEFAULT_DDGS_BACKEND,
+        fallback_backend: str = DEFAULT_DDGS_FALLBACK,
     ) -> None:
         self._region = region
         self._safesearch = safesearch
         self._timeout = timeout_sec
         self._backend = backend
+        self._fallback = fallback_backend
 
     def _search_sync(self, query: str, max_results: int) -> list[dict[str, Any]]:
         # 読み込みは使うときだけ(起動を遅くしない・入っていなくてもコアは動く)
         from ddgs import DDGS
 
         with DDGS(timeout=int(self._timeout)) as ddgs:
-            return list(
-                ddgs.text(
-                    query,
-                    region=self._region,
-                    safesearch=self._safesearch,
-                    max_results=max_results,
-                    backend=self._backend,
+
+            def text(backend: str) -> list[dict[str, Any]]:
+                return list(
+                    ddgs.text(
+                        query,
+                        region=self._region,
+                        safesearch=self._safesearch,
+                        max_results=max_results,
+                        backend=backend,
+                    )
                 )
-            )
+
+            try:
+                return text(self._backend)
+            except Exception as e:
+                # 「見つからない」ときだけ、別の検索サイトでもう1回。
+                # 時間切れなどはそのまま失敗にする
+                if "no results" not in str(e).lower() or not self._fallback:
+                    raise
+                if self._fallback == self._backend:
+                    raise
+                log.info("ddgs: %s で見つからず、%s でやり直す", self._backend, self._fallback)
+                return text(self._fallback)
 
     async def search(self, query: str, max_results: int) -> list[SearchHit]:
         try:
             rows = await asyncio.wait_for(
                 asyncio.to_thread(self._search_sync, query, max_results),
-                timeout=self._timeout + 2,  # ライブラリ側の打ち切りより少しだけ長く待つ
+                # ライブラリ側の打ち切りより少しだけ長く待つ(やり直しの1回ぶんも含める)
+                timeout=self._timeout * 2 + 2,
             )
         except TimeoutError as e:
             raise SearchError("検索が時間内に終わりませんでした") from e
@@ -198,4 +220,5 @@ def make_provider(search_cfg: dict[str, Any], tavily_key: str | None = None) -> 
         safesearch=str(search_cfg.get("safesearch") or "moderate"),
         timeout_sec=timeout,
         backend=str(search_cfg.get("ddgs_backend") or DEFAULT_DDGS_BACKEND),
+        fallback_backend=str(search_cfg.get("ddgs_fallback_backend", DEFAULT_DDGS_FALLBACK) or ""),
     )

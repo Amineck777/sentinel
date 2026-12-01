@@ -164,6 +164,8 @@ DEFAULTS: dict[str, Any] = {
         # ddgs が使う検索サイト(カンマ区切り)。
         # wikipedia を入れると外れが先頭に来やすい(providers.py)
         "ddgs_backend": "duckduckgo,brave,startpage,yahoo",
+        # 上で見つからなかったとき、もう1回だけ使う検索サイト。空文字ならやり直さない
+        "ddgs_fallback_backend": "auto",
     },
     "app": {"language": "ja"},
 }

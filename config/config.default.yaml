@@ -82,5 +82,6 @@ search:                               # ネット検索(docs/adr/0119)。mode �
   region: "jp-jp"                     # 検索の地域(ddgs)
   safesearch: "moderate"              # セーフサーチ(ddgs: on / moderate / off)
   ddgs_backend: "duckduckgo,brave,startpage,yahoo"  # ddgs が使う検索サイト。wikipedia は外れが先頭に来やすいので外す
+  ddgs_fallback_backend: "auto"      # 上で見つからなかったとき、もう1回だけ使う検索サイト("" ならやり直さない)
 app:
   language: "ja"
