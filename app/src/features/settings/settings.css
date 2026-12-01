@@ -226,3 +226,32 @@
   font-size: 12px;
   color: var(--text-dim);
 }
+
+/* 歯車の「調べもの」の今月の検索の回数(Tavily の無料枠 月 1,000 回を見るため) */
+.search-usage__line {
+  font-size: 13px;
+  line-height: 1.6;
+}
+.search-usage__line--warn {
+  color: var(--warn);
+}
+.search-usage__line--over {
+  color: var(--danger);
+}
+.search-usage__bar {
+  height: 6px;
+  margin: 4px 0 6px;
+  border-radius: 3px;
+  background: var(--bg-deep);
+  overflow: hidden;
+}
+.search-usage__bar > div {
+  height: 100%;
+  background: var(--accent);
+}
+.search-usage__bar--warn > div {
+  background: var(--warn);
+}
+.search-usage__bar--over > div {
+  background: var(--danger);
+}

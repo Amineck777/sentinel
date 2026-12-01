@@ -395,6 +395,55 @@ def test_search_settings_api_and_key_storage(tmp_path: Path):
         assert all(t["risk"] == "read" and t["network"] for t in tools)
 
 
+def test_search_usage_counts_this_month_and_asks_tavily(tmp_path: Path):
+    """歯車の「調べもの」に出す今月の回数(Tavily の無料枠 月 1,000 回を超えないように)。"""
+    llm = RecordingLLM()
+    app, _ = _app(tmp_path, llm)
+    saved: dict[str, str | None] = {}
+    app.state.search_settings._get_key = saved.get
+    app.state.search_settings._set_key = saved.__setitem__
+    asked: list[str] = []
+
+    def tavily(req: httpx.Request) -> httpx.Response:
+        asked.append(req.headers["authorization"])
+        if req.headers["authorization"] == "Bearer tvly-bad":
+            return httpx.Response(401)
+        return httpx.Response(
+            200,
+            json={
+                "key": {"usage": 150, "limit": None, "search_usage": 150},
+                "account": {"current_plan": "Researcher", "plan_usage": 152, "plan_limit": 1000},
+            },
+        )
+
+    app.state.tavily_transport = httpx.MockTransport(tavily)
+    with TestClient(app) as c:
+        _turn(c, "東京の天気を調べて")
+        u = c.get("/v1/search/usage", headers=H).json()
+        assert u["local"] == {"fake": {"ok": 1}}  # このパソコンの記録(エンジンごと)
+        assert u["tavily"] is None and u["tavily_error"] is None and asked == []  # キーが無い
+        assert len(u["month"]) == 7
+
+        saved["tavily_api_key"] = "tvly-good"
+        u = c.get("/v1/search/usage", headers=H).json()
+        assert u["tavily"] == {
+            "used": 152,
+            "limit": 1000,
+            "plan": "Researcher",
+            "key_used": 150,
+            "key_limit": None,
+        }
+        c.get("/v1/search/usage", headers=H)  # 60 秒以内は聞き直さない
+        assert len(asked) == 1
+        c.get("/v1/search/usage?refresh=true", headers=H)  # 「更新」ボタン
+        assert len(asked) == 2
+
+        c.patch("/v1/search", headers=H, json={"tavily_key": "tvly-bad"})
+        u = c.get("/v1/search/usage", headers=H).json()  # キーが変わったら聞き直す
+        assert u["tavily"] is None and "キー" in u["tavily_error"]
+        assert "tvly" not in json.dumps(u)  # キーそのものは返さない
+
+
 def test_secret_store_without_backend_reports_error(monkeypatch: pytest.MonkeyPatch):
     import keyring
     from keyring.backends.fail import Keyring as FailKeyring

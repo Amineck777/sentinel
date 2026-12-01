@@ -290,6 +290,7 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8765/v1/affect" -Headers $h | ConvertTo
 
 - **ddgs は非公式の検索。** 時々止まる・遅くなる・形が変わることがある。失敗はエヴァが「うまくいきませんでした」と伝え、`tool_calls` 表に `error` で残る。続くようなら `pip install -U ddgs`(配布ビルドも作り直す)か、Tavily に切り替える
 - 失敗や遅さを見るとき:`Invoke-RestMethod http://127.0.0.1:8765/v1/search -Headers $h` で今のモードとエンジン、`/v1/tools` で道具の一覧。かかった時間は `turn_logs.search_ms`、1件ずつの記録は `tool_calls` 表
+- **Tavily の回数(月 1,000 回の無料枠。2026-12-01 に Tavily を使うと決めた)**: 歯車の「調べもの」の「今月の検索の回数」で見る。Tavily の数え(`/usage` API。請求期間ごと)が正で、8 割で黄色・上限で赤になる。このパソコンの記録(`tool_calls` を今月 1 日から数えたもの)も並べて出す。API は `Invoke-RestMethod http://127.0.0.1:8765/v1/search/usage -Headers $h`。「おまかせ」モードは回数が読みにくいので、使うなら回数を見ながら
 - Tavily のキーは Windows の資格情報マネージャー(サービス名 `sentinel`、名前 `tavily_api_key`)にある。`config.yaml` には書かない。消すときは歯車の「キーを消す」
 - 素のモデル(Pack のシステムプロンプトが無いとき)は、検索結果を最後の発話の前に付けて渡す。答え方が崩れるなら Pack を使う
 - 調べる前の決まり文句は Pack の `character.yaml` の `lines: searching:` で変えられる(無ければ「少々お待ちください。お調べします。」)。エヴァの Pack を直したら `scripts/install_pack.py` で入れ直す
