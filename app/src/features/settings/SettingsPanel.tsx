@@ -176,6 +176,40 @@ export function SettingsPanel(props: {
                 表情は返事の言葉から控えめに決めます(モデルが [joy]
                 のような感情タグを書けば、そちらを優先)。
               </p>
+
+              {/* アバターに触れる機能(ADR 0120)。細かい値は config.yaml の touch: 節 */}
+              <h3 className="settings__sub">触れ合い</h3>
+              <label className="settings__row">
+                <span>アバターに触れる(つつく・頭を撫でる)</span>
+                <input
+                  type="checkbox"
+                  checked={settings.avatarTouch}
+                  onChange={(e) => void change({ avatarTouch: e.target.checked })}
+                />
+              </label>
+              <label className="settings__row">
+                <span>触れたときのセリフを読み上げる</span>
+                <input
+                  type="checkbox"
+                  checked={settings.avatarTouchVoice}
+                  disabled={!settings.avatarTouch}
+                  onChange={(e) => void change({ avatarTouchVoice: e.target.checked })}
+                />
+              </label>
+              <label className="settings__row">
+                <span>ときどき LLM に一言を作らせる</span>
+                <input
+                  type="checkbox"
+                  checked={settings.avatarTouchLlm}
+                  disabled={!settings.avatarTouch}
+                  onChange={(e) => void change({ avatarTouchLlm: e.target.checked })}
+                />
+              </label>
+              <p className="settings__note">
+                左クリックでつつく、頭や髪の上で小さく往復すると撫でる。オフにすると、左クリックは窓の移動だけになります。
+                読み上げは声の設定がオンのときだけ。LLM
+                の一言はオフにすると決まったセリフだけになり、軽くなります。
+              </p>
             </>
           )}
           {error && <p className="settings__error">{error}</p>}

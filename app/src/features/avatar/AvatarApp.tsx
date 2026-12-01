@@ -24,6 +24,7 @@ import { ContextMenu, type MenuAction } from "./ContextMenu";
 import { sendCue, type CueState } from "./cueChannel";
 import { useAvatarBehavior } from "./useAvatarBehavior";
 import { HIT_CLASS, useClickThrough } from "./useClickThrough";
+import { cursorCss, hoverCursor, pettingCursor, type HandCursor } from "./touchCursor";
 import { GESTURE, GestureTracker } from "./touchGesture";
 import { PART_LABEL, STROKEABLE } from "./touchParts";
 import type { TouchGesture } from "./touchReactions";
@@ -90,12 +91,19 @@ export function AvatarApp() {
     bubbleSeconds: shell.avatarBubbleSeconds,
     emotionStrength: shell.avatarEmotionStrength,
     sleepMinutes: shell.avatarSleepMinutes,
+    touchVoice: shell.avatarTouchVoice,
+    touchLlm: shell.avatarTouchLlm,
   });
   // 左ボタンの押し方の見分け(押してから離すまで)。押している間はクリック透過を止める
   const gestureRef = useRef(new GestureTracker());
   const tapTimer = useRef<number | undefined>(undefined);
   const holding = useCallback(() => gestureRef.current.active, []);
   useEffect(() => () => window.clearTimeout(tapTimer.current), []);
+  // 手のカーソル(touchCursor.ts)。再描画を起こさないよう、キャンバスの style を直接替える
+  const lastHover = useRef(0);
+  const setHand = useCallback((kind: HandCursor) => {
+    if (canvasRef.current) canvasRef.current.style.cursor = cursorCss(kind);
+  }, []);
   useClickThrough(getStage, getCanvas, {
     active: IN_TAURI,
     holding,
@@ -225,8 +233,9 @@ export function AvatarApp() {
     }
     const stage = stageRef.current;
     const canvas = canvasRef.current;
-    if (!stage || !canvas || status.kind !== "ready") {
-      // モデルが無いときは、これまでどおり押したらすぐ窓を動かす
+    if (!stage || !canvas || status.kind !== "ready" || !shell.avatarTouch) {
+      // モデルが無いとき・触れ合いをオフにしたときは、これまでどおり押したらすぐ窓を動かす
+      setHand("default");
       behavior.touch();
       if (IN_TAURI) void getCurrentWindow().startDragging();
       return;
@@ -235,6 +244,7 @@ export function AvatarApp() {
     const part = stage.pickPart(e.clientX - rect.left, e.clientY - rect.top);
     const g = gestureRef.current;
     g.start(e.clientX, e.clientY, performance.now(), STROKEABLE.has(part));
+    setHand(hoverCursor(part));
 
     // 押している間の動きは窓全体で見る(撫でる手が体の外へはみ出しても追えるように)
     const cleanup = () => {
@@ -247,15 +257,19 @@ export function AvatarApp() {
         // 窓の移動が始まると OS がマウスを持っていき、mouseup が届かないことがあるので、ここで終える
         cleanup();
         stage.setPetting(false);
+        setHand("grabbing");
         behavior.touch();
         if (IN_TAURI) void getCurrentWindow().startDragging();
       } else if (step.kind === "stroke") {
+        // 往復ごとに手のひらの傾きを入れ替え、撫でている動きに見せる
+        setHand(pettingCursor(step.strokes));
         behavior.touched(part, "stroking");
       }
     };
     const onUp = (ev: MouseEvent) => {
       if (ev.button !== 0) return;
       cleanup();
+      setHand(hoverCursor(part));
       const end = g.end(performance.now());
       if (end.kind === "tap") {
         window.clearTimeout(tapTimer.current);
@@ -273,6 +287,24 @@ export function AvatarApp() {
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+  };
+
+  /**
+   * マウスを乗せているだけのとき、部位に合わせて手のカーソルを替える(頭・髪は手のひら、ほかは指)。
+   * 押している最中は上の押し方の見分けが替えるので、ここでは何もしない。
+   * 光線の計算は重めなので 80 ミリ秒に1回だけ調べる
+   */
+  const onCanvasMouseMove = (e: React.MouseEvent) => {
+    const stage = stageRef.current;
+    const canvas = canvasRef.current;
+    if (!stage || !canvas || status.kind !== "ready" || !shell.avatarTouch) {
+      setHand("default");
+      return;
+    }
+    if (gestureRef.current.active || e.timeStamp - lastHover.current < 80) return;
+    lastHover.current = e.timeStamp;
+    const rect = canvas.getBoundingClientRect();
+    setHand(hoverCursor(stage.hoverPart(e.clientX - rect.left, e.clientY - rect.top)));
   };
 
   const openChat = () => {
@@ -342,6 +374,8 @@ export function AvatarApp() {
         ref={canvasRef}
         className="avatar-canvas"
         onMouseDown={onCanvasMouseDown}
+        onMouseMove={onCanvasMouseMove}
+        onMouseLeave={() => setHand("default")}
         onDoubleClick={() => IN_TAURI && setPanelOpen((v) => !v)}
         onContextMenu={onCanvasContextMenu}
       />

@@ -38,6 +38,10 @@ export type BehaviorOptions = {
   emotionStrength: number;
   /** 0 なら居眠りしない */
   sleepMinutes: number;
+  /** 触れたときのセリフを読み上げるか(歯車の設定。コアへそのまま渡す) */
+  touchVoice: boolean;
+  /** 触れたときに、ときどき LLM の一言を使うか(同上) */
+  touchLlm: boolean;
 };
 
 /** コアの感情の名前 → VRM の表情。怒りは落ち着いたキャラに合わせてさらに弱める */
@@ -160,7 +164,10 @@ export function useAvatarBehavior(stage: () => AvatarStage | null, options: Beha
       const soft = gesture !== "tap";
       const woke = asleepRef.current;
       wakeUp(soft);
-      if (gesture !== "stroking") sendTouch({ part, gesture, ...info, woke });
+      if (gesture !== "stroking") {
+        const { touchVoice: voice, touchLlm: llm } = opts.current;
+        sendTouch({ part, gesture, ...info, woke, voice, llm });
+      }
       const st = stage();
       st?.setPetting(gesture === "stroking");
       if (gesture !== "stroking") setLastTouch({ part, gesture });

@@ -48,6 +48,9 @@ export type TouchReport = {
   heldMs: number;
   /** 居眠り中に触れて起こしたか */
   woke: boolean;
+  /** 歯車の設定: セリフを読み上げるか / ときどき LLM の一言を使うか */
+  voice: boolean;
+  llm: boolean;
 };
 
 const CUE_EVENT = "avatar://cue";

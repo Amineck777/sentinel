@@ -35,6 +35,12 @@ pub struct ShellSettings {
     pub avatar_emotion_strength: f32,
     /// 操作が無いまま何分で居眠りするか(0 で居眠りしない)
     pub avatar_sleep_minutes: u32,
+    /// アバターに触れる(左クリックでつつく・頭を撫でる)を使うか。オフなら左クリックは窓の移動だけ
+    pub avatar_touch: bool,
+    /// 触れたときのセリフを声で読み上げるか(声の設定がオンのときだけ読む)
+    pub avatar_touch_voice: bool,
+    /// 触れたときに、ときどき LLM に一言を作らせるか(オフなら Pack の決まったセリフだけ)
+    pub avatar_touch_llm: bool,
     /// チャットをアバターの横に出すか。ホットキーで開くときと、起動時に見る(layout.rs)
     pub chat_beside_avatar: bool,
     /// アバター窓とチャット窓を一緒に動かすか。どちらを動かしても、もう片方が同じだけ付いてくる
@@ -60,6 +66,9 @@ impl Default for ShellSettings {
             avatar_follow_cursor: true,
             avatar_emotion_strength: 0.45,
             avatar_sleep_minutes: 10,
+            avatar_touch: true,
+            avatar_touch_voice: true,
+            avatar_touch_llm: true,
             chat_beside_avatar: true,
             windows_move_together: true,
             avatar_hidden_parts: BTreeMap::new(),
