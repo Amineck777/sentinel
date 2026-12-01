@@ -7,8 +7,8 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any
 
 from fastapi import Depends, FastAPI
@@ -60,6 +60,23 @@ def create_app(
     tts: TTSEngine | None = None,
     embedder: Embedder | None = None,
 ) -> FastAPI:
+    """依存をすべて組み立てた FastAPI を返す。
+
+    組み立ての順番に意味がある(会話の係ができてから記憶、記憶の整理係ができてから感情)ので、
+    下の _wire_* を上から順に呼ぶ(設計の健康診断 2026-11-30 の L5 で、1つの関数から分けた)。
+    """
+    app = FastAPI(title="sentinel-core", version=__version__, lifespan=_lifespan(settings))
+    _add_cors(app, dev)
+    _wire_conversation(app, settings, token, llm, tts)
+    _wire_memory(app, settings, embedder)
+    _wire_affect(app, settings)
+    _include_routers(app, token)
+    return app
+
+
+def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
+    """起動と終了のときにする仕事(裏で動く係の開始と、後片付け)。"""
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.memory.start()  # 少し待ってから、前回の記憶づくりの積み残しを処理する
@@ -78,8 +95,10 @@ def create_app(
         if aclose:
             await aclose()
 
-    app = FastAPI(title="sentinel-core", version=__version__, lifespan=lifespan)
+    return lifespan
 
+
+def _add_cors(app: FastAPI, dev: bool) -> None:
     # CORS(実装方針 §6)。Tauriの画面は自前のoriginからコアへfetchするため、
     # managedでもTauriのoriginだけは許可が必要(無いとプリフライトが405で拒否される)。
     # devではブラウザ開発(Vite)のoriginも追加する。それ以外のoriginは許可しない。
@@ -90,7 +109,15 @@ def create_app(
         allow_headers=["Content-Type", TOKEN_HEADER],
     )
 
-    # --- 依存の組み立て ---
+
+def _wire_conversation(
+    app: FastAPI,
+    settings: Settings,
+    token: str,
+    llm: LLMClient | None,
+    tts: TTSEngine | None,
+) -> None:
+    """会話の土台: DB・キャラ・LLM・声・会話の係。"""
     app.state.settings = settings
     app.state.token = token
     app.state.hub = EventHub()
@@ -128,6 +155,11 @@ def create_app(
         short_term_tokens=int(settings.data["memory"]["short_term_tokens"]),
         session_resume_hours=float(settings.data["memory"]["session_resume_hours"]),
     )
+
+
+def _wire_memory(app: FastAPI, settings: Settings, embedder: Embedder | None) -> None:
+    """長期記憶・記憶のグラフ・思い出し・記憶づくり・整理係(ADR 0116 / 0117)。"""
+    store: Store = app.state.store
     # 長期記憶(出来事と事実)。作るタイミングは memory/scheduler.py(ADR 0116 論点2)
     mem_cfg = settings.data["memory"]
     app.state.longterm = LongTermStore(store.path)
@@ -183,6 +215,17 @@ def create_app(
         infer_candidates=int(mem_cfg["infer_candidates"]),
         infer_nodes_per_run=int(mem_cfg["infer_nodes_per_run"]),
     )
+    _wire_organizer(app, settings)
+    # recall_enabled が false なら思い出さない(記憶づくりは続ける)
+    app.state.chat.attach_memory(
+        app.state.memory, app.state.recall if mem_cfg.get("recall_enabled", True) else None
+    )
+
+
+def _wire_organizer(app: FastAPI, settings: Settings) -> None:
+    """記憶の整理係を作り、記憶づくりの係につなぐ(_wire_memory の続き)。"""
+    store: Store = app.state.store
+    mem_cfg = settings.data["memory"]
     # 記憶の整理係(段階5)。長く話しかけられていないときに、重複・食い違いの提案を作る
     app.state.organizer = Organizer(
         store.path,
@@ -210,11 +253,11 @@ def create_app(
         topic_max=int(mem_cfg["organize_topic_max"]),
     )
     app.state.memory.attach_organizer(app.state.organizer)
-    # recall_enabled が false なら思い出さない(記憶づくりは続ける)
-    app.state.chat.attach_memory(
-        app.state.memory, app.state.recall if mem_cfg.get("recall_enabled", True) else None
-    )
 
+
+def _wire_affect(app: FastAPI, settings: Settings) -> None:
+    """疑似感情と、気分の知らせ係(ADR 0118)。"""
+    store: Store = app.state.store
     # 疑似感情(ADR 0118)。性格はキャラ Pack の affect: 欄、生活リズムは設定の affect.
     affect_cfg = settings.data["affect"]
     registry: CharacterRegistry = app.state.characters
@@ -240,6 +283,8 @@ def create_app(
     # 記憶づくりのついでに、気持ちと関係の変化も判定する(ADR 0118 PR4)
     app.state.memory.attach_affect(app.state.affect)
 
+
+def _include_routers(app: FastAPI, token: str) -> None:
     guard = make_http_guard(token)
     app.include_router(system.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(chat.router, prefix="/v1", dependencies=[Depends(guard)])
@@ -249,4 +294,3 @@ def create_app(
     app.include_router(memory_window.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(affect.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(stream.router, prefix="/v1")  # WSはハンドラ内でトークン検証
-    return app
