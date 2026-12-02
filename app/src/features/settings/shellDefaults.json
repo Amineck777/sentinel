@@ -11,6 +11,7 @@
   "avatarTouch": true,
   "avatarTouchVoice": true,
   "avatarTouchLlm": true,
+  "avatarIdlePose": "folded",
   "chatBesideAvatar": true,
   "windowsMoveTogether": true,
   "avatarHiddenParts": {}

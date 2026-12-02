@@ -27,6 +27,11 @@ export type ShellSettings = {
   avatarTouchVoice: boolean;
   /** 触れたときに、ときどき LLM に一言を作らせる */
   avatarTouchLlm: boolean;
+  /**
+   * 待機ポーズ: "folded"(手を前で組む)/ "down"(腕を下ろす)。ADR 0121。
+   * JSON から型を作っているので string のまま持ち、使う側(AvatarApp)で読み替える
+   */
+  avatarIdlePose: string;
   /** 起動時とホットキーでチャットを開くとき、アバターの横に出す */
   chatBesideAvatar: boolean;
   /** アバター窓とチャット窓を一緒に動かす(どちらを動かしても、もう片方が付いてくる) */

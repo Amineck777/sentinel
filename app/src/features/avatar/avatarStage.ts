@@ -4,7 +4,11 @@
 // 動きの計算は部品に分けてある(設計の健康診断 2026-11-30 の M3。学習ノート 25)。
 // 部品は時刻を受け取って値を返すだけで、three.js を知らない。舞台は毎フレームそれらを呼んで VRM に当てる。
 //   blink.ts まばたき / mouth.ts 口パク / gaze.ts 視線と頭の向き / pose.ts 呼吸・揺れ・傾き・うなずき /
-//   face.ts 表情の目標 / outfit.ts 衣装の部位 / smooth.ts 滑らかに近づける計算
+//   face.ts 表情の目標 / outfit.ts 衣装の部位 / smooth.ts 滑らかに近づける計算 /
+//   motion/ 腕と指(armPoses.ts 状態ごとの手の置き場所・ik.ts 腕の IK・armRig.ts 骨に当てる。ADR 0121)
+//
+// 1 フレームで骨に当てる順(ADR 0121 の「層」): 体幹(背骨・胸・頭)→ 腕と指 → 視線・表情。
+// 腕は体幹の後に合わせるので、胸が傾いても組んだ手が体に付いていく
 //
 // 動きは「いつも重ねる層」と「状態ごとの層」の足し算(学習ノート 07):
 //   いつも: 呼吸・体の揺れ・ランダムなまばたき・視線(マウスを目で追う)
@@ -30,6 +34,8 @@ import {
   type TouchPart,
 } from "./touchParts";
 import { approach } from "./smooth";
+import { ArmRig } from "./motion/armRig";
+import type { IdlePose } from "./motion/armPoses";
 
 // 表情の名前は face.ts へ移した。AvatarApp などはこれまでどおりここから読める
 export { EMOTIONS, type Emotion } from "./face";
@@ -78,6 +84,10 @@ export class AvatarStage {
   private readonly mouth = new Mouth();
   private readonly gaze = new Gaze();
   private readonly posture = new Posture();
+  /** 腕と指(motion/armRig.ts)。モデルを読むたびに作り直す */
+  private arms: ArmRig | null = null;
+  /** 待機ポーズ(歯車の「待機ポーズ」)。手を前で組む / 腕を下ろす */
+  idlePose: IdlePose = "folded";
 
   // 状態
   private state: AvatarState = "idle";
@@ -146,7 +156,16 @@ export class AvatarStage {
     }
     this.vrm = vrm;
     this.scene.add(vrm.scene);
-    this.restPose(vrm);
+    // 骨がまだ T ポーズのうちに、腕の長さと向きを覚えさせる(motion/armRig.ts)。
+    // 作ったらすぐ一度当てて、最初のフレームから待機ポーズで立たせる
+    // 腕や手の骨が欠けたモデルでも表示はできるよう、作れなければ腕は T ポーズのままにする
+    try {
+      this.arms = new ArmRig(vrm);
+      this.arms.update(this.state, this.idlePose, 0);
+    } catch (e) {
+      this.arms = null;
+      console.warn("腕の動きを使えません:", e);
+    }
     if (vrm.lookAt) vrm.lookAt.target = this.lookTarget;
     this.current.clear();
     this.frameModel(vrm);
@@ -322,36 +341,6 @@ export class AvatarStage {
   }
 
   /**
-   * Tポーズのままだと不自然なので、腕を下ろした休めの姿勢にする。
-   * 回す向き(z の正負)は VRM 0.x と 1.0 で逆になることがあるので決め打ちせず、
-   * 両方試して「手が下に来る」ほうを選ぶ(学習ノート 07 のハマりどころ)
-   */
-  private restPose(vrm: VRM): void {
-    const h = vrm.humanoid;
-    const hand = new THREE.Vector3();
-    for (const side of ["left", "right"] as const) {
-      const upper = h.getNormalizedBoneNode(`${side}UpperArm`);
-      const handNode = h.getNormalizedBoneNode(`${side}Hand`);
-      if (!upper) continue;
-      let best = 1.2;
-      if (handNode) {
-        let lowest = Infinity;
-        for (const z of [1.2, -1.2]) {
-          upper.rotation.set(0, 0, z);
-          const y = handNode.getWorldPosition(hand).y;
-          if (y < lowest) {
-            lowest = y;
-            best = z;
-          }
-        }
-      }
-      upper.rotation.set(0, 0, best);
-      // 肘は腕と逆向きに少し曲げる
-      h.getNormalizedBoneNode(`${side}LowerArm`)?.rotation.set(0, best > 0 ? 0.2 : -0.2, 0);
-    }
-  }
-
-  /**
    * 頭が窓の上から 4 割ほどの所に来るよう、カメラを合わせる。上の余白は吹き出しのため。
    * モデルごとに身長が違うので、頭の骨の高さから決める
    */
@@ -444,6 +433,8 @@ export class AvatarStage {
     if (spine) spine.rotation.set(bones.spine.x, 0, bones.spine.z);
     const head = h.getNormalizedBoneNode("head");
     if (head) head.rotation.set(bones.head.x, bones.head.y, bones.head.z);
+    // 腕と指は体の回転を当てた後に合わせる(胸が傾いても組んだ手が体に付いていく)
+    this.arms?.update(this.state, this.idlePose, dt);
 
     const look = this.gaze.update(this.state, t, dt, this.cursor, this.followCursor);
     // 視線の先: カメラの位置から、見る方向へ少しずらした点

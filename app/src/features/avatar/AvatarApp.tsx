@@ -113,6 +113,11 @@ export function AvatarApp() {
   useEffect(() => {
     if (stageRef.current) stageRef.current.followCursor = shell.avatarFollowCursor;
   }, [shell.avatarFollowCursor]);
+  useEffect(() => {
+    // 待機ポーズ(ADR 0121)。知らない値は「手を前で組む」にする
+    if (stageRef.current)
+      stageRef.current.idlePose = shell.avatarIdlePose === "down" ? "down" : "folded";
+  }, [shell.avatarIdlePose]);
 
   const load = useCallback(async (url: string, source: string, modelPath: string | null = null) => {
     const stage = stageRef.current;
