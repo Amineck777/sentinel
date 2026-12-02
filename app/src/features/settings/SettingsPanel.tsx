@@ -124,6 +124,17 @@ export function SettingsPanel(props: {
                   onChange={(e) => void change({ avatarFollowCursor: e.target.checked })}
                 />
               </label>
+              <label className="settings__field">
+                <span>待機ポーズ</span>
+                <select
+                  className="settings__select"
+                  value={settings.avatarIdlePose === "down" ? "down" : "folded"}
+                  onChange={(e) => void change({ avatarIdlePose: e.target.value })}
+                >
+                  <option value="folded">手を前で組む</option>
+                  <option value="down">腕を下ろす</option>
+                </select>
+              </label>
               <label className="settings__row">
                 <span>頭の上に吹き出しを出す</span>
                 <input
@@ -175,6 +186,7 @@ export function SettingsPanel(props: {
                 深夜(0〜5 時)は 3 分で眠くなります。話しかけるか、アバターに触れると起きます。
                 表情は返事の言葉から控えめに決めます(モデルが [joy]
                 のような感情タグを書けば、そちらを優先)。
+                待機中は手を前で組みます。モデルによって手が体にめり込むときは「腕を下ろす」にしてください。
               </p>
 
               {/* アバターに触れる機能(ADR 0120)。細かい値は config.yaml の touch: 節 */}

@@ -41,6 +41,8 @@ pub struct ShellSettings {
     pub avatar_touch_voice: bool,
     /// 触れたときに、ときどき LLM に一言を作らせるか(オフなら Pack の決まったセリフだけ)
     pub avatar_touch_llm: bool,
+    /// 待機ポーズ: "folded"(手を前で組む)/ "down"(腕を下ろす)。知らない値は手を組む扱い(ADR 0121)
+    pub avatar_idle_pose: String,
     /// チャットをアバターの横に出すか。ホットキーで開くときと、起動時に見る(layout.rs)
     pub chat_beside_avatar: bool,
     /// アバター窓とチャット窓を一緒に動かすか。どちらを動かしても、もう片方が同じだけ付いてくる
@@ -69,6 +71,7 @@ impl Default for ShellSettings {
             avatar_touch: true,
             avatar_touch_voice: true,
             avatar_touch_llm: true,
+            avatar_idle_pose: "folded".to_string(),
             chat_beside_avatar: true,
             windows_move_together: true,
             avatar_hidden_parts: BTreeMap::new(),
