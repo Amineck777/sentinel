@@ -74,6 +74,8 @@ function shyCurve(q: number): number {
 /** 骨ごとの角度。舞台がそのまま VRM の骨に当てる */
 export type BoneAngles = {
   chestX: number;
+  /** 肩の上がり具合(ラジアン)。息を吸うと少し上がる。左右の向きは舞台が付ける(ADR 0121 PR2) */
+  shoulderLift: number;
   spine: { x: number; z: number };
   head: { x: number; y: number; z: number };
 };
@@ -94,6 +96,11 @@ export class Posture {
   /** 状態が変わった(時刻 t)。聞き始めは 1.5 秒後に最初のうなずき */
   enter(state: AvatarState, t: number): void {
     if (state === "listening") this.nextListenNodAt = t + 1.5;
+  }
+
+  /** 触れたときの動き・撫でられている最中か(待機中のときどきの仕草を始めないため) */
+  get busy(): boolean {
+    return this.petting || this.motion !== null;
   }
 
   /** 小さくうなずく(送信した瞬間・文の切れ目) */
@@ -144,6 +151,8 @@ export class Posture {
 
     return {
       chestX: breath,
+      // 肩は呼吸と同じ周期で、ごく小さく上下させる(吸うと上がる)
+      shoulderLift: breath * 0.8,
       spine: { x: p.spineX + m.spineX, z: sway },
       // 頭は目より少し遅れて、少しだけ視線の方へ向く(追いすぎない)
       head: {

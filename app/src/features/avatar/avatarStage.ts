@@ -36,6 +36,7 @@ import {
 import { approach } from "./smooth";
 import { ArmRig } from "./motion/armRig";
 import type { IdlePose } from "./motion/armPoses";
+import { IdleLife, type IdleActionName } from "./motion/idleLife";
 
 // 表情の名前は face.ts へ移した。AvatarApp などはこれまでどおりここから読める
 export { EMOTIONS, type Emotion } from "./face";
@@ -88,6 +89,14 @@ export class AvatarStage {
   private arms: ArmRig | null = null;
   /** 待機ポーズ(歯車の「待機ポーズ」)。手を前で組む / 腕を下ろす */
   idlePose: IdlePose = "folded";
+  /** 重心移動と、待機中のときどきの仕草(motion/idleLife.ts) */
+  private readonly life = new IdleLife();
+  /**
+   * 骨の x・z 回転の向き。VRM 0.x は読み込み時に体ごと 180 度回す(rotateVRM0)ので、
+   * 正規化された骨の x 軸・z 軸が 1.0 と逆を向く。1.0 の向きで書いた角度に、この符号を掛けて当てる
+   * (掛けないと、VRM 0.x では「うつむく」が「上を向く」になる。ADR 0121 PR2 で直した)
+   */
+  private axisSign = 1;
 
   // 状態
   private state: AvatarState = "idle";
@@ -156,6 +165,7 @@ export class AvatarStage {
     }
     this.vrm = vrm;
     this.scene.add(vrm.scene);
+    this.axisSign = vrm.meta.metaVersion === "0" ? -1 : 1;
     // 骨がまだ T ポーズのうちに、腕の長さと向きを覚えさせる(motion/armRig.ts)。
     // 作ったらすぐ一度当てて、最初のフレームから待機ポーズで立たせる
     // 腕や手の骨が欠けたモデルでも表示はできるよう、作れなければ腕は T ポーズのままにする
@@ -216,6 +226,16 @@ export class AvatarStage {
   /** 触れたときの小さな動き(pose.ts の TouchMotion) */
   playMotion(motion: TouchMotion): void {
     this.posture.play(motion, this.elapsed);
+  }
+
+  /** 待機中のときどきの仕草を出すか(歯車の「待機中のときどきの仕草」) */
+  set idleActionsEnabled(on: boolean) {
+    this.life.enabled = on;
+  }
+
+  /** ときどきの仕草をすぐに再生する(試験パネル用) */
+  playIdleAction(name: IdleActionName): void {
+    this.life.play(name, this.elapsed);
   }
 
   /** 撫でられている間は頭を手のほうへ少し傾ける */
@@ -426,17 +446,42 @@ export class AvatarStage {
 
     // 頭は前のフレームまでの視線の向きを使う(視線は姿勢のあとに更新する)
     const bones = this.posture.update(this.state, t, dt, this.gaze.yaw, this.gaze.pitch);
+    // 重心移動と、待機中のときどきの仕草(触れ合いの動きの最中は始めない)
+    const life = this.life.update(this.state, t, dt, this.posture.busy);
     const h = vrm.humanoid;
+    // x・z の回転は VRM 0.x で向きが逆になるので、符号を掛けて当てる(axisSign の説明)
+    const s = this.axisSign;
+    // 腰: 体重を乗せた足の側の腰が上がる。脚は逆に回して、足はまっすぐ下に保つ
+    const hips = h.getNormalizedBoneNode("hips");
+    if (hips) hips.rotation.set(0, 0, s * life.hipsZ);
+    h.getNormalizedBoneNode("leftUpperLeg")?.rotation.set(0, 0, -s * life.hipsZ);
+    h.getNormalizedBoneNode("rightUpperLeg")?.rotation.set(0, 0, -s * life.hipsZ);
     const chest = h.getNormalizedBoneNode("chest");
-    if (chest) chest.rotation.x = bones.chestX;
+    if (chest) chest.rotation.x = s * bones.chestX;
     const spine = h.getNormalizedBoneNode("spine");
-    if (spine) spine.rotation.set(bones.spine.x, 0, bones.spine.z);
+    // 背骨は腰の傾きを 6 割ほど戻して、上半身をまっすぐに近づける(片足立ちの釣り合い)
+    if (spine)
+      spine.rotation.set(
+        s * (bones.spine.x + life.torso.spineX),
+        0,
+        s * (bones.spine.z - life.hipsZ * 0.6),
+      );
+    // 肩: 息を吸うと少し上がる。左肩は z が + で上がり、右肩は逆
+    h.getNormalizedBoneNode("leftShoulder")?.rotation.set(0, 0, s * bones.shoulderLift);
+    h.getNormalizedBoneNode("rightShoulder")?.rotation.set(0, 0, -s * bones.shoulderLift);
     const head = h.getNormalizedBoneNode("head");
-    if (head) head.rotation.set(bones.head.x, bones.head.y, bones.head.z);
+    if (head)
+      head.rotation.set(
+        s * (bones.head.x + life.torso.headX),
+        bones.head.y,
+        s * (bones.head.z + life.torso.headZ - life.hipsZ * 0.3),
+      );
     // 腕と指は体の回転を当てた後に合わせる(胸が傾いても組んだ手が体に付いていく)
-    this.arms?.update(this.state, this.idlePose, dt);
+    this.arms?.update(this.state, this.idlePose, dt, life);
 
     const look = this.gaze.update(this.state, t, dt, this.cursor, this.followCursor);
+    // 見る先が大きく変わったら、一緒にまばたきする
+    if (this.gaze.takeJump()) this.blinker.trigger(t);
     // 視線の先: カメラの位置から、見る方向へ少しずらした点
     const goal = this.camera.position.clone();
     goal.x += look.x * 0.45;

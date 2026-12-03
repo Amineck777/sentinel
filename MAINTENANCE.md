@@ -409,7 +409,7 @@ core\.venv\Scripts\python.exe scripts\bench_memory.py --facts 1000 3000
 - 本番のアバター(ミルティナ・自作)に替えたら、部位の当たり方を調整パネルで一通り確かめ、`HEAD_SHAPE` を合わせる(モデルの頭の大きさで境目が変わる)
 - 長い髪が髪と判定されないときは、マテリアル名を `touchParts.ts` の `isHairMaterialName` に足す
 
-## 仕草と手の動き(ADR 0121。PR1 = 層の合成・IK・待機ポーズ)
+## 仕草と手の動き(ADR 0121。PR1 = 層の合成・IK・待機ポーズ、PR2 = 重心移動・目の細かい動き・ときどきの仕草)
 
 設計: Claude Doc「ADR 0121 仕草と手の動き 設計書」。手は「手首をどこに置くか」で書き、腕の角度は IK(`motion/ik.ts`)が出す。
 
@@ -426,6 +426,19 @@ core\.venv\Scripts\python.exe scripts\bench_memory.py --facts 1000 3000
 | `shifted(...)` | 聞いている・話し中・うとうと・居眠りは、組んだ手を少し動かした形 | ― |
 
 指の形は `motion/hands.ts` の `HAND_SHAPES`(関節ごとの曲げ。ラジアン)。手が目標へ寄る速さは `motion/armRig.ts` の `HAND_RATE`(4)・`FINGER_RATE`(6)。
+
+### 待機中の生きている感じ(PR2。`motion/idleLife.ts`・`gaze.ts`・`blink.ts`)
+
+| 値 | 今 | 中身 | 直し方 |
+|---|---|---|---|
+| `IDLE_ACTION_GAP` | 30〜90 秒 | ときどきの仕草の間隔 | 多すぎる → 上げる。歯車でオフにもできる |
+| `CHOICES` | 待機: 髪・エプロン・組み直し / 高揚: 組み直し多め / うとうと: あくび・伸び | 状態ごとに選ぶ仕草と重み | 嫌な仕草は表から外す |
+| `HAIR`・`APRON`・`REFOLD`・`YAWN`・`STRETCH` | ― | 仕草ごとの手の目標と時刻 | 手が顔に埋まる・届かない → `at` を直す。試験パネル(ダブルクリック)の「ときどきの仕草」で、間隔を待たずに試せる |
+| `WEIGHT_SHIFT` | 20〜40 秒、腰 0.035 ラジアン | 重心移動の間隔と腰の傾き | 揺れて見える → hipsZ を下げる |
+| `SACCADE`(gaze.ts) | x 0.05 / y 0.035 | 目の細かい動きの大きさ | きょろきょろして見える → 下げる |
+
+VRM 0.x では骨の x・z 回転の向きが 1.0 と逆なので、`avatarStage.ts` の `axisSign` を掛けて当てている
+(PR2 で直した。それまでは VRM 0.x のぱぺこで、居眠り・うなずきの頭が逆向き = 上を向いていた)。
 
 ### 条件がそろったら見直す
 

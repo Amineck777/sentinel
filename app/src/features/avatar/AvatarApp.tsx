@@ -7,6 +7,7 @@
 // 体以外の透明な部分はクリックが下のアプリへ通る(useClickThrough)。状態・吹き出し・表情は
 // チャット窓からの合図で動く(useAvatarBehavior, ADR 0114)。
 // 左クリックは「タッチ・撫で・窓の移動」を押し方で見分ける(touchGesture.ts・touchParts.ts。アバターに触れる機能)。
+import type { IdleActionName } from "./motion/idleLife";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -60,6 +61,15 @@ const STATE_LABEL: Record<CueState, string> = {
   speaking: "話し中",
   error: "困り",
 };
+
+/** 試験パネルの「ときどきの仕草」のボタン(motion/idleLife.ts の名前と表示名) */
+const IDLE_ACTION_BUTTONS: [IdleActionName, string][] = [
+  ["hair", "髪を耳に"],
+  ["apron", "エプロンを整える"],
+  ["refold", "手を組み直す"],
+  ["yawn", "あくび"],
+  ["stretch", "伸び"],
+];
 
 type Status =
   | { kind: "idle" }
@@ -118,6 +128,9 @@ export function AvatarApp() {
     if (stageRef.current)
       stageRef.current.idlePose = shell.avatarIdlePose === "down" ? "down" : "folded";
   }, [shell.avatarIdlePose]);
+  useEffect(() => {
+    if (stageRef.current) stageRef.current.idleActionsEnabled = shell.avatarIdleActions;
+  }, [shell.avatarIdleActions]);
 
   const load = useCallback(async (url: string, source: string, modelPath: string | null = null) => {
     const stage = stageRef.current;
@@ -490,6 +503,18 @@ export function AvatarApp() {
                 吹き出し
               </button>
               <button onClick={() => sendCue({ kind: "nod" })}>うなずき</button>
+            </div>
+          </section>
+
+          {/* 待機中のときどきの仕草を、間隔を待たずに試す(ADR 0121 PR2。手の位置の調整用) */}
+          <section>
+            <h2>ときどきの仕草</h2>
+            <div className="avatar-buttons">
+              {IDLE_ACTION_BUTTONS.map(([name, label]) => (
+                <button key={name} onClick={() => stageRef.current?.playIdleAction(name)}>
+                  {label}
+                </button>
+              ))}
             </div>
           </section>
 

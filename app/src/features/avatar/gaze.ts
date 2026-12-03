@@ -10,6 +10,8 @@ export type Look = { x: number; y: number };
 
 /** よそ見・マウスを追うときの範囲 */
 const CURSOR_LIMIT = 1.6;
+/** 目の細かい動きの大きさ(見る先の割合)。大きくすると落ち着きなく見える */
+const SACCADE = { x: 0.05, y: 0.035 } as const;
 const clamp = (v: number) => Math.max(-CURSOR_LIMIT, Math.min(CURSOR_LIMIT, v));
 
 export class Gaze {
@@ -21,8 +23,23 @@ export class Gaze {
   private glanceUntil = -1;
   private glanceDir = 1;
   private nextGlanceAt = 25;
+  /** 目の細かい動き(サッカード)。見ている点のまわりで、目だけが小さく跳ぶ(ADR 0121 PR2) */
+  private readonly saccade: Look = { x: 0, y: 0 };
+  private nextSaccadeAt = 0;
+  /** update が返す「目が見る先」= 見る先 + 目の細かい動き */
+  private readonly eyes: Look = { x: 0, y: 0 };
+  /** 前のフレームの見る先と、見る先が大きく変わったか(舞台がまばたきのきっかけに使う) */
+  private readonly prev: Look = { x: 0, y: 0 };
+  private jumped = false;
 
-  constructor(private readonly random: () => number = Math.random) {}
+  /**
+   * random はテストで決まった並びに差し替えられるようにしている。
+   * 目の細かい動きは別の乱数(saccadeRandom)にして、よそ見の並びのテストに影響しないようにする
+   */
+  constructor(
+    private readonly random: () => number = Math.random,
+    private readonly saccadeRandom: () => number = Math.random,
+  ) {}
 
   /**
    * 時刻 t の見る先を決め、頭の向きを dt 秒ぶん寄せる。
@@ -56,7 +73,31 @@ export class Gaze {
     }
     this.yaw = approach(this.yaw, target.x * 0.12, 2.5, dt);
     this.pitch = approach(this.pitch, -target.y * 0.07, 2.5, dt);
-    return target;
+
+    // 見る先が大きく変わった(よそ見の始まり・考え込む・マウスが大きく動いた)
+    if (Math.hypot(target.x - this.prev.x, target.y - this.prev.y) > 0.5) this.jumped = true;
+    this.prev.x = target.x;
+    this.prev.y = target.y;
+
+    // 目の細かい動き: 0.5〜2 秒ごとに、見ている点のまわりの少しずれた所へ目が跳ぶ。
+    // 人は一点を見ていても目が止まっていないので、これが無いと「見つめる人形」に見える。
+    // 居眠り中は目を閉じているので動かさない
+    if (t >= this.nextSaccadeAt) {
+      const still = state === "sleeping";
+      this.saccade.x = still ? 0 : (this.saccadeRandom() * 2 - 1) * SACCADE.x;
+      this.saccade.y = still ? 0 : (this.saccadeRandom() * 2 - 1) * SACCADE.y;
+      this.nextSaccadeAt = t + 0.5 + this.saccadeRandom() * 1.5;
+    }
+    this.eyes.x = target.x + this.saccade.x;
+    this.eyes.y = target.y + this.saccade.y;
+    return this.eyes;
+  }
+
+  /** 前に呼んでから、見る先が大きく変わったか(読むと false に戻る) */
+  takeJump(): boolean {
+    const j = this.jumped;
+    this.jumped = false;
+    return j;
   }
 }
 

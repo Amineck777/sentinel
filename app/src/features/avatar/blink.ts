@@ -11,6 +11,15 @@ export class Blinker {
   /** random はテストで決まった並びに差し替えられるようにしている */
   constructor(private readonly random: () => number = Math.random) {}
 
+  /**
+   * 今すぐまばたきする(視線や首が大きく動いたとき。人は目を大きく動かすときにまばたきしやすい)。
+   * まばたきの最中や、次のまばたきが 0.5 秒以内に来るなら何もしない(続けて閉じすぎないように)
+   */
+  trigger(t: number): void {
+    if (!this.enabled || this.startedAt >= 0 || this.nextAt - t < 0.5) return;
+    this.startedAt = t;
+  }
+
   /** 時刻 t(秒)のまぶたの閉じ具合。呼ぶと次のまばたきの予定も進む */
   weight(t: number): number {
     if (!this.enabled) return 0;

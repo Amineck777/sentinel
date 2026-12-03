@@ -32,6 +32,8 @@ export type ShellSettings = {
    * JSON から型を作っているので string のまま持ち、使う側(AvatarApp)で読み替える
    */
   avatarIdlePose: string;
+  /** 待機中のときどきの仕草(髪を耳にかける・エプロンを整える・あくびなど)を出す */
+  avatarIdleActions: boolean;
   /** 起動時とホットキーでチャットを開くとき、アバターの横に出す */
   chatBesideAvatar: boolean;
   /** アバター窓とチャット窓を一緒に動かす(どちらを動かしても、もう片方が付いてくる) */

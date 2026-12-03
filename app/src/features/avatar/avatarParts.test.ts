@@ -99,14 +99,14 @@ describe("Mouth(口パク)", () => {
 
 describe("Gaze(視線と頭の向き)", () => {
   it("考え中は斜め上、居眠り・困りは下を見る", () => {
-    const g = new Gaze(seq(0.9));
+    const g = new Gaze(seq(0.9), seq(0.5));
     expect({ ...g.update("thinking", 0, 0.016, null, true) }).toEqual({ x: -0.7, y: 0.8 });
     expect({ ...g.update("sleeping", 0, 0.016, null, true) }).toEqual({ x: 0, y: -0.6 });
     expect({ ...g.update("error", 0, 0.016, null, true) }).toEqual({ x: 0, y: -0.6 });
   });
 
   it("マウスを追う。範囲は ±1.6 まで。聞いている間と、追わない設定ではこちらを見る", () => {
-    const g = new Gaze(seq(0.9));
+    const g = new Gaze(seq(0.9), seq(0.5));
     expect({ ...g.update("speaking", 0, 0.016, { x: 3, y: -0.5 }, true) }).toEqual({
       x: 1.6,
       y: -0.5,
@@ -122,15 +122,26 @@ describe("Gaze(視線と頭の向き)", () => {
   });
 
   it("待機中は 25 秒目に 2 秒ほどよそ見する", () => {
-    const g = new Gaze(seq(0.9, 0)); // 0.9 → 右を見る。次は 20 + 0*40 = 20 秒後
+    const g = new Gaze(seq(0.9, 0), seq(0.5)); // 0.9 → 右を見る。次は 20 + 0*40 = 20 秒後
     expect(g.update("idle", 24, 0.016, null, true).x).toBe(0);
     expect(g.update("idle", 25, 0.016, null, true).x).toBeCloseTo(0.9, 10);
     expect(g.update("idle", 26.9, 0.016, null, true).x).toBeCloseTo(0.9, 10);
     expect(g.update("idle", 27, 0.016, null, true).x).toBe(0);
   });
 
+  it("目は見る先のまわりで小さく跳ぶ(サッカード)。大きく見る先が変わったら知らせる", () => {
+    const g = new Gaze(seq(0.9), seq(1, 1, 0)); // 右上へ最大まで跳び、次は 0.5 秒後
+    const eyes = { ...g.update("speaking", 0, 0.016, { x: 0.2, y: 0.1 }, true) };
+    expect(eyes.x).toBeCloseTo(0.25, 10);
+    expect(eyes.y).toBeCloseTo(0.135, 10);
+    expect(g.takeJump()).toBe(false); // 0.22 しか動いていない
+    g.update("thinking", 0.1, 0.016, null, true); // 斜め上へ大きく
+    expect(g.takeJump()).toBe(true);
+    expect(g.takeJump()).toBe(false); // 一度読むと戻る
+  });
+
   it("頭の向きは見る方向へ少しずつ寄る(目より遅れる)", () => {
-    const g = new Gaze(seq(0.9));
+    const g = new Gaze(seq(0.9), seq(0.5));
     g.update("thinking", 0, 0.1, null, true);
     expect(g.yaw).toBeLessThan(0); // 左
     expect(g.yaw).toBeGreaterThan(-0.7 * 0.12);

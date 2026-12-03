@@ -144,7 +144,12 @@ export class ArmRig {
    * 1 フレームぶん。体(背骨・胸・頭)の回転を当てたあとに呼ぶ。
    * dt = 0 なら目標へ一気に合わせる(読み込み直後)
    */
-  update(state: AvatarState, idle: IdlePose, dt: number): void {
+  update(
+    state: AvatarState,
+    idle: IdlePose,
+    dt: number,
+    override: { left?: HandGoal; right?: HandGoal; rate?: number } = {},
+  ): void {
     // 体の動きを当てた後の位置で計算するため、骨の世界の行列を作り直す
     this.vrm.humanoid.normalizedHumanBonesRoot.updateWorldMatrix(true, true);
 
@@ -166,7 +171,10 @@ export class ArmRig {
 
     const pose = armPoseFor(state, idle);
     for (const arm of this.arms) {
-      const goal: HandGoal = arm.side === "left" ? pose.left : pose.right;
+      // ときどきの仕草(idleLife.ts)などで差し替えられていれば、そちらを目標にする
+      const goal: HandGoal =
+        (arm.side === "left" ? override.left : override.right) ??
+        (arm.side === "left" ? pose.left : pose.right);
 
       // 目標の手首の位置(世界)→ 胸からの位置を体の向きで書いたもの
       const goalWorld = this.basePosition(goal, arm, U).add(
@@ -181,7 +189,7 @@ export class ArmRig {
       if (!arm.cur || dt <= 0) {
         arm.cur = { pos: goalPos, along: goalAlong, palm: goalPalm, pole: goalPole };
       } else {
-        const k = 1 - Math.exp(-HAND_RATE * dt);
+        const k = 1 - Math.exp(-(override.rate ?? HAND_RATE) * dt);
         arm.cur.pos.lerp(goalPos, k);
         arm.cur.along.lerp(goalAlong, k).normalize();
         arm.cur.palm.lerp(goalPalm, k).normalize();

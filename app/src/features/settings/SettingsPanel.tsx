@@ -136,6 +136,14 @@ export function SettingsPanel(props: {
                 </select>
               </label>
               <label className="settings__row">
+                <span>待機中にときどき仕草をする(髪を整える・あくびなど)</span>
+                <input
+                  type="checkbox"
+                  checked={settings.avatarIdleActions}
+                  onChange={(e) => void change({ avatarIdleActions: e.target.checked })}
+                />
+              </label>
+              <label className="settings__row">
                 <span>頭の上に吹き出しを出す</span>
                 <input
                   type="checkbox"
