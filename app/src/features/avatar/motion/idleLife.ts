@@ -13,7 +13,7 @@ import type { HandGoal } from "./armPoses";
 export type TorsoOffset = { spineX: number; headX: number; headZ: number };
 
 /** 仕草の 1 歩: 開始から t 秒で、手の目標をこれに差し替える(null の手は待機ポーズへ戻す) */
-type Step = {
+export type Step = {
   t: number;
   left?: HandGoal | null;
   right?: HandGoal | null;
@@ -220,8 +220,8 @@ export type IdleLifeFrame = {
   torso: TorsoOffset;
   /** 重心移動の腰の傾き(滑らかにしてある。+ でキャラの左足に体重が乗る) */
   hipsZ: number;
-  /** いま再生中の仕草(テストと開発用) */
-  playing: IdleActionName | null;
+  /** いま再生中の仕草(テストと開発用)。会話の仕草(gestures.ts)なら その名前 */
+  playing: string | null;
 };
 
 export class IdleLife {
@@ -229,7 +229,15 @@ export class IdleLife {
   enabled = true;
   private state: AvatarState | null = null;
   private nextActionAt = 0;
-  private action: { def: IdleAction; startedAt: number } | null = null;
+  /**
+   * 再生中の仕草。kind = idle(待機中のときどきの仕草)/ gesture(会話の仕草。gestures.ts)。
+   * 会話の仕草は状態が変わっても(話し終えて待機に戻っても)最後まで続ける
+   */
+  private action: {
+    def: { name: string; steps: Step[] };
+    startedAt: number;
+    kind: "idle" | "gesture";
+  } | null = null;
   private last: IdleActionName | null = null;
   private nextShiftAt = 0;
   private shiftSide = 1;
@@ -249,16 +257,16 @@ export class IdleLife {
     if (state !== this.state) {
       // 状態が変わったら、再生中の仕草はやめて、次の仕草まで間隔を取り直す
       this.state = state;
-      this.action = null;
+      if (this.action?.kind === "idle") this.action = null;
       this.nextActionAt = t + this.gap();
     }
-    if (busy) this.action = null;
+    if (busy && this.action?.kind === "idle") this.action = null;
 
     // ときどきの仕草を始める
     const choices = CHOICES[state];
     if (!this.action && this.enabled && !busy && choices && t >= this.nextActionAt) {
       const name = this.pick(choices);
-      this.action = { def: IDLE_ACTIONS[name], startedAt: t };
+      this.action = { def: IDLE_ACTIONS[name], startedAt: t, kind: "idle" };
       this.last = name;
       this.nextActionAt = t + this.gap();
     }
@@ -326,7 +334,16 @@ export class IdleLife {
 
   /** 仕草をすぐに始める(開発用の試験パネル・PR3 の「仕草を試す」の下地) */
   play(name: IdleActionName, t: number): void {
-    this.action = { def: IDLE_ACTIONS[name], startedAt: t };
+    this.action = { def: IDLE_ACTIONS[name], startedAt: t, kind: "idle" };
     this.last = name;
+  }
+
+  /**
+   * 会話の仕草(gestures.ts)を始める。再生中の仕草は止めて差し替える。
+   * 次のときどきの仕草までの間隔も取り直す(会話の直後に続けて動かないように)
+   */
+  playGesture(def: { name: string; steps: Step[] }, t: number): void {
+    this.action = { def, startedAt: t, kind: "gesture" };
+    this.nextActionAt = Math.max(this.nextActionAt, t + IDLE_ACTION_GAP.min);
   }
 }
