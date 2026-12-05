@@ -14,6 +14,7 @@ import yaml
 
 from sentinel_core.character.persona import compose_system_fragment
 from sentinel_core.emotion.body import params_from
+from sentinel_core.gesture import guesser_from
 from sentinel_core.touch.lines import TouchLines, load_touch_lines
 
 
@@ -42,6 +43,9 @@ class CharacterPack:
     lines: dict[str, str] = field(default_factory=dict)
     # 触れ合いのセリフ(アバターに触れる機能)。persona/touch.yaml。無ければ None(汎用の文を使う)
     touch: TouchLines | None = None
+    # 会話の仕草(ADR 0121)。character.yaml の motion: 欄そのまま(書かなければ空 = 標準の値)。
+    # 中身の意味は gesture.py の guesser_from(使う仕草の一覧と、手がかりの言葉の上書き)
+    motion: dict[str, Any] = field(default_factory=dict)
 
 
 # character.yaml の llm.system_prompt に書ける値
@@ -73,6 +77,8 @@ def load_pack(root: Path) -> CharacterPack:
         if not isinstance(affect, dict):
             raise ValueError("affect: は項目の並び(set_points: など)で書いてください")
         params_from(affect)  # 書き間違い(知らないホルモン名・範囲外)はここで不正 Pack にする
+        motion = manifest.get("motion") or {}
+        guesser_from(motion)  # 書き間違い(知らない仕草の名前など)はここで不正 Pack にする
         lines = manifest.get("lines") or {}
         if not isinstance(lines, dict):
             raise ValueError("lines: は「名前: 文」の並び(searching: など)で書いてください")
@@ -89,6 +95,7 @@ def load_pack(root: Path) -> CharacterPack:
             lines={str(k): str(v).strip() for k, v in lines.items() if v},
             # 書き間違い(知らない部位・長すぎる文)は不正 Pack にして理由を出す
             touch=load_touch_lines(root),
+            motion=dict(motion),
         )
     except Exception as e:  # 不正Packでも起動は止めない(§16.3)
         return CharacterPack(id=root.name, display_name=root.name, valid=False, error=str(e))

@@ -9,7 +9,12 @@
  * - うとうと(drowsy)・高揚(excited)・眠り(sleeping)は、待機中だけその状態にする
  * - 待機中の顔は「ふつう」ではなく、気分の顔(寂しいときは少し悲しげ、など)に戻す
  */
-import { GestureGate, isGestureName, type GestureLevel } from "./motion/gestures";
+import {
+  GestureGate,
+  isGestureName,
+  type GestureLevel,
+  type GestureSource,
+} from "./motion/gestures";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { onLipsync } from "../voice/lipsyncChannel";
 import type { AvatarStage, Emotion } from "./avatarStage";
@@ -91,6 +96,20 @@ export function useAvatarBehavior(stage: () => AvatarStage | null, options: Beha
     opts.current = options;
   });
   const asleepRef = useRef(false);
+
+  /** 仕草を門番に通して、通れば動かす。動かしたら true(文の切れ目のうなずきを重ねないため) */
+  const tryGesture = useCallback(
+    (name: string, source: GestureSource): boolean => {
+      const gate = gestureGate.current;
+      gate.level = opts.current.gestureLevel;
+      if (!isGestureName(name) || !gate.allow(name, source, performance.now() / 1000)) return false;
+      const st = stage();
+      if (!st) return false;
+      st.playGesture(name);
+      return true;
+    },
+    [stage],
+  );
 
   const applyEmotion = useCallback(
     (e: CoreEmotion) => {
@@ -214,13 +233,7 @@ export function useAvatarBehavior(stage: () => AvatarStage | null, options: Beha
         } else if (cue.kind === "nod") {
           st?.nod();
         } else if (cue.kind === "gesture") {
-          const gate = gestureGate.current;
-          gate.level = opts.current.gestureLevel;
-          if (
-            isGestureName(cue.gesture) &&
-            gate.allow(cue.gesture, cue.source, performance.now() / 1000)
-          )
-            st?.playGesture(cue.gesture);
+          tryGesture(cue.gesture, cue.source);
         } else if (cue.kind === "emotion") {
           applyEmotion(cue.emotion);
         } else if (cue.kind === "bubble") {
@@ -230,7 +243,7 @@ export function useAvatarBehavior(stage: () => AvatarStage | null, options: Beha
           showText(cue.text, false, hold);
         }
       }),
-    [stage, wakeUp, applyEmotion, applyIdleFace, showText],
+    [stage, wakeUp, applyEmotion, applyIdleFace, showText, tryGesture],
   );
 
   // 声に合わせた口パク・吹き出し・表情・文の切れ目のうなずき
@@ -245,11 +258,13 @@ export function useAvatarBehavior(stage: () => AvatarStage | null, options: Beha
         }
         wakeUp();
         st.speakTimeline(msg.visemes ? fromTriples(msg.visemes) : fitText(msg.text, msg.duration));
-        st.nod();
+        // この文の仕草(ADR 0121)。出せたらそれを優先し、出せなかった文だけ切れ目でうなずく
+        const played = msg.gesture ? tryGesture(msg.gesture, msg.gestureSource ?? "guess") : false;
+        if (!played) st.nod();
         if (isCoreEmotion(msg.emotion)) applyEmotion(msg.emotion);
         showText(msg.text, true, (msg.duration + opts.current.bubbleSeconds) * 1000);
       }),
-    [stage, wakeUp, applyEmotion, showText],
+    [stage, wakeUp, applyEmotion, showText, tryGesture],
   );
 
   // 開いたら、チャット窓に今の状態を聞く。居眠りまでの時間もここから数える

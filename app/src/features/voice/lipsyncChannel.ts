@@ -22,6 +22,9 @@ export type LipsyncMessage =
       visemes: VisemeTriple[] | null;
       /** この文の表情(コアの感情の名前)。分からなければ null */
       emotion?: string | null;
+      /** この文の仕草(motion/gestures.ts の名前)と出どころ。無ければ null(ADR 0121) */
+      gesture?: string | null;
+      gestureSource?: "tag" | "guess" | null;
     }
   | { kind: "stop" };
 

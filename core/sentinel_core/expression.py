@@ -8,10 +8,17 @@
    「嬉しい」「申し訳」などの言葉から控えめに推測する。見つからなければ neutral
 
 どちらも「文」(tts/sentences.py と同じ切り方)の単位で決めるので、声の文と表情の切り替えがそろう。
+
+同じ流れで、文ごとの仕草(お辞儀など。gesture.py)も決める(ADR 0121 PR4)。
+仕草タグ `[bow]` も感情タグと同じ括弧なので、ここで一緒に抜き取る。
 """
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
+from sentinel_core import gesture as gestures
+from sentinel_core.gesture import GestureGuesser
 from sentinel_core.tts.sentences import SentenceSplitter
 
 # 画面(アバター)とやりとりする感情の名前。VRM の表情への対応はアバター側が持つ
@@ -58,15 +65,15 @@ def guess_emotion(sentence: str) -> str:
 
 
 class TagFilter:
-    """トークンの流れから感情タグを抜き出す。タグがトークンの境目で割れても扱える。"""
+    """トークンの流れから感情タグと仕草タグを抜き出す。タグがトークンの境目で割れても扱える。"""
 
     def __init__(self) -> None:
         self._pending = ""
 
-    def feed(self, delta: str) -> list[str | Tag]:
+    def feed(self, delta: str) -> list[str | Tag | GestureTag]:
         """文字列とタグを出てきた順に返す。閉じていないタグの候補は次回へ持ち越す。"""
         text, self._pending = self._pending + delta, ""
-        items: list[str | Tag] = []
+        items: list[str | Tag | GestureTag] = []
         buf: list[str] = []
         i = 0
         while i < len(text):
@@ -83,15 +90,15 @@ class TagFilter:
                 buf.append(ch)
                 i += 1
                 continue
-            emotion = normalize(text[i + 1 : close]) if close - i <= MAX_TAG else None
-            if emotion is None:
+            tag = _parse_tag(text[i + 1 : close]) if close - i <= MAX_TAG else None
+            if tag is None:
                 buf.append(ch)
                 i += 1
                 continue
             if buf:
                 items.append("".join(buf))
                 buf = []
-            items.append(Tag(emotion))
+            items.append(tag)
             i = close + 1
             if i < len(text) and text[i] == " ":
                 i += 1  # 「[joy] はい」の空白も一緒に消す
@@ -108,35 +115,87 @@ class Tag(str):
     """TagFilter が返す「感情タグ」。ただの文字列と区別するための印"""
 
 
-class TurnExpression:
-    """1ターン分。トークンを受け取り、画面に出す文字と「閉じた文とその感情」を返す。"""
+class GestureTag(str):
+    """TagFilter が返す「仕草タグ」(gesture.py の名前)。感情タグとも文字列とも区別する"""
 
-    def __init__(self) -> None:
+
+def _parse_tag(inner: str) -> Tag | GestureTag | None:
+    """[...] の中身を感情タグか仕草タグにする。どちらでもなければ None(ただの文字)。"""
+    emotion = normalize(inner)
+    if emotion is not None:
+        return Tag(emotion)
+    gesture = gestures.normalize(inner)
+    return GestureTag(gesture) if gesture is not None else None
+
+
+class Line(NamedTuple):
+    """閉じた 1 文と、その文の表情・仕草。
+
+    gesture が None なら仕草なし。source は "tag"(モデルが書いた)か "guess"(言葉から推測)。
+    cue は推測に使った手がかりの言葉(ログで見直すため。タグなら None)。
+    """
+
+    text: str
+    emotion: str
+    gesture: str | None = None
+    source: str | None = None
+    cue: str | None = None
+
+
+class TurnExpression:
+    """1ターン分。トークンを受け取り、画面に出す文字と「閉じた文とその表情・仕草」を返す。
+
+    guesser が None なら、仕草は言葉から推測しない(タグだけに従う)。
+    """
+
+    def __init__(self, guesser: GestureGuesser | None = None) -> None:
         self._tags = TagFilter()
         self._splitter = SentenceSplitter()
         self._explicit: str | None = None
+        self._guesser = guesser
+        # 仕草タグは次に閉じる文 1 つにだけ付ける(表情のように持ち越さない)
+        self._next_gesture: str | None = None
         # このターンでモデルが書いた感情タグ(書いた順)。疑似感情の「自己申告」に使う(ADR 0118)
         self.tags: list[str] = []
 
-    def feed(self, delta: str) -> tuple[str, list[tuple[str, str]]]:
+    def feed(self, delta: str) -> tuple[str, list[Line]]:
         clean: list[str] = []
-        done: list[tuple[str, str]] = []
+        done: list[Line] = []
         for item in self._tags.feed(delta):
-            if isinstance(item, Tag):
-                # 前の文が句点まで来ていたら、それは前の感情のまま閉じる
+            if isinstance(item, (Tag, GestureTag)):
+                # 前の文が句点まで来ていたら、それは前の感情(・仕草)のまま閉じる
                 done += self._label(self._splitter.close_finished())
-                self._explicit = str(item)
-                self.tags.append(str(item))
+                if isinstance(item, Tag):
+                    self._explicit = str(item)
+                    self.tags.append(str(item))
+                else:
+                    self._next_gesture = str(item)
             else:
                 clean.append(item)
                 done += self._label(self._splitter.feed(item))
         return "".join(clean), done
 
-    def flush(self) -> tuple[str, list[tuple[str, str]]]:
+    def flush(self) -> tuple[str, list[Line]]:
         """ターンの終わり。持ち越していた文字(閉じなかった [ など)と残りの文を返す。"""
         rest = self._tags.flush()
         sentences = self._splitter.feed(rest) + self._splitter.flush()
         return rest, self._label(sentences)
 
-    def _label(self, sentences: list[str]) -> list[tuple[str, str]]:
-        return [(s, self._explicit or guess_emotion(s)) for s in sentences]
+    def _label(self, sentences: list[str]) -> list[Line]:
+        lines: list[Line] = []
+        for s in sentences:
+            emotion = self._explicit or guess_emotion(s)
+            tagged, self._next_gesture = self._next_gesture, None
+            if tagged is not None:
+                # Pack の motion.gestures で使わないことにした仕草は、タグでも出さない
+                if self._guesser is None or tagged in self._guesser.allowed:
+                    lines.append(Line(s, emotion, tagged, "tag"))
+                else:
+                    lines.append(Line(s, emotion))
+                continue
+            guess = self._guesser.guess(s) if self._guesser else None
+            if guess is not None:
+                lines.append(Line(s, emotion, guess.gesture, "guess", guess.cue))
+            else:
+                lines.append(Line(s, emotion))
+        return lines

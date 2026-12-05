@@ -50,6 +50,9 @@ class _Job:
     voice: VoiceParams
     done: bool = False
     emotion: str = "neutral"  # この文の表情(アバター用。expression.py)
+    # この文の仕草(アバター用。gesture.py)と、その出どころ("tag" / "guess")。無ければ None
+    gesture: str | None = None
+    gesture_source: str | None = None
 
 
 # Pack の voice.emotion_styles に書ける名前(ADR 0118 §5)。値は同じ話者のスタイル ID
@@ -99,12 +102,27 @@ class Utterance:
         self._whisper = whisper
         self._seq = 0
 
-    def say(self, text: str, emotion: str = "neutral") -> None:
+    def say(
+        self,
+        text: str,
+        emotion: str = "neutral",
+        gesture: str | None = None,
+        gesture_source: str | None = None,
+    ) -> None:
         speaker = pick_speaker(self._voice.speaker, self._styles, emotion, self._whisper)
         voice = (
             self._voice if speaker == self._voice.speaker else replace(self._voice, speaker=speaker)
         )
-        job = _Job(self._turn, self._session_id, self._seq, text, voice, emotion=emotion)
+        job = _Job(
+            self._turn,
+            self._session_id,
+            self._seq,
+            text,
+            voice,
+            emotion=emotion,
+            gesture=gesture,
+            gesture_source=gesture_source,
+        )
         self._service.enqueue(job)
         self._seq += 1
 
@@ -275,6 +293,9 @@ class SpeechService:
                     "seq": job.seq,
                     "text": job.text,
                     "emotion": job.emotion,
+                    # 仕草は声の文に付けて送り、その文を話し始めたときに動かす(ADR 0121)
+                    "gesture": job.gesture,
+                    "gesture_source": job.gesture_source,
                     **speech_payload(speech),
                 }
             )
