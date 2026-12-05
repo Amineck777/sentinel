@@ -8,6 +8,7 @@
 // チャット窓からの合図で動く(useAvatarBehavior, ADR 0114)。
 // 左クリックは「タッチ・撫で・窓の移動」を押し方で見分ける(touchGesture.ts・touchParts.ts。アバターに触れる機能)。
 import type { IdleActionName } from "./motion/idleLife";
+import { GESTURE_LABEL as MOTION_LABEL, GESTURE_NAMES, toGestureLevel } from "./motion/gestures";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -103,6 +104,7 @@ export function AvatarApp() {
     sleepMinutes: shell.avatarSleepMinutes,
     touchVoice: shell.avatarTouchVoice,
     touchLlm: shell.avatarTouchLlm,
+    gestureLevel: toGestureLevel(shell.avatarGestureLevel),
   });
   // 左ボタンの押し方の見分け(押してから離すまで)。押している間はクリック透過を止める
   const gestureRef = useRef(new GestureTracker());
@@ -503,6 +505,21 @@ export function AvatarApp() {
                 吹き出し
               </button>
               <button onClick={() => sendCue({ kind: "nod" })}>うなずき</button>
+            </div>
+          </section>
+
+          {/* 会話の仕草(ADR 0121 PR3)。量と間隔を無視して必ず出す */}
+          <section>
+            <h2>会話の仕草</h2>
+            <div className="avatar-buttons">
+              {GESTURE_NAMES.map((name) => (
+                <button
+                  key={name}
+                  onClick={() => sendCue({ kind: "gesture", gesture: name, source: "test" })}
+                >
+                  {MOTION_LABEL[name]}
+                </button>
+              ))}
             </div>
           </section>
 

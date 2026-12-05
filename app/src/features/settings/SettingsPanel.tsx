@@ -1,3 +1,5 @@
+import { GestureTry } from "./GestureTry";
+import { toGestureLevel } from "../avatar/motion/gestures";
 import { useEffect, useState } from "react";
 import "./settings.css";
 import type { Health } from "../chat/types";
@@ -143,6 +145,20 @@ export function SettingsPanel(props: {
                   onChange={(e) => void change({ avatarIdleActions: e.target.checked })}
                 />
               </label>
+              <label className="settings__field">
+                <span>会話の仕草の量(お辞儀・胸に手・手で示すなど)</span>
+                <select
+                  className="settings__select"
+                  value={toGestureLevel(settings.avatarGestureLevel)}
+                  onChange={(e) => void change({ avatarGestureLevel: e.target.value })}
+                >
+                  <option value="none">なし</option>
+                  <option value="low">控えめ</option>
+                  <option value="normal">ふつう</option>
+                  <option value="high">多め</option>
+                </select>
+              </label>
+              <GestureTry />
               <label className="settings__row">
                 <span>頭の上に吹き出しを出す</span>
                 <input

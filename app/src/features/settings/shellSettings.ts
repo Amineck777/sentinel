@@ -34,6 +34,8 @@ export type ShellSettings = {
   avatarIdlePose: string;
   /** 待機中のときどきの仕草(髪を耳にかける・エプロンを整える・あくびなど)を出す */
   avatarIdleActions: boolean;
+  /** 会話の仕草の量: "none" / "low"(控えめ)/ "normal" / "high"。使う側で toGestureLevel で読み替える */
+  avatarGestureLevel: string;
   /** 起動時とホットキーでチャットを開くとき、アバターの横に出す */
   chatBesideAvatar: boolean;
   /** アバター窓とチャット窓を一緒に動かす(どちらを動かしても、もう片方が付いてくる) */

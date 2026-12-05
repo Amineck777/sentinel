@@ -37,6 +37,7 @@ import { approach } from "./smooth";
 import { ArmRig } from "./motion/armRig";
 import type { IdlePose } from "./motion/armPoses";
 import { IdleLife, type IdleActionName } from "./motion/idleLife";
+import { GESTURES, type GestureName } from "./motion/gestures";
 
 // 表情の名前は face.ts へ移した。AvatarApp などはこれまでどおりここから読める
 export { EMOTIONS, type Emotion } from "./face";
@@ -236,6 +237,15 @@ export class AvatarStage {
   /** ときどきの仕草をすぐに再生する(試験パネル用) */
   playIdleAction(name: IdleActionName): void {
     this.life.play(name, this.elapsed);
+  }
+
+  /**
+   * 会話の仕草を出す(motion/gestures.ts)。うなずきはこれまでの小さなうなずき(pose.ts)を使う。
+   * 出すかどうか(量・間隔)は呼ぶ側の GestureGate が決めてから呼ぶ
+   */
+  playGesture(name: GestureName): void {
+    if (name === "nod") this.posture.nod(this.elapsed);
+    else this.life.playGesture(GESTURES[name], this.elapsed);
   }
 
   /** 撫でられている間は頭を手のほうへ少し傾ける */

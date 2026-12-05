@@ -31,6 +31,11 @@ export type AvatarCue =
   /** 小さくうなずく(送信した瞬間の「はい」) */
   | { kind: "nod" }
   /**
+   * 会話の仕草(ADR 0121)。gesture は motion/gestures.ts の名前。
+   * source: tag = モデルのタグ / guess = 言葉からの推測 / test = 歯車から試す(量と間隔を無視して必ず出す)
+   */
+  | { kind: "gesture"; gesture: string; source: "tag" | "guess" | "test" }
+  /**
    * 疑似感情の気分(ADR 0118)。avatar は待機中の様子(null ならふつうの待機)、
    * face・strength は待機中の顔。会話の出来事ではないので、居眠りの時間は数え直さない
    */

@@ -9,6 +9,7 @@
  * - うとうと(drowsy)・高揚(excited)・眠り(sleeping)は、待機中だけその状態にする
  * - 待機中の顔は「ふつう」ではなく、気分の顔(寂しいときは少し悲しげ、など)に戻す
  */
+import { GestureGate, isGestureName, type GestureLevel } from "./motion/gestures";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { onLipsync } from "../voice/lipsyncChannel";
 import type { AvatarStage, Emotion } from "./avatarStage";
@@ -42,6 +43,8 @@ export type BehaviorOptions = {
   touchVoice: boolean;
   /** 触れたときに、ときどき LLM の一言を使うか(同上) */
   touchLlm: boolean;
+  /** 会話の仕草の量(歯車の「仕草の量」。ADR 0121) */
+  gestureLevel: GestureLevel;
 };
 
 /** コアの感情の名前 → VRM の表情。怒りは落ち着いたキャラに合わせてさらに弱める */
@@ -82,6 +85,8 @@ export function useAvatarBehavior(stage: () => AvatarStage | null, options: Beha
   const wakeTimer = useRef<number | undefined>(undefined);
   // 最新の設定をイベントの中から読むため(購読し直さずに済むように)
   const opts = useRef(options);
+  // 会話の仕草を出しすぎないための門番(量・間隔・1 ターンの上限。motion/gestures.ts)
+  const gestureGate = useRef(new GestureGate());
   useEffect(() => {
     opts.current = options;
   });
@@ -204,8 +209,18 @@ export function useAvatarBehavior(stage: () => AvatarStage | null, options: Beha
         if (cue.kind === "state") {
           setBase(cue.state);
           setDetail(cue.detail);
+          // 送信して考え始めたら、新しいターン(仕草の 1 ターンの上限を数え直す)
+          if (cue.state === "thinking") gestureGate.current.newTurn();
         } else if (cue.kind === "nod") {
           st?.nod();
+        } else if (cue.kind === "gesture") {
+          const gate = gestureGate.current;
+          gate.level = opts.current.gestureLevel;
+          if (
+            isGestureName(cue.gesture) &&
+            gate.allow(cue.gesture, cue.source, performance.now() / 1000)
+          )
+            st?.playGesture(cue.gesture);
         } else if (cue.kind === "emotion") {
           applyEmotion(cue.emotion);
         } else if (cue.kind === "bubble") {

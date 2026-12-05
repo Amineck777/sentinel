@@ -45,6 +45,8 @@ pub struct ShellSettings {
     pub avatar_idle_pose: String,
     /// 待機中のときどきの仕草(髪を耳にかける・エプロンを整える・あくびなど)を出すか(ADR 0121)
     pub avatar_idle_actions: bool,
+    /// 会話の仕草の量: "none" / "low"(控えめ)/ "normal" / "high"。知らない値は控えめ扱い(ADR 0121)
+    pub avatar_gesture_level: String,
     /// チャットをアバターの横に出すか。ホットキーで開くときと、起動時に見る(layout.rs)
     pub chat_beside_avatar: bool,
     /// アバター窓とチャット窓を一緒に動かすか。どちらを動かしても、もう片方が同じだけ付いてくる
@@ -75,6 +77,7 @@ impl Default for ShellSettings {
             avatar_touch_llm: true,
             avatar_idle_pose: "folded".to_string(),
             avatar_idle_actions: true,
+            avatar_gesture_level: "low".to_string(),
             chat_beside_avatar: true,
             windows_move_together: true,
             avatar_hidden_parts: BTreeMap::new(),
