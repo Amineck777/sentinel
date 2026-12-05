@@ -272,6 +272,9 @@ def test_reply_is_spoken_sentence_by_sentence(make_client):
     assert [ch["seq"] for ch in chunks] == [0, 1]
     # 文ごとの表情(アバター用)も一緒に届く。この返事には手がかりの言葉が無いのでふつう
     assert [ch["emotion"] for ch in chunks] == ["neutral", "neutral"]
+    # 文ごとの仕草も声の文に付く(ADR 0121)。「おかえりなさい」で始まる文はお辞儀
+    assert [ch["gesture"] for ch in chunks] == ["bow", None]
+    assert [ch["gesture_source"] for ch in chunks] == ["guess", None]
     first = chunks[0]
     assert first["format"] == "wav" and first["visemes"] == [["aa", 0.0, 0.2]]
     assert base64.b64decode(first["data_b64"])[:4] == b"RIFF"

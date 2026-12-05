@@ -123,6 +123,17 @@ describe("AvatarDirector", () => {
     d.dispose();
   });
 
+  it("仕草も声が無いときだけここから送る(声があるときは声の文に付いて届く。ADR 0121)", () => {
+    const d = new AvatarDirector();
+    d.gesture("bow", "guess");
+    expect(sent).toContainEqual({ kind: "gesture", gesture: "bow", source: "guess" });
+    sent.length = 0;
+    d.setVoiceExpected(true);
+    d.gesture("wave", "tag");
+    expect(sent.some((c) => c.kind === "gesture")).toBe(false);
+    d.dispose();
+  });
+
   it("アバター窓が開き直したら、今の状態と最後の気分を送り直す", () => {
     const d = new AvatarDirector();
     d.mood("drowsy", "neutral", 0.4);

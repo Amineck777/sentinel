@@ -177,6 +177,7 @@ def _wire_conversation(
         speech=app.state.speech,
         short_term_tokens=int(settings.data["memory"]["short_term_tokens"]),
         session_resume_hours=float(settings.data["memory"]["session_resume_hours"]),
+        gesture_tags=bool(settings.data["motion"]["ask_llm_for_tags"]),
     )
 
 

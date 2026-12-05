@@ -45,6 +45,9 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
       } else if (e.type === "emotion") {
         if (sessionRef.current && e.session_id !== sessionRef.current) return;
         director.emotion(e.emotion);
+      } else if (e.type === "gesture") {
+        if (sessionRef.current && e.session_id !== sessionRef.current) return;
+        director.gesture(e.gesture, e.source);
       } else if (e.type === "tool_started") {
         if (sessionRef.current && e.session_id !== sessionRef.current) return;
         // 検索を始めた。決まった一言をアバターの吹き出しへ(声がオンならコアが読み上げる)
