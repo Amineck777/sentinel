@@ -510,6 +510,15 @@ CREATE TABLE IF NOT EXISTS touch_log (
 CREATE INDEX IF NOT EXISTS idx_touch_log_day ON touch_log(character_id, day)
 """
 
+# 版21: 返事の時間を段階ごとに残す(「返事が遅い」の原因を計測する)
+# - turn_logs.timings: そのターンの段階ごとの時間(JSON。sentinel_core/turn_timing.py の TurnTimer)。
+#   {"marks": {段階: 開始から何 ms 後}, "spans": {段階: 何 ms かかった},
+#    "loaded": モデルが読み込み済みか, "gpu_percent": GPU に載っている割合, ...}。
+#   声の時間は読み上げが終わってから書き足す
+_V21 = """
+ALTER TABLE turn_logs ADD COLUMN timings TEXT
+"""
+
 MIGRATIONS: list[str] = [
     _V1,
     _V2,
@@ -531,6 +540,7 @@ MIGRATIONS: list[str] = [
     _V18,
     _V19,
     _V20,
+    _V21,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 

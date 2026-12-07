@@ -6,6 +6,20 @@ import type { VoicePlayer } from "../voice/voicePlayer";
 import { Msg, Searching } from "./types";
 
 /**
+ * 返事の時間を画面側でも測る(開発版だけ。「返事が遅い」の原因の計測)。
+ * コアは段階ごとの時間を観測ログに残しているが、WebSocket で届いてから画面に描かれるまでは
+ * コアからは見えない。そこで、送信ボタンを押してからの時間を開発者ツールのコンソールに出す。
+ * 配布版(npm run build)では import.meta.env.DEV が false になり、何もしない。
+ */
+type TurnClock = { sentAt: number; firstToken?: number; firstAudio?: number };
+
+function logTiming(clock: TurnClock | null, what: string): void {
+  if (!import.meta.env.DEV || !clock) return;
+  const ms = Math.round(performance.now() - clock.sentAt);
+  console.info(`[返事の時間] ${what}: 送信から ${ms}ms`);
+}
+
+/**
  * 会話状態: WSイベント(token / message_done / notice / 検索の知らせ)の購読と送信。
  * 他セッション由来のイベントは session_id で除外する。
  */
@@ -14,6 +28,8 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
   // ネット検索の最中か(ADR 0119)。null なら検索していない
   const [searching, setSearching] = useState<Searching | null>(null);
   const sessionRef = useRef<string | null>(null);
+  // いまのターンの計測(送信した時刻と、最初の字・最初の声が届いた時刻)
+  const clockRef = useRef<TurnClock | null>(null);
 
   useEffect(() => {
     if (!core) return;
@@ -21,6 +37,13 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
       if (e.type === "token") {
         // 送信直後は session_id 未確定(POST応答前)なので null の間は受け入れる
         if (sessionRef.current && e.session_id !== sessionRef.current) return;
+        const clock = clockRef.current;
+        if (clock && clock.firstToken === undefined) {
+          clock.firstToken = performance.now();
+          logTiming(clock, "最初の字が届いた");
+          // 次の描画のあと = 画面に字が見えた時刻。届いた時刻との差が画面側の遅れ
+          requestAnimationFrame(() => logTiming(clock, "最初の字が画面に出た"));
+        }
         director.token(e.delta);
         setMsgs((prev) => {
           const last = prev[prev.length - 1];
@@ -31,12 +54,18 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
         });
       } else if (e.type === "message_done") {
         if (sessionRef.current && e.session_id !== sessionRef.current) return;
+        logTiming(clockRef.current, "返事の文字が出そろった");
         director.messageDone();
         setMsgs((prev) =>
           prev.map((m, i) => (i === prev.length - 1 ? { ...m, pending: false } : m)),
         );
       } else if (e.type === "audio_chunk") {
         if (sessionRef.current && e.session_id !== sessionRef.current) return;
+        const clock = clockRef.current;
+        if (clock && clock.firstAudio === undefined) {
+          clock.firstAudio = performance.now();
+          logTiming(clock, "最初の声が届いた");
+        }
         director.audioArrived();
         player.enqueue(e);
       } else if (e.type === "mood") {
@@ -119,6 +148,7 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
     if (!core) return;
     player.stop(); // 話している途中でも、こちらが話しかけたら黙る
     director.startTurn(true);
+    clockRef.current = { sentAt: performance.now() }; // ここから返事の時間を測る
     setMsgs((prev) => [...prev, { role: "user", text: content }]);
     try {
       const r = await api<{ session_id: string }>(core, "/chat", {

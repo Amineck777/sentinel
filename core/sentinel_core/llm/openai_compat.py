@@ -143,9 +143,49 @@ class OpenAICompatClient:
         except (KeyError, IndexError, TypeError, ValueError) as e:  # 応答の形が想定外
             raise LLMUnavailableError(f"推論サーバーの応答を読めませんでした: {e}") from e
 
+    async def model_status(self, model: str | None = None) -> dict[str, Any] | None:
+        """今そのモデルが読み込まれているか・GPU にどれだけ載っているか(返事の遅さの計測用)。
+
+        Ollama 本来の API(/api/ps = `ollama ps` と同じ中身)に聞く。OpenAI 互換の口では
+        「読み込みにかかった時間」が返ってこないので、返事の前に読み込み済みかを見ておけば、
+        LLM の待ち時間が長いターンが「読み込み直し」のせいかどうかを見分けられる。
+        - loaded: 読み込み済みなら True。False なら、このターンはモデルの読み込みから始まる
+        - gpu_percent: モデルのうち VRAM に載っている割合。100 未満なら一部が CPU で動き、遅くなる
+        Ollama 以外のサーバー・時間切れなどで分からなければ None(会話は止めない)。
+        """
+        use_model = _with_tag(model or self._model)
+        base = self._endpoint.rstrip("/")
+        base = base[: -len("/v1")] if base.endswith("/v1") else base
+        try:
+            # 返事を待たせないよう、短い時間で諦める(手元の Ollama ならふつう数ミリ秒で返る)
+            r = await self._client.get(f"{base}/api/ps", timeout=0.5)
+            r.raise_for_status()
+            models = r.json().get("models") or []
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return None
+        for m in models:
+            if not isinstance(m, dict) or _with_tag(str(m.get("name") or "")) != use_model:
+                continue
+            size = int(m.get("size") or 0)
+            vram = int(m.get("size_vram") or 0)
+            return {
+                "loaded": True,
+                "gpu_percent": round(vram * 100 / size) if size else None,
+                # 読み込まれている文脈の長さ(新しい Ollama だけが返す)。num_ctx の確認用
+                "context_length": m.get("context_length"),
+                # ほかに読み込まれているモデルの数(VRAM の取り合いの手がかり)
+                "others_loaded": len(models) - 1,
+            }
+        return {"loaded": False, "gpu_percent": None, "others_loaded": len(models)}
+
     async def is_reachable(self) -> bool:
         try:
             r = await self._client.get(f"{self._endpoint}/models", timeout=3)
             return r.status_code < 500
         except httpx.HTTPError:
             return False
+
+
+def _with_tag(name: str) -> str:
+    """Ollama のモデル名をそろえる。タグを省いた "eva" は "eva:latest" と同じもの。"""
+    return name if ":" in name else name + ":latest"

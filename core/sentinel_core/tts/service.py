@@ -15,6 +15,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import logging
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -22,6 +25,9 @@ from sentinel_core.character.registry import CharacterRegistry
 from sentinel_core.db import Store
 from sentinel_core.events import EventHub
 from sentinel_core.tts.base import Speech, TTSEngine, TTSUnavailableError, VoiceParams
+from sentinel_core.turn_timing import TurnTimer
+
+log = logging.getLogger("sentinel.tts")
 
 ENABLED_KEY = "voice.enabled"
 SPEAKER_KEY = "voice.speaker."  # + キャラID(汎用モードは "none")
@@ -53,6 +59,8 @@ class _Job:
     # この文の仕草(アバター用。gesture.py)と、その出どころ("tag" / "guess")。無ければ None
     gesture: str | None = None
     gesture_source: str | None = None
+    # この文を積んだターンの読み上げ。合成の時間を、そのターンの計測(TurnTimer)に入れるため
+    utter: Utterance | None = None
 
 
 # Pack の voice.emotion_styles に書ける名前(ADR 0118 §5)。値は同じ話者のスタイル ID
@@ -93,8 +101,14 @@ class Utterance:
         voice: VoiceParams,
         styles: dict[str, int] | None = None,
         whisper: bool = False,
+        timer: TurnTimer | None = None,
     ):
         self._service = service
+        # そのターンの計測(返事の遅さの原因を見るため)。合成の時間と最初の声の時刻をここへ入れる
+        self.timer = timer
+        # 読み上げが終わったか(audio_done を送ったか)と、終わったときに呼ぶ関数(計測の保存)
+        self._done = False
+        self._on_done: Callable[[], None] | None = None
         self._turn = turn
         self._session_id = session_id
         self._voice = voice
@@ -122,14 +136,37 @@ class Utterance:
             emotion=emotion,
             gesture=gesture,
             gesture_source=gesture_source,
+            utter=self,
         )
         self._service.enqueue(job)
         self._seq += 1
 
     def finish(self) -> None:
         self._service.enqueue(
-            _Job(self._turn, self._session_id, self._seq, "", self._voice, done=True)
+            _Job(self._turn, self._session_id, self._seq, "", self._voice, done=True, utter=self)
         )
+
+    def when_done(self, fn: Callable[[], None]) -> None:
+        """読み上げが終わったら fn を呼ぶ(もう終わっていれば、すぐ呼ぶ)。
+
+        声は返事の文字より遅れて終わることが多く、観測ログを書いた時点ではまだ合成中のことがある。
+        そこで ChatService は、終わったときに声の時間を観測ログへ書き足す関数をここに渡す。
+        """
+        if self._done:
+            fn()
+        else:
+            self._on_done = fn
+
+    def mark_finished(self) -> None:
+        """作業タスクが、このターンの終わり(audio_done)を送ったときに呼ぶ。"""
+        self._done = True
+        if self._on_done is not None:
+            fn, self._on_done = self._on_done, None
+            # 計測の書き足しに失敗しても、読み上げの作業タスクは止めない
+            try:
+                fn()
+            except Exception:
+                log.exception("声の時間を記録できませんでした")
 
 
 class SpeechService:
@@ -235,10 +272,16 @@ class SpeechService:
                 out[k] = v
         return out
 
-    def begin(self, session_id: str, mood: dict[str, Any] | None = None) -> Utterance | None:
+    def begin(
+        self,
+        session_id: str,
+        mood: dict[str, Any] | None = None,
+        timer: TurnTimer | None = None,
+    ) -> Utterance | None:
         """新しいターンの読み上げを始める。声がオフなら None(何もしない)。
 
         mood は疑似感情の気分(emotion/engine/views.py の mood)。話す速さ(±5%)とささやきに使う。
+        timer はそのターンの計測。合成の時間と、最初の声が出せた時刻を入れる。
         """
         if not (self._engine and self.enabled):
             return None
@@ -255,6 +298,7 @@ class SpeechService:
             voice,
             styles=self.emotion_styles(),
             whisper=bool(mood and mood.get("whisper")),
+            timer=timer,
         )
 
     def enqueue(self, job: _Job) -> None:
@@ -265,16 +309,28 @@ class SpeechService:
             job = await self._queue.get()
             if job.turn < self._turn:
                 continue  # もっと新しいターンが始まった。古い文は読まない
+            timer = job.utter.timer if job.utter else None
             if job.done:
                 await self._hub.publish(
                     {"type": "audio_done", "session_id": job.session_id, "turn": job.turn}
                 )
+                if timer:
+                    timer.mark("audio_done")
+                if job.utter:
+                    job.utter.mark_finished()
                 continue
             if job.turn == self._failed_turn:
                 continue  # このターンはもう失敗を通知した
             try:
                 assert self._engine is not None  # begin() がエンジン無しでは Utterance を作らない
+                started = time.monotonic()
                 speech = await self._engine.synthesize(job.text, job.voice)
+                if timer:
+                    # 合成にかかった時間。1文目は「声が出るまでの待ち」に直結するので別にも残す
+                    ms = round((time.monotonic() - started) * 1000)
+                    timer.add_span("tts_total", ms)
+                    if job.seq == 0:
+                        timer.add_span("tts_first", ms)
             except TTSUnavailableError as e:
                 self._failed_turn = job.turn
                 await self._hub.publish({"type": "notice", "level": "warn", "text": str(e)})
@@ -299,6 +355,8 @@ class SpeechService:
                     **speech_payload(speech),
                 }
             )
+            if timer:
+                timer.mark("first_audio")  # 最初の声を画面へ送れた時刻(2文目からは変わらない)
 
     async def aclose(self) -> None:
         if self._worker:

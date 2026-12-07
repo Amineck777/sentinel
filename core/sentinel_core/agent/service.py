@@ -38,6 +38,7 @@ from sentinel_core.memory.recall import Recaller, RecallResult
 from sentinel_core.memory.scheduler import MemoryScheduler
 from sentinel_core.token_budget import estimate_message_tokens
 from sentinel_core.tts.service import SpeechService, Utterance
+from sentinel_core.turn_timing import TurnTimer, summary_line
 
 log = logging.getLogger("sentinel.chat")
 
@@ -110,14 +111,14 @@ class _ReplyStream:
         self,
         hub: EventHub,
         session_id: str,
-        t0: float,
+        timer: TurnTimer,
         bias: str | None,
         utter: Utterance | None,
         guesser: GestureGuesser | None = None,
     ) -> None:
         self._hub = hub
         self._session_id = session_id
-        self._t0 = t0
+        self._timer = timer  # ターンの計測(段階ごとの時間。turn_timing.py)
         self._bias = bias  # 強い気持ちのときに寄せる顔(気分から)
         self._utter = utter
         self._shown_emotion = "neutral"
@@ -129,7 +130,8 @@ class _ReplyStream:
     async def emit(self, clean: str, sentences: list[Line]) -> None:
         if clean and self.first_token_ms is None:
             # 最初の文字が画面に出るまでの時間。体感の速さに一番効く数字
-            self.first_token_ms = int((time.monotonic() - self._t0) * 1000)
+            self.first_token_ms = self._timer.since_start()
+            self._timer.mark("first_token")
         if clean:
             self.parts.append(clean)
             await self._hub.publish(
@@ -392,48 +394,61 @@ class ChatService:
         # --- 自己観測ログ用の計測(ADR 0116 論点7)---
         # 記憶を思い出す時間・検索の時間も、マスターが待つ時間に入るので、ここから測る
         started_at = now_iso()
-        t0 = time.monotonic()
+        # 段階ごとの時間(「返事が遅い」の原因を数字で見るため。turn_timing.py)
+        timer = TurnTimer()
         model = self.active_model()
+        # モデルが読み込み済みか・GPU に載り切っているかを、送る前に見ておく。
+        # 読み込みから始まるターンは LLM の待ちが数秒のびるので、遅い原因の見分けに使う
+        with timer.span("probe"):
+            status = await self._model_status(model)
+        if status is not None:
+            timer.info.update(status)
         # 今の気分(脳波モード・強い気持ち)。声のスタイルと速さ、表情の寄せ方に使う
         mood = self._mood_now()
         # 声がオンなら、文が閉じるたびに合成を始める(全文を待たずに話し始める)。
         # 検索の前に始めるのは、「お調べします」の一言を先に読み上げるため
-        utter = self._speech.begin(session_id, mood) if self._speech else None
+        utter = self._speech.begin(session_id, mood, timer) if self._speech else None
         search = await self._search_step(session_id, cue, force_search, pack, utter)
-        prompt = await self._build_prompt(session_id, cue, pack, search)
+        if search.elapsed_ms is not None:
+            timer.add_span("search", search.elapsed_ms)
+        prompt = await self._build_prompt(session_id, cue, pack, search, timer)
+        timer.mark("prompt")  # 送る文ができた。ここから先が LLM の待ち
         reply = _ReplyStream(
             self._hub,
             session_id,
-            t0,
+            timer,
             mood.get("bias_face") if mood else None,
             utter,
             _guesser_for(pack),
         )
-        error = await self._stream_reply(prompt.messages, pack, reply, utter)
+        error = await self._stream_reply(prompt.messages, pack, reply, utter, timer)
 
         # 保存するのはモデルが実際に生成した文だけ(途中で切れた場合はそこまで)。
         # 何も生成されなかったターンは assistant 発言を作らない
         full = "".join(reply.parts)
         # 検索の結果を使って答えたなら、出典も一緒に残す(記憶づくりは中身を事実にしない)
         sources = _sources_record(search.research)
-        mid = (
-            self._store.add_message(
-                session_id,
-                "assistant",
-                full,
-                model=model,
-                character_id=character_id,
-                sources=sources,
+        with timer.span("save"):
+            mid = (
+                self._store.add_message(
+                    session_id,
+                    "assistant",
+                    full,
+                    model=model,
+                    character_id=character_id,
+                    sources=sources,
+                )
+                if full
+                else None
             )
-            if full
-            else None
-        )
-        if self._affect and mid and reply.expr.tags:
-            # エヴァが自分で書いた感情タグを、弱い気持ちとして残す(自己申告なので弱く)
-            with contextlib.suppress(Exception):
-                self._affect.on_reply(character_id, reply.expr.tags, mid)
+            if self._affect and mid and reply.expr.tags:
+                # エヴァが自分で書いた感情タグを、弱い気持ちとして残す(自己申告なので弱く)
+                with contextlib.suppress(Exception):
+                    self._affect.on_reply(character_id, reply.expr.tags, mid)
+        total_ms = timer.since_start()
+        timer.marks["total"] = total_ms
         # 返答できなかったターンも、失敗の記録として観測ログには残す
-        self._log_turn(
+        turn_id = self._log_turn(
             session_id=session_id,
             message_id=mid,
             character_id=character_id,
@@ -444,11 +459,17 @@ class ChatService:
             messages=prompt.messages,
             started_at=started_at,
             first_token_ms=reply.first_token_ms,
-            total_ms=int((time.monotonic() - t0) * 1000),
+            total_ms=total_ms,
             error=error,
             affect=prompt.affect_log,
             search_ms=search.elapsed_ms,
+            timings=timer.as_dict(),
         )
+        # 段階ごとの時間を1行でコアのログへ(起動したターミナルで、そのまま見られるように)
+        log.info("返事の時間: %s", summary_line(timer.as_dict()))
+        if utter and turn_id:
+            # 声は文字より遅れて終わる。読み上げが終わったら、声の時間を観測ログに書き足す
+            utter.when_done(lambda: self._save_voice_timings(turn_id, timer))
         if mid is None:
             return
         if sources is not None:
@@ -541,25 +562,31 @@ class ChatService:
         cue: str | None,
         pack: CharacterPack | None,
         search: _Search | None = None,
+        timer: TurnTimer | None = None,
     ) -> _Prompt:
         """1. LLM に送る文: 人格 → 内面メモ → 記憶(system)、直近の会話、合図。
 
         検索したターンは、最後の発言の前に検索結果を付ける。
         """
+        timer = timer or TurnTimer()  # 計測を渡されないとき(テストなど)は捨てる計測で測る
         messages: list[dict[str, str]] = []
         # 人格の文(None なら system を送らない)。決め方は prompts.build_system
         persona = build_system(pack, self._characters.active_fragment())
         # 短期記憶: 直近の会話を、トークン数の上限まで新しい順に(db/store.py)
-        history = self._store.recent_history_rows(session_id, self._short_term_tokens)
-        # 長期記憶: 今の一言に合う記憶を思い出し、人格の文の後ろに足す(ADR 0116 論点4)
-        system, recalled, query_id = await self._with_memory(
-            persona, history, cue, pack is not None
-        )
-        # 今日の触れ合い(アバターに触れる機能。ADR 0120)。キャラがあるときだけ
-        if pack is not None:
-            system = self._with_touch(system, persona)
-        # 内面メモ(今の体の調子と気持ちを言葉で)。人格の文と記憶の間に入れる(ADR 0118 §6)
-        system, affect_log = self._with_affect(system, persona, pack)
+        with timer.span("history"):
+            history = self._store.recent_history_rows(session_id, self._short_term_tokens)
+        # 長期記憶: 今の一言に合う記憶を思い出し、人格の文の後ろに足す(ADR 0116 論点4)。
+        # 埋め込み(CPU)と SQLite の検索が入るので、ここは別に測る
+        with timer.span("recall"):
+            system, recalled, query_id = await self._with_memory(
+                persona, history, cue, pack is not None
+            )
+        with timer.span("affect"):
+            # 今日の触れ合い(アバターに触れる機能。ADR 0120)。キャラがあるときだけ
+            if pack is not None:
+                system = self._with_touch(system, persona)
+            # 内面メモ(今の体の調子と気持ちを言葉で)。人格の文と記憶の間に入れる(ADR 0118 §6)
+            system, affect_log = self._with_affect(system, persona, pack)
         # 検索結果の欄(ADR 0119)
         block = search.block(self._research) if search and self._research else None
         if system is not None and block:
@@ -594,12 +621,19 @@ class ChatService:
         pack: CharacterPack | None,
         reply: _ReplyStream,
         utter: Utterance | None,
+        timer: TurnTimer | None = None,
     ) -> str | None:
         """2. LLM の返事を流す。失敗したら画面へ知らせ、その文(観測ログ用)を返す。"""
         error: str | None = None
         try:
             async for delta in self._llm.stream_chat(messages, model=pack.model if pack else None):
+                if timer:
+                    # LLM から最初のかけらが届いた時刻。感情タグだけのかけらもあるので、
+                    # 画面に字が出る時刻(first_token)とは少しずれることがある
+                    timer.mark("llm_first")
                 await reply.emit(*reply.expr.feed(delta))
+            if timer:
+                timer.mark("llm_done")
         except LLMUnavailableError as e:
             # オフライン応答などの案内文は通知として見せ、履歴には残さない
             error = str(e)
@@ -699,13 +733,15 @@ class ChatService:
         error: str | None,
         affect: dict[str, Any] | None = None,
         search_ms: int | None = None,
-    ) -> None:
-        """自己観測ログを1件書く。ログの失敗で会話を止めないよう、例外は握りつぶす。"""
+        timings: dict[str, Any] | None = None,
+    ) -> str | None:
+        """自己観測ログを1件書き、その ID を返す。ログの失敗で会話を止めないよう、例外は握りつぶす
+        (書けなかったときは None)。"""
         # 推論サーバーが返したトークン数(返さないサーバーや失敗時は None)
         usage = getattr(self._llm, "last_usage", None) or {}
         # 観測ログは「無くても会話は続く」もの。書けなくても(DB のロック等)会話は止めない
-        with contextlib.suppress(Exception):
-            self._store.add_turn_log(
+        try:
+            return self._store.add_turn_log(
                 session_id=session_id,
                 message_id=message_id,
                 character_id=character_id,
@@ -728,7 +764,37 @@ class ChatService:
                 # そのターンの体の調子と気持ち(数値)。言葉の内面メモが何から来たかを後で追える
                 affect=affect,
                 search_ms=search_ms,
+                timings=timings,
             )
+        except Exception:
+            return None
+
+    def _save_voice_timings(self, turn_id: str, timer: TurnTimer) -> None:
+        """読み上げが終わったあと、声の時間も入った計測で観測ログを書き直し、ログに1行出す。"""
+        with contextlib.suppress(Exception):
+            self._store.set_turn_timings(turn_id, timer.as_dict())
+        spans = timer.spans
+        log.info(
+            "声の時間: 最初の声 @%sms / 1文目の合成 %sms / 合成の合計 %sms / 声おわり @%sms",
+            timer.marks.get("first_audio", "-"),
+            spans.get("tts_first", "-"),
+            spans.get("tts_total", "-"),
+            timer.marks.get("audio_done", "-"),
+        )
+
+    async def _model_status(self, model: str) -> dict[str, Any] | None:
+        """LLM のモデルが読み込み済みか・GPU に載り切っているか(分からなければ None)。
+
+        テスト用の偽物の LLM など、model_status を持たない係では聞かない。
+        """
+        probe = getattr(self._llm, "model_status", None)
+        if probe is None:
+            return None
+        try:
+            got = await probe(model)
+        except Exception:
+            return None
+        return got if isinstance(got, dict) else None
 
 
 def _sources_record(research: Research | None) -> dict[str, Any] | None:
