@@ -93,7 +93,8 @@ three-vrm で VRM モデルを表示する。詳しくは `docs/learning/04-avat
 トレイの SENTINEL アイコンからも「アバターを表示/隠す」「設定…」を選べる。
 
 **ブラウザで試す:** `cd app; npm run dev` → http://localhost:5173/avatar.html(画面に `.vrm` をドロップ。
-または `app\.env.local` に `SENTINEL_AVATAR_VRM=C:/path/to/model.vrm` の1行。このファイルも `.gitignore` 済み)
+または `app\.env.local` に `SENTINEL_AVATAR_VRM=C:/path/to/model.vrm` の1行。このファイルも `.gitignore` 済み。
+モーションファイルを試すときは `SENTINEL_AVATAR_MOTIONS=C:/path/to/motions` も書ける。ADR 0121)
 
 ## 設定画面
 

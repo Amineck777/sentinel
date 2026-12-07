@@ -38,6 +38,8 @@ import { ArmRig } from "./motion/armRig";
 import type { IdlePose } from "./motion/armPoses";
 import { IdleLife, type IdleActionName } from "./motion/idleLife";
 import { GESTURES, type GestureName } from "./motion/gestures";
+import { ClipPlayer, loadClip } from "./motion/clips";
+import type { ClipName } from "./motion/clipMap";
 
 // 表情の名前は face.ts へ移した。AvatarApp などはこれまでどおりここから読める
 export { EMOTIONS, type Emotion } from "./face";
@@ -62,6 +64,20 @@ const FPS: Record<AvatarState, number> = {
   excited: 30,
   error: 15,
 };
+
+/** モーションフォルダから読んだ 1 ファイル(AvatarApp が Rust か開発サーバーから読んで渡す) */
+export type MotionSource = { name: ClipName; file: string; data: ArrayBuffer };
+/** 読めたか。error が null なら読めた */
+export type MotionLoadResult = { name: ClipName; file: string; error: string | null };
+
+/** 待機ポーズのファイル(idle)を出す状態。ほかの状態は手続きの姿勢(顎に手など)のほうが合う */
+const BASE_CLIP_STATES = new Set<AvatarState>([
+  "idle",
+  "listening",
+  "speaking",
+  "excited",
+  "drowsy",
+]);
 
 export class AvatarStage {
   private readonly renderer: THREE.WebGLRenderer;
@@ -98,6 +114,12 @@ export class AvatarStage {
    * (掛けないと、VRM 0.x では「うつむく」が「上を向く」になる。ADR 0121 PR2 で直した)
    */
   private axisSign = 1;
+  /** モーションファイルのクリップ(motion/clips.ts)。モデルを読むたびに作り直す */
+  private clips: ClipPlayer | null = null;
+  /** 前のフレームのときどきの仕草の名前(始まった瞬間を知るため) */
+  private lastLifeAction: string | null = null;
+  /** 読み込んだモーションファイルの中身。モデルを替えたら、これから作り直す */
+  private motionSources: MotionSource[] = [];
 
   // 状態
   private state: AvatarState = "idle";
@@ -178,6 +200,10 @@ export class AvatarStage {
       console.warn("腕の動きを使えません:", e);
     }
     if (vrm.lookAt) vrm.lookAt.target = this.lookTarget;
+    // モーションファイルは骨の向きの合わせ込みがモデルごとに違うので、モデルを替えたら作り直す
+    this.clips?.dispose();
+    this.clips = new ClipPlayer(vrm);
+    void this.buildClips(vrm, this.motionSources);
     this.current.clear();
     this.frameModel(vrm);
     this.parts = collectParts(vrm.scene);
@@ -191,6 +217,43 @@ export class AvatarStage {
       expressions: vrm.expressionManager?.expressions.map((e) => e.expressionName) ?? [],
       parts: [...this.parts.keys()],
     };
+  }
+
+  /**
+   * モーションファイルを使う(歯車の「モーションフォルダ」。ADR 0121 PR5)。
+   * 同じ名前の仕草は、手続きの動きの代わりにファイルを再生する。空の配列なら手続きの動きだけに戻す。
+   * 読めなかったファイルは理由と一緒に返す(試験パネルに出す)
+   */
+  async setMotions(sources: MotionSource[]): Promise<MotionLoadResult[]> {
+    this.motionSources = sources;
+    const vrm = this.vrm;
+    if (!vrm) return sources.map((m) => ({ name: m.name, file: m.file, error: null }));
+    this.clips?.dispose();
+    this.clips = new ClipPlayer(vrm);
+    return this.buildClips(vrm, sources);
+  }
+
+  /** 読み込んだクリップの名前(試験パネル用) */
+  get clipNames(): ClipName[] {
+    return this.clips?.names ?? [];
+  }
+
+  private async buildClips(vrm: VRM, sources: MotionSource[]): Promise<MotionLoadResult[]> {
+    const player = this.clips;
+    const results: MotionLoadResult[] = [];
+    for (const m of sources) {
+      try {
+        const clip = await loadClip(m.data, m.file, vrm);
+        // 読んでいる間にモデルやフォルダが替わったら、古いクリップは捨てる
+        if (this.clips !== player || !player) return results;
+        player.set(m.name, clip);
+        results.push({ name: m.name, file: m.file, error: null });
+      } catch (e) {
+        console.warn(`モーション ${m.file} を読めませんでした:`, e);
+        results.push({ name: m.name, file: m.file, error: String(e) });
+      }
+    }
+    return results;
   }
 
   /** 衣装の部位ごとの表示/非表示。names に入っている部位だけ隠し、それ以外は表示に戻す(outfit.ts) */
@@ -236,7 +299,9 @@ export class AvatarStage {
 
   /** ときどきの仕草をすぐに再生する(試験パネル用) */
   playIdleAction(name: IdleActionName): void {
-    this.life.play(name, this.elapsed);
+    // ファイルがあればそちらを再生する(手続きの仕草は下で動いても、クリップに隠れる)
+    if (this.clips?.play(name, this.elapsed)) this.life.deferIdle(this.elapsed);
+    else this.life.play(name, this.elapsed);
   }
 
   /**
@@ -244,7 +309,9 @@ export class AvatarStage {
    * 出すかどうか(量・間隔)は呼ぶ側の GestureGate が決めてから呼ぶ
    */
   playGesture(name: GestureName): void {
-    if (name === "nod") this.posture.nod(this.elapsed);
+    // 同じ名前のモーションファイルがあれば、そちらを再生する(PR5)
+    if (this.clips?.play(name, this.elapsed)) this.life.deferIdle(this.elapsed);
+    else if (name === "nod") this.posture.nod(this.elapsed);
     else this.life.playGesture(GESTURES[name], this.elapsed);
   }
 
@@ -454,6 +521,8 @@ export class AvatarStage {
       }
     }
 
+    // クリップが動かした骨を戻してから、手続きの動きを当てる(motion/clips.ts の begin)
+    this.clips?.begin(t);
     // 頭は前のフレームまでの視線の向きを使う(視線は姿勢のあとに更新する)
     const bones = this.posture.update(this.state, t, dt, this.gaze.yaw, this.gaze.pitch);
     // 重心移動と、待機中のときどきの仕草(触れ合いの動きの最中は始めない)
@@ -488,6 +557,13 @@ export class AvatarStage {
       );
     // 腕と指は体の回転を当てた後に合わせる(胸が傾いても組んだ手が体に付いていく)
     this.arms?.update(this.state, this.idlePose, dt, life);
+    // ときどきの仕草が始まったとき、同じ名前のファイルがあればそちらを重ねる
+    if (life.playing && life.playing !== this.lastLifeAction)
+      this.clips?.play(life.playing as ClipName, t);
+    this.lastLifeAction = life.playing;
+    // モーションファイルを手続きの動きの上に重ねる。待機ポーズのファイル(idle)は、手を組む状態で
+    // 手続きの仕草をしていないときだけ出す(考え中の顎に手・困りの手などは手続きの姿勢を見せる)
+    this.clips?.apply(t, dt, BASE_CLIP_STATES.has(this.state) && !life.playing);
 
     const look = this.gaze.update(this.state, t, dt, this.cursor, this.followCursor);
     // 見る先が大きく変わったら、一緒にまばたきする

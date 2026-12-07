@@ -1,4 +1,5 @@
 import { GestureTry } from "./GestureTry";
+import { MotionFolderSection } from "./MotionFolderSection";
 import { toGestureLevel } from "../avatar/motion/gestures";
 import { useEffect, useState } from "react";
 import "./settings.css";
@@ -159,6 +160,7 @@ export function SettingsPanel(props: {
                 </select>
               </label>
               <GestureTry />
+              <MotionFolderSection settings={settings} change={change} />
               <label className="settings__row">
                 <span>頭の上に吹き出しを出す</span>
                 <input

@@ -47,6 +47,9 @@ pub struct ShellSettings {
     pub avatar_idle_actions: bool,
     /// 会話の仕草の量: "none" / "low"(控えめ)/ "normal" / "high"。知らない値は控えめ扱い(ADR 0121)
     pub avatar_gesture_level: String,
+    /// モーションファイル(.vrma・.fbx)を置いたフォルダ。git の外(persona_private\motions\ など)。
+    /// 同じ名前の仕草があれば、手続きの仕草の代わりにファイルを再生する(ADR 0121 PR5・motions.rs)
+    pub avatar_motion_dir: Option<String>,
     /// チャットをアバターの横に出すか。ホットキーで開くときと、起動時に見る(layout.rs)
     pub chat_beside_avatar: bool,
     /// アバター窓とチャット窓を一緒に動かすか。どちらを動かしても、もう片方が同じだけ付いてくる
@@ -78,6 +81,7 @@ impl Default for ShellSettings {
             avatar_idle_pose: "folded".to_string(),
             avatar_idle_actions: true,
             avatar_gesture_level: "low".to_string(),
+            avatar_motion_dir: None,
             chat_beside_avatar: true,
             windows_move_together: true,
             avatar_hidden_parts: BTreeMap::new(),
@@ -175,6 +179,11 @@ pub fn update_settings(
     if let Some(p) = &settings.avatar_model_path {
         if !std::path::Path::new(p).is_file() {
             return Err(format!("ファイルが見つかりません: {p}"));
+        }
+    }
+    if let Some(d) = &settings.avatar_motion_dir {
+        if !std::path::Path::new(d).is_dir() {
+            return Err(format!("フォルダが見つかりません: {d}"));
         }
     }
     // 画面から変な値が来ても壊れないよう、範囲に収める

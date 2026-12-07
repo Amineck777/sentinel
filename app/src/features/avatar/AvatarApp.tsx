@@ -9,6 +9,8 @@
 // 左クリックは「タッチ・撫で・窓の移動」を押し方で見分ける(touchGesture.ts・touchParts.ts。アバターに触れる機能)。
 import type { IdleActionName } from "./motion/idleLife";
 import { GESTURE_LABEL as MOTION_LABEL, GESTURE_NAMES, toGestureLevel } from "./motion/gestures";
+import { CLIP_LABEL } from "./motion/clipMap";
+import { loadMotionFolder } from "./motion/motionFolder";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -20,7 +22,13 @@ import {
   reportAvatarParts,
   type ShellSettings,
 } from "../settings/shellSettings";
-import { AvatarStage, EMOTIONS, type Emotion, type ModelInfo } from "./avatarStage";
+import {
+  AvatarStage,
+  EMOTIONS,
+  type Emotion,
+  type ModelInfo,
+  type MotionLoadResult,
+} from "./avatarStage";
 import { Bubble } from "./Bubble";
 import { ContextMenu, type MenuAction } from "./ContextMenu";
 import { sendCue, type CueState } from "./cueChannel";
@@ -94,6 +102,11 @@ export function AvatarApp() {
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(!IN_TAURI);
   const [shell, setShell] = useState<ShellSettings>(DEFAULT_SHELL_SETTINGS);
+  // モーションファイルの読み込み結果(試験パネルに出す。ADR 0121 PR5)
+  const [motions, setMotions] = useState<{ loaded: MotionLoadResult[]; problems: string[] }>({
+    loaded: [],
+    problems: [],
+  });
 
   const getStage = useCallback(() => stageRef.current, []);
   const getCanvas = useCallback(() => canvasRef.current, []);
@@ -133,6 +146,22 @@ export function AvatarApp() {
   useEffect(() => {
     if (stageRef.current) stageRef.current.idleActionsEnabled = shell.avatarIdleActions;
   }, [shell.avatarIdleActions]);
+  // モーションフォルダ(歯車の「モーションフォルダ」)が変わったら読み直す。
+  // モデルより先に読み終えても、舞台が覚えておいてモデルを読んだときに当てる
+  useEffect(() => {
+    let cancelled = false;
+    loadMotionFolder(IN_TAURI)
+      .then(async ({ sources, plan }) => {
+        const loaded = (await stageRef.current?.setMotions(sources)) ?? [];
+        if (!cancelled) setMotions({ loaded, problems: plan?.problems ?? [] });
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setMotions({ loaded: [], problems: [String(e)] });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [shell.avatarMotionDir]);
 
   const load = useCallback(async (url: string, source: string, modelPath: string | null = null) => {
     const stage = stageRef.current;
@@ -522,6 +551,24 @@ export function AvatarApp() {
               ))}
             </div>
           </section>
+
+          {/* モーションフォルダから読んだファイル(ADR 0121 PR5)。読めなかったものは理由も出す */}
+          {(motions.loaded.length > 0 || motions.problems.length > 0) && (
+            <section>
+              <h2>モーションファイル</h2>
+              <ul className="avatar-motions">
+                {motions.loaded.map((m) => (
+                  <li key={m.name}>
+                    {CLIP_LABEL[m.name]}: {m.file}
+                    {m.error ? ` (読めません: ${m.error})` : ""}
+                  </li>
+                ))}
+                {motions.problems.map((p) => (
+                  <li key={p}>⚠ {p}</li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           {/* 待機中のときどきの仕草を、間隔を待たずに試す(ADR 0121 PR2。手の位置の調整用) */}
           <section>
