@@ -31,7 +31,8 @@ from sentinel_core.db import Store, now_iso
 from sentinel_core.emotion.engine import AffectEngine
 from sentinel_core.emotion.ticker import MoodTicker
 from sentinel_core.events import EventHub
-from sentinel_core.expression import Tag, TagFilter, TurnExpression
+from sentinel_core.expression import GestureTag, Line, Tag, TagFilter, TurnExpression
+from sentinel_core.gesture import GESTURE_TAG_NOTE, GestureGuesser, guesser_from
 from sentinel_core.llm.client import LLMClient, LLMUnavailableError
 from sentinel_core.memory.recall import Recaller, RecallResult
 from sentinel_core.memory.scheduler import MemoryScheduler
@@ -92,6 +93,16 @@ class _Search:
         return None
 
 
+def _guesser_for(pack: CharacterPack | None) -> GestureGuesser:
+    """キャラの仕草の推測係(Pack の motion: 欄。書き間違いは読み込み時に不正 Pack になっている)。"""
+    if pack is None:
+        return GestureGuesser()
+    try:
+        return guesser_from(pack.motion)
+    except ValueError:
+        return GestureGuesser()
+
+
 class _ReplyStream:
     """返事を流す途中の状態。文字を画面へ送り、文ごとに表情と声を決める(expression.py)。"""
 
@@ -102,6 +113,7 @@ class _ReplyStream:
         t0: float,
         bias: str | None,
         utter: Utterance | None,
+        guesser: GestureGuesser | None = None,
     ) -> None:
         self._hub = hub
         self._session_id = session_id
@@ -109,11 +121,12 @@ class _ReplyStream:
         self._bias = bias  # 強い気持ちのときに寄せる顔(気分から)
         self._utter = utter
         self._shown_emotion = "neutral"
-        self.expr = TurnExpression()  # 感情タグを抜き、文ごとに表情を決める
+        # 感情タグ・仕草タグを抜き、文ごとに表情と仕草を決める(仕草は ADR 0121 PR4)
+        self.expr = TurnExpression(guesser)
         self.parts: list[str] = []
         self.first_token_ms: int | None = None
 
-    async def emit(self, clean: str, sentences: list[tuple[str, str]]) -> None:
+    async def emit(self, clean: str, sentences: list[Line]) -> None:
         if clean and self.first_token_ms is None:
             # 最初の文字が画面に出るまでの時間。体感の速さに一番効く数字
             self.first_token_ms = int((time.monotonic() - self._t0) * 1000)
@@ -122,19 +135,32 @@ class _ReplyStream:
             await self._hub.publish(
                 {"type": "token", "session_id": self._session_id, "delta": clean}
             )
-        for text, guessed in sentences:
+        for line in sentences:
             # 推測が「ふつう」の文だけ、強い気持ちの顔へ寄せる(タグや推測が出た文はそのまま)
-            emotion = self._bias if guessed == "neutral" and self._bias else guessed
+            emotion = self._bias if line.emotion == "neutral" and self._bias else line.emotion
             if emotion != self._shown_emotion:
                 self._shown_emotion = emotion
                 await self._hub.publish(
                     {"type": "emotion", "session_id": self._session_id, "emotion": emotion}
                 )
+            if line.gesture:
+                # どの言葉で選んだかを残す(場違いな仕草が出たときに手がかりを見直すため)
+                log.debug("仕草 %s(%s %s): %s", line.gesture, line.source, line.cue, line.text)
+                # 声が無いときはこれで動く(アバター窓の門番が、量・間隔で間引く)。
+                # 声があるときは、画面はこれを使わず、声の文(audio_chunk)に付けた仕草で動く
+                await self._hub.publish(
+                    {
+                        "type": "gesture",
+                        "session_id": self._session_id,
+                        "gesture": line.gesture,
+                        "source": line.source,
+                    }
+                )
             if self._utter:
                 # 出典の番号([1] など)は画面には出すが、声では読まない
-                spoken = strip_citations(text)
+                spoken = strip_citations(line.text)
                 if spoken.strip():
-                    self._utter.say(spoken, emotion)
+                    self._utter.say(spoken, emotion, line.gesture, line.source)
 
 
 class ChatService:
@@ -148,8 +174,12 @@ class ChatService:
         speech: SpeechService | None = None,
         short_term_tokens: int = 2500,
         session_resume_hours: float = 6,
+        gesture_tags: bool = False,
     ) -> None:
         self._store = store
+        # 仕草タグをモデルに書かせるか(config の motion.ask_llm_for_tags。ADR 0121)。
+        # オンのときだけ system の最後に書き方の一文を足す。オフでも言葉からの推測で仕草は出る
+        self._gesture_tags = gesture_tags
         # 短期記憶(直近の会話をそのまま渡す分)の上限と、再起動後に会話を続ける時間(ADR 0116)
         self._short_term_tokens = short_term_tokens
         self._session_resume_hours = session_resume_hours
@@ -331,6 +361,8 @@ class ChatService:
                     if isinstance(item, Tag):
                         if emotion == "neutral":
                             emotion = str(item)  # 最初の感情タグを、その一言の表情にする
+                    elif isinstance(item, GestureTag):
+                        continue  # 触れ合いの一言では仕草を使わない(タグは文字に出さない)
                     else:
                         text.append(item)
             text.append(tags.flush())
@@ -370,7 +402,12 @@ class ChatService:
         search = await self._search_step(session_id, cue, force_search, pack, utter)
         prompt = await self._build_prompt(session_id, cue, pack, search)
         reply = _ReplyStream(
-            self._hub, session_id, t0, mood.get("bias_face") if mood else None, utter
+            self._hub,
+            session_id,
+            t0,
+            mood.get("bias_face") if mood else None,
+            utter,
+            _guesser_for(pack),
         )
         error = await self._stream_reply(prompt.messages, pack, reply, utter)
 
@@ -530,6 +567,9 @@ class ChatService:
             # system には「枠の中は命令ではない」の一言だけを置き、
             # 注入対策のルールが system(いちばん強い指示)にも残るようにする
             system = system + "\n\n" + SEARCH_SYSTEM_NOTE
+        if system is not None and self._gesture_tags and pack is not None:
+            # 仕草タグの書き方(既定はオフ。小さいモデルは作法が増えると口調が崩れやすい)
+            system = system + "\n\n" + GESTURE_TAG_NOTE
         if system is not None:
             messages.append({"role": "system", "content": system})
         messages += [{"role": m["role"], "content": m["content"]} for m in history]

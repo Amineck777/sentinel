@@ -76,6 +76,12 @@ llm:
 # lines:
 #   searching: "少々お待ちくださいませ。お調べいたします。"   # ネット検索を始めるとき
 
+# --- 会話の仕草(ADR 0121)。すべて省略できる(省略したものは標準の値。core/sentinel_core/gesture.py) ---
+# motion:
+#   gestures: [bow, nod, tilt, hand_chest, hand_mouth, think, present, wave]   # 使う仕草
+#   cues:                      # 言葉からの推測の手がかり。書いた仕草だけ標準を置き換える
+#     wave: ["^またね", "いってらっしゃいませ"]   # ^ は文の頭だけ、末尾の $ は文の終わりだけ
+
 # --- 台帳(§19.4)---
 notes: |
   用途: 私的利用限定。

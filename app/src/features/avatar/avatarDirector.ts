@@ -107,6 +107,14 @@ export class AvatarDirector {
     if (!this.voiceExpected && !this.audioThisTurn) sendCue({ kind: "emotion", emotion });
   }
 
+  /**
+   * 文ごとの仕草(ADR 0121)。声があるときは、その文を話し始めたときに lipsync 側から動くので、
+   * ここでは声が無いときだけ送る。出すかどうか(量・間隔)はアバター窓の門番が決める
+   */
+  gesture(gesture: string, source: "tag" | "guess"): void {
+    if (!this.voiceExpected && !this.audioThisTurn) sendCue({ kind: "gesture", gesture, source });
+  }
+
   messageDone(): void {
     this.waiting = false;
     if (!this.audioThisTurn && this.replyText) {

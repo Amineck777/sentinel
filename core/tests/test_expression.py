@@ -55,10 +55,11 @@ def test_guess_takes_first_cue():
 
 def test_explicit_tag_wins_and_persists_until_next():
     t = TurnExpression()
-    got: list[tuple[str, str]] = []
+    lines = []
     for d in ["[fun]嬉しいです。", "次の文です。", "[neutral]", "以上です"]:
-        got += t.feed(d)[1]
-    got += t.flush()[1]
+        lines += t.feed(d)[1]
+    lines += t.flush()[1]
+    got = [(line.text, line.emotion) for line in lines]
     assert got == [("嬉しいです。", "fun"), ("次の文です。", "fun"), ("以上です", "neutral")]
 
 
@@ -84,3 +85,6 @@ def test_chat_strips_tags_and_sends_emotion_events(tmp_path: Path):
     assert text == "お帰りなさいませ。心配しておりました"
     # タグ(joy)は次のタグまで続くので、推測(心配=sorrow)より優先される
     assert [e["emotion"] for e in events if e["type"] == "emotion"] == ["joy"]
+    # 仕草も文ごとに届く(声が無いときはこれで動く)。「お帰りなさいませ」はお辞儀
+    gestures = [(e["gesture"], e["source"]) for e in events if e["type"] == "gesture"]
+    assert gestures == [("bow", "guess")]

@@ -186,6 +186,12 @@ DEFAULTS: dict[str, Any] = {
         "log_keep_days": 30,  # 触れた1回ずつの記録を残す日数(まとめた出来事は消えない)
         "summary_importance": 0.2,  # まとめた出来事の大事さ(0〜1。会話の出来事より低め)
     },
+    # 会話の仕草(ADR 0121)。意味は MAINTENANCE.md「仕草と手の動き」
+    "motion": {
+        # 仕草タグ([bow] など)をモデルに書かせるか。オフでも言葉からの推測で仕草は出る。
+        # 評価セットで口調が崩れないと確かめてからオンにする
+        "ask_llm_for_tags": False,
+    },
     "app": {"language": "ja"},
 }
 

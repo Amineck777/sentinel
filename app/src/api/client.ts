@@ -26,6 +26,8 @@ export type StreamEvent =
   | { type: "audio_done"; session_id: string; turn: number }
   // 文ごとの表情(アバター用)。変わったときだけ届く
   | { type: "emotion"; session_id: string; emotion: CoreEmotion }
+  // 文ごとの仕草(ADR 0121)。仕草のある文だけ届く。声があるときは audio_chunk の gesture で動く
+  | { type: "gesture"; session_id: string; gesture: string; source: "tag" | "guess" }
   // 疑似感情の気分(ADR 0118)。1分ごとと、ターンの始まり・終わりに届く。キャラなしでは届かない
   | {
       type: "mood";

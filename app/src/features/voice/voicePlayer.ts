@@ -17,6 +17,10 @@ export type AudioChunk = {
   visemes: VisemeTriple[] | null;
   /** この文の表情(コアの expression.py が決める)。古いコアには無い */
   emotion?: string;
+  /** この文の仕草(コアの gesture.py が決める。ADR 0121)。無い文・古いコアでは null か無し */
+  gesture?: string | null;
+  /** 仕草の出どころ。"tag" はモデルが書いた、"guess" は言葉から推測した */
+  gesture_source?: "tag" | "guess" | null;
 };
 
 /** 試聴など、ターンに属さない音声 */
@@ -131,6 +135,8 @@ export class VoicePlayer {
               duration: buffer.duration,
               visemes: clip.visemes,
               emotion: clip.emotion ?? null,
+              gesture: clip.gesture ?? null,
+              gestureSource: clip.gesture_source ?? null,
             });
           },
           Math.max(0, (startAt - ctx.currentTime) * 1000),
