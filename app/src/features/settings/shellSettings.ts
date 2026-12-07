@@ -36,6 +36,8 @@ export type ShellSettings = {
   avatarIdleActions: boolean;
   /** 会話の仕草の量: "none" / "low"(控えめ)/ "normal" / "high"。使う側で toGestureLevel で読み替える */
   avatarGestureLevel: string;
+  /** モーションファイル(.vrma・.fbx)のフォルダ。null なら手続きの仕草だけ(ADR 0121 PR5) */
+  avatarMotionDir: string | null;
   /** 起動時とホットキーでチャットを開くとき、アバターの横に出す */
   chatBesideAvatar: boolean;
   /** アバター窓とチャット窓を一緒に動かす(どちらを動かしても、もう片方が付いてくる) */
@@ -107,6 +109,27 @@ export async function onAvatarParts(cb: (p: AvatarParts) => void): Promise<() =>
 export async function getHotkey(): Promise<string | null> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<string | null>("get_hotkey");
+}
+
+/** モーションフォルダの一覧(src-tauri/src/motions.rs)。フォルダが未設定なら null */
+export type MotionFolder = { dir: string; files: string[]; mapping: string | null };
+
+export async function listAvatarMotions(): Promise<MotionFolder | null> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<MotionFolder | null>("list_avatar_motions");
+}
+
+/** モーションフォルダ直下のファイルを 1 つ読む(name は一覧の files の値) */
+export async function readAvatarMotion(name: string): Promise<ArrayBuffer> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<ArrayBuffer>("read_avatar_motion", { name });
+}
+
+/** モーションフォルダを選ぶダイアログ。キャンセルなら null */
+export async function pickMotionDir(): Promise<string | null> {
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const picked = await open({ multiple: false, directory: true });
+  return typeof picked === "string" ? picked : null;
 }
 
 /** .vrm を選ぶダイアログ。キャンセルなら null */

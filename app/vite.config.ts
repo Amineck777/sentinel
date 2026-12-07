@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
@@ -27,11 +28,57 @@ function localAvatarModel(modelPath: string | undefined): Plugin {
   };
 }
 
+/**
+ * 開発サーバー専用: 手元のモーションフォルダ(.vrma・.fbx)を /__avatar/motions/ で返す(ADR 0121 PR5)。
+ * 場所は app/.env.local の SENTINEL_AVATAR_MOTIONS。index.json はフォルダ直下の一覧と motions.yaml の中身
+ * (Tauri の list_avatar_motions と同じ形)。ファイル名に区切り文字を含むものは返さない
+ */
+function localMotions(dir: string | undefined): Plugin {
+  const isMotion = (n: string) => /\.(vrma|fbx)$/i.test(n);
+  return {
+    name: "sentinel-local-motions",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use("/__avatar/motions/", (req, res) => {
+        if (!dir || !fs.existsSync(dir)) {
+          res.statusCode = 404;
+          res.end("SENTINEL_AVATAR_MOTIONS is not set or the folder does not exist");
+          return;
+        }
+        const name = decodeURIComponent((req.url ?? "/").replace(/^\//, "").split("?")[0]);
+        if (name === "index.json") {
+          const files = fs
+            .readdirSync(dir)
+            .filter((n) => isMotion(n) && fs.statSync(path.join(dir, n)).isFile())
+            .sort();
+          const map = path.join(dir, "motions.yaml");
+          const mapping = fs.existsSync(map) ? fs.readFileSync(map, "utf8") : null;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify({ dir, files, mapping }));
+          return;
+        }
+        const file = path.join(dir, name);
+        if (!isMotion(name) || /[\\/:]/.test(name) || !fs.existsSync(file)) {
+          res.statusCode = 404;
+          res.end("not found");
+          return;
+        }
+        res.setHeader("Cache-Control", "no-store");
+        fs.createReadStream(file).pipe(res);
+      });
+    },
+  };
+}
+
 // Tauri開発時もViteをそのまま使う(実装方針 §1: ブラウザ/Tauri両立)
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, fileURLToPath(new URL(".", import.meta.url)), "SENTINEL_");
   return {
-    plugins: [react(), localAvatarModel(env.SENTINEL_AVATAR_VRM)],
+    plugins: [
+      react(),
+      localAvatarModel(env.SENTINEL_AVATAR_VRM),
+      localMotions(env.SENTINEL_AVATAR_MOTIONS),
+    ],
     server: { port: 5173, strictPort: true },
     clearScreen: false,
     build: {

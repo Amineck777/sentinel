@@ -342,6 +342,11 @@ export class IdleLife {
    * 会話の仕草(gestures.ts)を始める。再生中の仕草は止めて差し替える。
    * 次のときどきの仕草までの間隔も取り直す(会話の直後に続けて動かないように)
    */
+  /** 次のときどきの仕草を、少なくとも IDLE_ACTION_GAP.min 秒あとへ回す(ファイルの仕草を再生したとき) */
+  deferIdle(t: number): void {
+    this.nextActionAt = Math.max(this.nextActionAt, t + IDLE_ACTION_GAP.min);
+  }
+
   playGesture(def: { name: string; steps: Step[] }, t: number): void {
     this.action = { def, startedAt: t, kind: "gesture" };
     this.nextActionAt = Math.max(this.nextActionAt, t + IDLE_ACTION_GAP.min);
