@@ -658,6 +658,26 @@ VRM 0.x では骨の x・z 回転の向きが 1.0 と逆なので、`avatarStage
 吹き出しは頭のてっぺん(頭の骨 +0.14m)を画面に写した位置の上に出す(`avatarStage.ts` の `reportHeadTop`。2px 以上動いたときだけ知らせる)。
 開発用ページ(ブラウザ)も OrbitControls をやめて、デスクトップと同じ操作(ホイール・Ctrl+ドラッグ)にした。
 
+### 背景(PR3。`scene/background.ts`・`scene/stageBackground.ts`・`useRoomBackground.ts`・`src-tauri/src/room.rs`)
+
+歯車 →「背景」または右クリック →「背景: 透明 / 部屋」。部屋モードの中身は単色・グラデーション・画像(PR4 で HDRI と glTF の部屋)。
+
+- 部屋モードではクリック透過しない。背景をつかむと窓が動き、体の上なら今までどおり触れる・撫でる
+- 窓の大きさは透明モードと部屋モードで別に覚える(`layout.rs` の `avatar_other_size`。切り替えるときに入れ替え、右下の角は動かさない)。
+  部屋モードは右下の角をつまんで大きさを変えられる。初めは 480×560(`ROOM_DEFAULT_SIZE`)
+- 背景の画像は git の外に置く(おすすめ: `persona_private\backgrounds\`)。CI で .hdr・.exr・.glb を止めている(.png・.jpg は UI で使うので止めていない)
+
+| 値 | 今 | 意味 | こうなったら |
+|---|---|---|---|
+| `MAX_IMAGE_SIDE`(background.ts) | 2048px | 背景の画像の長い辺の上限。超えたら縮めてから GPU へ | 4K 画面で背景がぼやける → 3072 に(VRAM を少し多く使う) |
+| `MAX_BYTES`(room.rs) | 64MB | 読む画像ファイルの大きさの上限 | 大きな写真が読めない → 上げる |
+| `DEFAULT_ROOM_COLORS` | #dfe6f0 → #8e9bb3 | グラデーションの初めの色(Rust の既定値と同じ) | — |
+| `backgroundBrightness` の下限 | 0.45 | 夜に背景を暗くする下限(照明の明るさから決める) | 夜の部屋が暗すぎる → 上げる |
+
+試験パネルの「描画」に「1 フレームの計算」(TypeScript の計算)と「描く命令」(three.js が GPU へ渡すまで)の時間も出る。
+headless Chromium(ソフトウェア描画)での目安は、計算 0.6ms・描く命令 1.4ms。45FPS の持ち時間(約 22ms)よりずっと小さいので、
+重さは TypeScript ではなく GPU 側(三角形の数・画素の数)で決まる(2026-12-08 に悠斗が「Rust にすれば速いか」と聞いた件の答え)。
+
 ### 条件がそろったら見直す
 
 - PC を買い替えたら FPS の上限を 60 に、本物の影(シャドウマップ)を FUTURE_IDEAS から検討する

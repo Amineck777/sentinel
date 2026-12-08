@@ -9,6 +9,7 @@ mod layout;
 mod links;
 mod motions;
 mod outfit;
+mod room;
 mod settings;
 mod sidecar;
 
@@ -157,6 +158,7 @@ fn main() {
             settings::read_avatar_model,
             motions::list_avatar_motions,
             motions::read_avatar_motion,
+            room::read_avatar_room_file,
             avatar::avatar_cursor,
             avatar::show_chat,
             outfit::report_avatar_parts,

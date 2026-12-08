@@ -65,6 +65,14 @@ export type ShellSettings = {
   avatarCameraPreset: string;
   /** 構図からの見る向き(avatar/scene/camera.ts の CameraView と同じ形)。使う側で clampView で収める */
   avatarCameraView: { yaw: number; pitch: number; zoom: number };
+  /** 背景: "transparent"(透明モード)/ "room"(部屋モード)。使う側で toBackgroundMode で読み替える */
+  avatarBackgroundMode: string;
+  /** 部屋の中身: "solid" / "gradient" / "image"。使う側で toRoomKind で読み替える */
+  avatarRoomKind: string;
+  /** 単色・グラデーションの色("#rrggbb" を 2 つ。上・下) */
+  avatarRoomColors: string[];
+  /** 背景の画像ファイル(git の外)。null なら画像なし */
+  avatarRoomFile: string | null;
 };
 
 /**
@@ -150,6 +158,23 @@ export async function readAvatarMotion(name: string): Promise<ArrayBuffer> {
 export async function pickMotionDir(): Promise<string | null> {
   const { open } = await import("@tauri-apps/plugin-dialog");
   const picked = await open({ multiple: false, directory: true });
+  return typeof picked === "string" ? picked : null;
+}
+
+/** 設定した背景の画像ファイルの中身(src-tauri/src/room.rs) */
+export async function readAvatarRoomFile(): Promise<ArrayBuffer> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<ArrayBuffer>("read_avatar_room_file");
+}
+
+/** 背景の画像を選ぶダイアログ。キャンセルなら null */
+export async function pickRoomImage(): Promise<string | null> {
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const picked = await open({
+    multiple: false,
+    directory: false,
+    filters: [{ name: "画像", extensions: ["png", "jpg", "jpeg", "webp"] }],
+  });
   return typeof picked === "string" ? picked : null;
 }
 

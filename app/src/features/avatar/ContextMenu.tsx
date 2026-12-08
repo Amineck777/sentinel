@@ -8,8 +8,10 @@ import { HIT_CLASS } from "./useClickThrough";
 export type ShellMenuAction = "chat" | "memory" | "settings" | "hide" | "quit";
 /** この窓の中で済むカメラの動き(ADR 0122 PR2)。Rust へは送らない */
 export type CameraMenuAction = "camera-full" | "camera-bust" | "camera-face" | "camera-reset";
+/** この窓の中で済む背景の切り替え(ADR 0122 PR3)。設定に書き、Rust が窓の大きさを替える */
+export type BackgroundMenuAction = "background-transparent" | "background-room";
 /** メニューから選べること */
-export type MenuAction = ShellMenuAction | CameraMenuAction;
+export type MenuAction = ShellMenuAction | CameraMenuAction | BackgroundMenuAction;
 
 type Item = { action: ShellMenuAction | "camera-reset"; label: string; icon: React.ReactNode };
 
@@ -18,6 +20,12 @@ const CAMERA_CHIPS: { action: CameraMenuAction; label: string }[] = [
   { action: "camera-full", label: "全身" },
   { action: "camera-bust", label: "胸から上" },
   { action: "camera-face", label: "顔" },
+];
+
+/** 背景のモード。カメラの構図の下に、同じ小さなボタンで並べる */
+const BACKGROUND_CHIPS: { action: BackgroundMenuAction; label: string }[] = [
+  { action: "background-transparent", label: "透明" },
+  { action: "background-room", label: "部屋" },
 ];
 
 /** 並び順。null は区切り線(よく使うものを上、窓を消す・終了は下に分ける) */
@@ -38,9 +46,11 @@ export function ContextMenu(props: {
   x: number;
   y: number;
   onSelect: (action: MenuAction) => void;
+  /** いまの背景のモード(押されている側のボタンに印を付ける) */
+  backgroundMode: "transparent" | "room";
   onClose: () => void;
 }) {
-  const { x, y, onSelect, onClose } = props;
+  const { x, y, onSelect, onClose, backgroundMode } = props;
   const ref = useRef<HTMLDivElement>(null);
   // 窓は細いので、メニューがはみ出すときは窓の中へ押し戻す(描いて大きさが分かってから決める)
   const [pos, setPos] = useState({ left: x, top: y });
@@ -104,6 +114,26 @@ export function ContextMenu(props: {
                     type="button"
                     role="menuitem"
                     className="avatar-menu__chip"
+                    onClick={() => {
+                      onClose();
+                      onSelect(c.action);
+                    }}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+              <div className="avatar-menu__chips">
+                <span className="avatar-menu__chips-label">背景</span>
+                {BACKGROUND_CHIPS.map((c) => (
+                  <button
+                    key={c.action}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={c.action === `background-${backgroundMode}`}
+                    className={`avatar-menu__chip${
+                      c.action === `background-${backgroundMode}` ? " on" : ""
+                    }`}
                     onClick={() => {
                       onClose();
                       onSelect(c.action);

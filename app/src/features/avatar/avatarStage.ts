@@ -51,10 +51,13 @@ import {
   DEFAULT_FPS_CAP,
   effectiveFps,
   FpsMeter,
+  FrameTimer,
   HIT_ALPHA,
   renderPixelRatio,
 } from "./scene/renderBudget";
 import { StageLights } from "./scene/stageLights";
+import { StageBackground, type BackgroundSpec } from "./scene/stageBackground";
+import { backgroundBrightness } from "./scene/background";
 import {
   DEFAULT_VIEW,
   framePreset,
@@ -173,6 +176,10 @@ export class AvatarStage {
   fpsCap = DEFAULT_FPS_CAP;
   /** 実際に描いた回数(試験パネルの「いまの FPS」) */
   private readonly fpsMeter = new FpsMeter();
+  /** 1 フレームの計算と描く命令にかかった時間(試験パネル) */
+  private readonly frameTimer = new FrameTimer();
+  /** 背景(透明モード / 部屋モード。scene/stageBackground.ts) */
+  private readonly background: StageBackground;
   /** カメラの構図(全身・バストアップ・顔)と、そこからの見る向き(scene/camera.ts) */
   private cameraPreset: CameraPreset = "full";
   private cameraView: CameraView = DEFAULT_VIEW;
@@ -202,6 +209,7 @@ export class AvatarStage {
 
     // 光は主光源・環境光・足元の影の 3 つ(scene/stageLights.ts)。値は歯車の「照明」から決める
     this.lights = new StageLights(this.scene);
+    this.background = new StageBackground(this.scene);
     this.updateLighting(true);
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
@@ -330,6 +338,8 @@ export class AvatarStage {
   get stats(): {
     fps: number;
     cap: number;
+    calcMs: number;
+    drawMs: number;
     triangles: number;
     textures: number;
     geometries: number;
@@ -337,6 +347,8 @@ export class AvatarStage {
     const info = this.renderer.info;
     return {
       fps: this.fpsMeter.fps,
+      calcMs: this.frameTimer.calcMs,
+      drawMs: this.frameTimer.drawMs,
       cap: effectiveFps(FPS[this.state], this.fpsCap),
       triangles: info.render.triangles,
       textures: info.memory.textures,
@@ -351,7 +363,16 @@ export class AvatarStage {
     const now = Date.now();
     if (!force && (this.lightPreset !== "auto" || now - this.lightCheckedAt < 30_000)) return;
     this.lightCheckedAt = now;
-    this.lights.apply(resolveLight(this.lightPreset, this.lightCustom, new Date(now)));
+    const light = resolveLight(this.lightPreset, this.lightCustom, new Date(now));
+    this.lights.apply(light);
+    // 部屋モードの背景も、光に合わせて夜は暗くする
+    this.background.setBrightness(backgroundBrightness(light.keyIntensity, light.ambientIntensity));
+  }
+
+  /** 背景を替える(歯車・右クリックメニューの「背景」。ADR 0122 PR3) */
+  setBackground(spec: BackgroundSpec): void {
+    this.background.apply(spec);
+    this.updateLighting(true);
   }
 
   /** 衣装の部位ごとの表示/非表示。names に入っている部位だけ隠し、それ以外は表示に戻す(outfit.ts) */
@@ -531,6 +552,7 @@ export class AvatarStage {
     cancelAnimationFrame(this.frame);
     this.resizeObserver.disconnect();
     this.lights.dispose();
+    this.background.dispose();
     if (this.vrm) VRMUtils.deepDispose(this.vrm.scene);
     this.renderer.dispose();
   }
@@ -581,6 +603,7 @@ export class AvatarStage {
     const h = this.canvas.clientHeight || 1;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
+    this.background.resize(w / h);
     this.camera.updateProjectionMatrix();
     this.lastHeadTop = Number.NaN; // 窓の高さが変わると頭の画面上の位置も変わる
   }
@@ -597,12 +620,15 @@ export class AvatarStage {
     const step = Math.min(this.sinceRender, 0.1);
     this.sinceRender = 0;
     this.elapsed += step;
+    const t0 = performance.now();
     if (this.vrm) {
       this.animate(this.vrm, step);
       this.reportHeadTop(this.vrm);
     }
     this.updateLighting();
+    const t1 = performance.now();
     this.renderer.render(this.scene, this.camera);
+    this.frameTimer.add(t1 - t0, performance.now() - t1);
     this.fpsMeter.tick(now);
     this.readProbe();
   };

@@ -54,6 +54,20 @@ pub struct WindowRect {
 pub struct WindowLayout {
     pub avatar: Option<WindowRect>,
     pub chat: Option<WindowRect>,
+    /// アバター窓の、いまでない背景モードの大きさ(論理ピクセルの幅・高さ。ADR 0122 PR3)。
+    /// 透明モードと部屋モードで窓の大きさを別に覚えるため、切り替えるときに今の大きさとここを入れ替える
+    pub avatar_other_size: Option<(f64, f64)>,
+}
+
+/// 部屋モードを初めて使うときの窓の大きさ(論理ピクセル)。透明モードより少し横に広い
+pub const ROOM_DEFAULT_SIZE: (f64, f64) = (480.0, 560.0);
+/// 透明モードに初めて戻るときの大きさ(tauri.conf.json の avatar 窓と同じ)
+pub const TRANSPARENT_DEFAULT_SIZE: (f64, f64) = (360.0, 560.0);
+
+/// 窓の大きさを変えるとき、右下の角を動かさない左上の位置(物理ピクセル)。
+/// アバターは画面の右下に立たせることが多いので、広げたときに画面の外へはみ出さないように
+pub fn keep_bottom_right(x: i32, y: i32, old: (i32, i32), new: (i32, i32)) -> (i32, i32) {
+    (x + old.0 - new.0, y + old.1 - new.1)
 }
 
 /// 覚えている位置と、保存の予約番号。予約番号は「最後に動いたのはいつか」を見分けるのに使う
@@ -269,6 +283,48 @@ fn restore_rect(win: &WebviewWindow, rect: &WindowRect, all_screens: &[ScreenRec
     true
 }
 
+/// 背景のモードを切り替えたときに呼ぶ(settings.rs の replace から)。
+/// いまの窓の大きさを「もう片方のモードの大きさ」として覚え、これから使うモードの覚えた大きさにする。
+/// 右下の角は動かさない
+pub fn switch_avatar_mode(app: &AppHandle, to_room: bool) {
+    let Some(win) = app.get_webview_window(AVATAR_WINDOW) else {
+        return;
+    };
+    let (Ok(pos), Ok(size), Ok(scale)) =
+        (win.outer_position(), win.inner_size(), win.scale_factor())
+    else {
+        return;
+    };
+    let now: LogicalSize<f64> = PhysicalSize::new(size.width, size.height).to_logical(scale);
+    let next = {
+        let state = app.state::<LayoutState>();
+        let mut layout = state.layout.lock().unwrap();
+        let default = if to_room {
+            ROOM_DEFAULT_SIZE
+        } else {
+            TRANSPARENT_DEFAULT_SIZE
+        };
+        layout
+            .avatar_other_size
+            .replace((now.width, now.height))
+            .unwrap_or(default)
+    };
+    schedule_save(app);
+    let new_px = (
+        (next.0 * scale).round() as i32,
+        (next.1 * scale).round() as i32,
+    );
+    let (x, y) = keep_bottom_right(
+        pos.x,
+        pos.y,
+        (size.width as i32, size.height as i32),
+        new_px,
+    );
+    let _ = win.set_size(LogicalSize::new(next.0, next.1));
+    // 予約付きで動かす(チャット窓が付いてこないように)
+    move_window(app, &win, x, y);
+}
+
 /// 起動時、窓を見せる前に呼ぶ: アバター窓とチャット窓の位置と大きさを戻す。
 /// チャットを横へ置くのは、アバターが見えてから(after_shown)
 pub fn restore(app: &AppHandle) {
@@ -437,6 +493,20 @@ mod tests {
         width: 1920,
         height: 1040,
     };
+
+    #[test]
+    fn mode_switch_keeps_bottom_right_corner() {
+        // 360×560 → 480×560 に広げると、左へ 120 ずれて右下の角は同じ所に残る
+        assert_eq!(
+            keep_bottom_right(1536, 480, (360, 560), (480, 560)),
+            (1416, 480)
+        );
+        // 戻すと元の位置
+        assert_eq!(
+            keep_bottom_right(1416, 480, (480, 560), (360, 560)),
+            (1536, 480)
+        );
+    }
 
     #[test]
     fn avatar_default_is_bottom_right() {
