@@ -256,12 +256,14 @@ class Store:
         traces: Sequence[dict[str, Any]] = (),
         affect: dict[str, Any] | None = None,
         search_ms: int | None = None,
+        timings: dict[str, Any] | None = None,
     ) -> str:
         """返答1回分の観測を記録する(項目の意味は版4の turn_logs と版10の recall_traces)。
 
         traces は思い出した記憶ごとの「なぜ入れたか」(memory/recall.py の RecallResult.trace)。
         affect はそのターンの体と気持ちの要約(版15。emotion/engine/views.py の inner_state)。
         search_ms はそのターンの検索にかかった時間(版19。検索しなければ None)。
+        timings は段階ごとの時間(版21。turn_timing.TurnTimer.as_dict)。
         """
         lid = new_id()
         with closing(self._connect()) as c, c:
@@ -269,7 +271,7 @@ class Store:
                 "INSERT INTO turn_logs(id,session_id,message_id,character_id,model,persona_hash,"
                 "prompt_version,recalled_ids,started_at,first_token_ms,total_ms,"
                 "prompt_tokens_est,prompt_tokens,completion_tokens,error,query_message_id,affect,"
-                "search_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "search_ms,timings) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     lid,
                     session_id,
@@ -289,6 +291,7 @@ class Store:
                     query_message_id,
                     json.dumps(affect, ensure_ascii=False) if affect is not None else None,
                     search_ms,
+                    json.dumps(timings, ensure_ascii=False) if timings is not None else None,
                 ),
             )
             for pos, t in enumerate(traces):
@@ -401,6 +404,30 @@ class Store:
                 "SELECT * FROM turn_logs WHERE session_id=? ORDER BY rowid", (session_id,)
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def set_turn_timings(self, turn_id: str, timings: dict[str, Any]) -> None:
+        """観測ログの段階ごとの時間を書き直す(声の時間は、読み上げが終わってから足すため)。"""
+        with closing(self._connect()) as c, c:
+            c.execute(
+                "UPDATE turn_logs SET timings=? WHERE id=?",
+                (json.dumps(timings, ensure_ascii=False), turn_id),
+            )
+
+    def recent_timings(self, limit: int = 50) -> list[dict[str, Any]]:
+        """段階ごとの時間がある観測ログ(新しい順)。scripts/bench_chat.py の集計で使う。"""
+        with closing(self._connect()) as c:
+            rows = c.execute(
+                "SELECT id, started_at, model, total_ms, first_token_ms, search_ms, "
+                "prompt_tokens, completion_tokens, error, timings FROM turn_logs "
+                "WHERE timings IS NOT NULL ORDER BY rowid DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["timings"] = json.loads(d["timings"])
+            out.append(d)
+        return out
 
     def error_turns(self, limit: int = 100) -> list[dict[str, Any]]:
         """エラーになった返答の観測ログ(新しい順)。記憶の窓の「不具合の記録」で見せる。

@@ -48,6 +48,7 @@
 | 38 | [会話の仕草 8 種と門番](38-avatar-gestures.md) | 仕草は Step 列の差し替えだけ、kind: idle/gesture(会話の仕草は状態が変わっても消さない)、GestureGate(1 ターン 2 回・4 秒・同じ仕草を続けない・推測は量で間引く)、出すかは窓・選ぶのはコア、仕草を試す | 36, 37 |
 | 39 | [コアが文ごとに仕草を選ぶ](39-gesture-tags-and-guessing.md) | タグがあれば従い無ければ言葉から推測(LLM を足さない)、GestureTag を別の型に、タグは次の 1 文だけ、`^` 文頭・`$` 文末の手がかりと並び = 優先度、Line、声の文に載せて話し始めに動かす、ask_llm_for_tags、Pack の motion: | 07, 38 |
 | 40 | [モーションファイルを仕草の代わりに再生する](40-motion-clips.md) | あれば上乗せ・無くても動く、VRMA は回転だけ、Mixamo の骨の向きの補正、AnimationMixer の重みを使わず自分で slerp(バインド姿勢と混ざる罠)、begin で骨を戻す、idle クリップ、Rust は直下のファイル名だけ | 36, 37, 38 |
+| 41 | [「返事が遅い」を直す前に測る](41-reply-latency-timing.md) | 体感は最初の字・最初の声で決まる、marks(いつ)と spans(どれだけ)、/api/ps で読み込み済み・GPU % を 0.5 秒で聞く、声の時間は when_done で書き直す、bench_chat.py の report と ollama、KV キャッシュは未確認 | 09, 06, 21 |
 
 ## ノートの書き方(自分用ルール)
 
@@ -146,3 +147,8 @@ Claude Code では `/learn-note` で下書きを作れます(`.claude/skills/lea
 | VRMA | VRM 用のアニメーションファイル(.vrma)。骨の回転・腰の位置・表情・視線を持つ。ノート 40 |
 | Mixamo | Adobe の人型モーション配布。FBX で来るので骨名と基準の向きの変換が要る。ノート 40 |
 | slerp | 2 つの回転の球面補間。クリップの姿勢を手続きの姿勢へ混ぜるのに使う。`clips.ts`。ノート 40 |
+| TTFT | Time To First Token。送ってから最初の字が出るまでの時間。体感の遅さはほぼこれ |
+| KV キャッシュ | LLM が読んだ前置きの結果の使い回し。前回と同じ前置きの部分にだけ効く |
+| prompt eval | LLM が送られた文を読む処理。長い・毎回変わるほど時間がかかる |
+| keep_alive | Ollama がモデルをメモリに置いておく時間(既定 5 分)。過ぎると外れ、次は読み込みから |
+| marks / spans | 計測の2種類。marks は開始から何 ms 後、spans は何 ms かかったか。`turn_timing.py` |
