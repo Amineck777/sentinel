@@ -387,7 +387,7 @@ Ollama の設定画面にはこの項目が無く、Windows の環境変数で�
 
 人格の文・プロンプトの組み立て・モデル・設定を変えたら、**前と同じ質問を流して口調や考え方が崩れていないか**を数字で確かめる。
 補足資料 §7「人格の一貫性テストは必須。ほかが伸びてもここが落ちる変更は採用しない」の道具。
-今は raw モード(Ollama に人格の文と会話を直接送る。記憶・内面メモ・検索は入らない)だけ。コアの本物の組み立てを通す core モードは次の PR。
+送り方は2つ。**core モード(既定)**はコアの本物の組み立て(人格 → 内面メモ → 記憶 → 仕草タグの作法 …)を通す。ケースごとに空の一時フォルダでコアを組み立てるので、ふだんの記憶・会話・気分は汚さない(声・記憶づくり・意味の検索は切る。歯車の画面の設定は使わず config.yaml の値だけ)。**raw モード**は Ollama に人格の文と会話を直接送る(内面メモなどは入らない)。モデル同士を比べるとき用。
 
 **置き場所:**
 
@@ -399,9 +399,12 @@ Ollama の設定画面にはこの項目が無く、Windows の環境変数で�
 
 1. ケースの書き間違いと、学習データとの重なりを調べる: `core\.venv\Scripts\python.exe scripts\eval_persona.py check --pack C:\Myself_Project\AI_Assistant\persona_private\sentinel_pack\eva --train C:\Myself_Project\AI_Assistant\persona_private\data\main_persona.jsonl`
 2. ふだんの確認(dev だけ): `core\.venv\Scripts\python.exe scripts\eval_persona.py run --pack C:\Myself_Project\AI_Assistant\persona_private\sentinel_pack\eva --repeat 3`
-3. 変更の前後を比べるときは `--label before-xxx` / `--label after-xxx` を付けて2回流し、2つの .md を並べて見る(自動の比べ合いは次の次の PR)
-4. 採用を決めるときだけ `--split test` も流す。**test の中身を見て人格の文を合わせ込まない**(合わせ込むと点数が当てにならなくなる)
-5. モデル同士を比べるときは `--model gemma4:e4b` のようにモデルを替えて流す
+3. 変更の前後を比べるときは `--label before-xxx` / `--label after-xxx` を付けて2回流し、2つの .md を並べて見る(自動の比べ合いは次の PR)
+4. 設定を変えたときの影響は、変えずに `--set` で上書きして比べられる(core モードだけ)。例: `... run --pack <エヴァの Pack> --set motion.ask_llm_for_tags=true --label tags-on`。何度でも書ける
+5. 採用を決めるときだけ `--split test` も流す。**test の中身を見て人格の文を合わせ込まない**(合わせ込むと点数が当てにならなくなる)
+6. モデル同士を比べるときは `--mode raw --model gemma4:e4b` のようにモデルを替えて流す(core モードのモデルは Pack の `llm.model` が優先)
+
+**気分を固定したケース(core モードだけ):** ケースに `state: {feel: [{kind: loneliness, strength: 0.7}]}` のように書くと、その気持ちを起こしてから話しかける(`pulse: [{hormone: cortisol, amount: 0.4}]` でホルモンも)。気持ちがあっても口調が崩れないか・気持ちでマスターを縛らないかを見る。書けるものは `character_pack_template/evals/cases/sample.yaml` の tone-003 にある。時刻による眠気などは、流した時刻のまま(固定していない)
 
 **レポートの読み方:**
 
@@ -423,7 +426,8 @@ Ollama の設定画面にはこの項目が無く、Windows の環境変数で�
 
 **条件がそろったら見直す:**
 
-- 仕草タグを LLM に書かせる(`motion.ask_llm_for_tags`)の判断: core モードができたら、オン・オフで流して比べる
+- 仕草タグを LLM に書かせる(`motion.ask_llm_for_tags`)の判断: `--set motion.ask_llm_for_tags=true` と付けないものを流して比べる
+- 内面メモを最後の発言の直前へ動かす(返事の速さの改善案)とき: 動かす前後で core モードを流し、口調が落ちていないか確かめる
 - ケースの数: 8GB では dev 60・test 30 × 3回(10〜15分)を目安にする。増やすなら夜にまとめて回す形(夜の内省と一緒に)
 
 ## 声
