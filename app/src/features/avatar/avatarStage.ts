@@ -6,6 +6,7 @@
 //   blink.ts まばたき / mouth.ts 口パク / gaze.ts 視線と頭の向き / pose.ts 呼吸・揺れ・傾き・うなずき /
 //   face.ts 表情の目標 / outfit.ts 衣装の部位 / smooth.ts 滑らかに近づける計算 /
 //   motion/ 腕と指(armPoses.ts 状態ごとの手の置き場所・ik.ts 腕の IK・armRig.ts 骨に当てる。ADR 0121)
+//   scene/ 舞台(lighting.ts 照明の値・stageLights.ts 光と足元の影・renderBudget.ts 描画の重さの歯止め。ADR 0122)
 //
 // 1 フレームで骨に当てる順(ADR 0121 の「層」): 体幹(背骨・胸・頭)→ 腕と指 → 視線・表情。
 // 腕は体幹の後に合わせるので、胸が傾いても組んだ手が体に付いていく
@@ -40,6 +41,20 @@ import { IdleLife, type IdleActionName } from "./motion/idleLife";
 import { GESTURES, type GestureName } from "./motion/gestures";
 import { ClipPlayer, loadClip } from "./motion/clips";
 import type { ClipName } from "./motion/clipMap";
+import {
+  DEFAULT_LIGHT_CUSTOM,
+  resolveLight,
+  type LightCustom,
+  type LightPreset,
+} from "./scene/lighting";
+import {
+  DEFAULT_FPS_CAP,
+  effectiveFps,
+  FpsMeter,
+  HIT_ALPHA,
+  renderPixelRatio,
+} from "./scene/renderBudget";
+import { StageLights } from "./scene/stageLights";
 
 // 表情の名前は face.ts へ移した。AvatarApp などはこれまでどおりここから読める
 export { EMOTIONS, type Emotion } from "./face";
@@ -53,7 +68,10 @@ export interface ModelInfo {
   parts: string[];
 }
 
-/** 状態ごとの描画の頻度(fps)。待機中や居眠り中は GPU を休ませる(8GB の VRAM で LLM と同居するため) */
+/**
+ * 状態ごとの描画の頻度(fps)。待機中や居眠り中は GPU を休ませる(8GB の VRAM で LLM と同居するため)。
+ * 実際に描く fps は、これと歯車の「FPS の上限」(fpsCap、既定 45)の小さいほう(ADR 0122)
+ */
 const FPS: Record<AvatarState, number> = {
   idle: 30,
   listening: 60,
@@ -136,13 +154,27 @@ export class AvatarStage {
   private probeHit = false;
   private sinceRender = 1;
 
+  // 舞台(ADR 0122)
+  /** 主光源・環境光・足元の影 */
+  private readonly lights: StageLights;
+  /** 歯車の「照明」。auto なら時計に合わせて変わる */
+  private lightPreset: LightPreset = "auto";
+  private lightCustom: LightCustom = DEFAULT_LIGHT_CUSTOM;
+  /** 時計連動の光を最後に計算した時刻(ミリ秒)。毎フレームではなく 30 秒ごとに計算し直す */
+  private lightCheckedAt = 0;
+  /** 歯車の「FPS の上限」 */
+  fpsCap = DEFAULT_FPS_CAP;
+  /** 実際に描いた回数(試験パネルの「いまの FPS」) */
+  private readonly fpsMeter = new FpsMeter();
+
   constructor(
     private readonly canvas: HTMLCanvasElement,
     options: { orbit?: boolean } = {},
   ) {
     // alpha: true で背景を透明にしておく(後で透明・枠なしの Tauri 窓に載せるため)
     this.renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
-    this.renderer.setPixelRatio(window.devicePixelRatio);
+    // 高 DPI の画面でも描く解像度の倍率は 1.5 まで(4K 画面で画素が何倍にも増えるのを防ぐ。ADR 0122)
+    this.renderer.setPixelRatio(renderPixelRatio(window.devicePixelRatio));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.camera = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
@@ -158,9 +190,9 @@ export class AvatarStage {
 
     this.scene.add(this.lookTarget);
 
-    const light = new THREE.DirectionalLight(0xffffff, Math.PI);
-    light.position.set(1, 1, 1).normalize();
-    this.scene.add(light, new THREE.AmbientLight(0xffffff, 0.4));
+    // 光は主光源・環境光・足元の影の 3 つ(scene/stageLights.ts)。値は歯車の「照明」から決める
+    this.lights = new StageLights(this.scene);
+    this.updateLighting(true);
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
@@ -254,6 +286,51 @@ export class AvatarStage {
       }
     }
     return results;
+  }
+
+  /**
+   * 照明を変える(歯車の「照明」。ADR 0122)。preset が auto なら、この後は時計に合わせて自動で変わる
+   */
+  setLighting(preset: LightPreset, custom: LightCustom): void {
+    this.lightPreset = preset;
+    this.lightCustom = custom;
+    this.updateLighting(true);
+  }
+
+  /** 足元の丸影を出すか(歯車の「足元の影」) */
+  set groundShadow(on: boolean) {
+    this.lights.shadowVisible = on;
+  }
+
+  /**
+   * 描画の様子(試験パネル用)。fps は直近 1 秒に実際に描いた回数、triangles は 1 フレームの三角形の数、
+   * textures・geometries は GPU に載せている数(VRAM を食う元)
+   */
+  get stats(): {
+    fps: number;
+    cap: number;
+    triangles: number;
+    textures: number;
+    geometries: number;
+  } {
+    const info = this.renderer.info;
+    return {
+      fps: this.fpsMeter.fps,
+      cap: effectiveFps(FPS[this.state], this.fpsCap),
+      triangles: info.render.triangles,
+      textures: info.memory.textures,
+      geometries: info.memory.geometries,
+    };
+  }
+
+  /**
+   * 光の値を計算し直して当てる。時計連動は分単位でしか変わらないので、force でなければ 30 秒に 1 回だけ
+   */
+  private updateLighting(force = false): void {
+    const now = Date.now();
+    if (!force && (this.lightPreset !== "auto" || now - this.lightCheckedAt < 30_000)) return;
+    this.lightCheckedAt = now;
+    this.lights.apply(resolveLight(this.lightPreset, this.lightCustom, new Date(now)));
   }
 
   /** 衣装の部位ごとの表示/非表示。names に入っている部位だけ隠し、それ以外は表示に戻す(outfit.ts) */
@@ -433,6 +510,7 @@ export class AvatarStage {
     cancelAnimationFrame(this.frame);
     this.resizeObserver.disconnect();
     this.controls?.dispose();
+    this.lights.dispose();
     if (this.vrm) VRMUtils.deepDispose(this.vrm.scene);
     this.renderer.dispose();
   }
@@ -470,14 +548,17 @@ export class AvatarStage {
     const now = performance.now();
     const dt = Math.min((now - this.lastTime) / 1000, 0.1);
     this.lastTime = now;
-    // 窓が隠れているときは描かない。状態ごとの fps より速くは描かない
+    // 窓が隠れているときは描かない。状態ごとの fps と歯車の上限の、小さいほうより速くは描かない
     this.sinceRender += dt;
-    if (document.hidden || this.sinceRender < 1 / FPS[this.state] - 0.004) return;
+    const fps = effectiveFps(FPS[this.state], this.fpsCap);
+    if (document.hidden || this.sinceRender < 1 / fps - 0.004) return;
     const step = Math.min(this.sinceRender, 0.1);
     this.sinceRender = 0;
     this.elapsed += step;
     if (this.vrm) this.animate(this.vrm, step);
+    this.updateLighting();
     this.renderer.render(this.scene, this.camera);
+    this.fpsMeter.tick(now);
     this.readProbe();
   };
 
@@ -493,7 +574,8 @@ export class AvatarStage {
     } else {
       // 描いた直後なら preserveDrawingBuffer なしでも読める
       gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.pixel);
-      this.probeHit = this.pixel[3] > 24;
+      // 足元の影(薄い)では当たらないよう、しきい値は影の濃さより上にしてある(renderBudget.ts)
+      this.probeHit = this.pixel[3] > HIT_ALPHA;
     }
   }
 
@@ -575,7 +657,22 @@ export class AvatarStage {
     this.lookTarget.position.lerp(goal, 1 - Math.exp(-10 * dt));
 
     vrm.update(dt);
+
+    // 足元の影を腰の真下へ(重心移動で腰が少し動く)。大きさは頭の高さから
+    if (this.lights.shadowVisible) {
+      const hipsNode = h.getRawBoneNode("hips");
+      const headNode = h.getRawBoneNode("head");
+      if (hipsNode && headNode) {
+        const hp = hipsNode.getWorldPosition(this.tmpVec);
+        const hx = hp.x;
+        const hz = hp.z;
+        this.lights.placeShadow(hx, hz, headNode.getWorldPosition(this.tmpVec).y);
+      }
+    }
   }
+
+  /** 毎フレームの計算で使い回すベクトル(ゴミを増やさないため) */
+  private readonly tmpVec = new THREE.Vector3();
 
   /**
    * プリセット名の表情がモデルに無いとき、同名の独自表情(先頭大文字など)で代用する。

@@ -44,6 +44,23 @@ export type ShellSettings = {
   windowsMoveTogether: boolean;
   /** 衣装: モデルのパスごとに、隠している部位(マテリアル名)。何も隠していないモデルは載らない */
   avatarHiddenParts: Record<string, string[]>;
+  /**
+   * 照明(ADR 0122): "auto"(時計に合わせる)/ "morning" / "day" / "evening" / "night" / "custom"。
+   * 使う側で toLightPreset(avatar/scene/lighting.ts)で読み替える
+   */
+  avatarLightPreset: string;
+  /** 照明を「自分で調整」にしたときの値(lighting.ts の LightCustom と同じ形) */
+  avatarLightCustom: {
+    keyIntensity: number;
+    keyAzimuth: number;
+    keyElevation: number;
+    keyKelvin: number;
+    ambientIntensity: number;
+  };
+  /** 足元に丸い影を出す */
+  avatarGroundShadow: boolean;
+  /** アバター窓の FPS の上限(24 / 30 / 45 / 60)。使う側で toFpsCap で読み替える */
+  avatarFpsCap: number;
 };
 
 /**

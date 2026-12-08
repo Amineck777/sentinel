@@ -11,6 +11,8 @@ import type { IdleActionName } from "./motion/idleLife";
 import { GESTURE_LABEL as MOTION_LABEL, GESTURE_NAMES, toGestureLevel } from "./motion/gestures";
 import { CLIP_LABEL } from "./motion/clipMap";
 import { loadMotionFolder } from "./motion/motionFolder";
+import { sanitizeCustom, toLightPreset } from "./scene/lighting";
+import { toFpsCap } from "./scene/renderBudget";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -146,6 +148,26 @@ export function AvatarApp() {
   useEffect(() => {
     if (stageRef.current) stageRef.current.idleActionsEnabled = shell.avatarIdleActions;
   }, [shell.avatarIdleActions]);
+  // 舞台(ADR 0122): 照明・足元の影・FPS の上限。知らない値は読み替えてから当てる
+  useEffect(() => {
+    stageRef.current?.setLighting(
+      toLightPreset(shell.avatarLightPreset),
+      sanitizeCustom(shell.avatarLightCustom),
+    );
+  }, [shell.avatarLightPreset, shell.avatarLightCustom]);
+  useEffect(() => {
+    if (stageRef.current) stageRef.current.groundShadow = shell.avatarGroundShadow;
+  }, [shell.avatarGroundShadow]);
+  useEffect(() => {
+    if (stageRef.current) stageRef.current.fpsCap = toFpsCap(shell.avatarFpsCap);
+  }, [shell.avatarFpsCap]);
+  // 試験パネルの「描画」: 開いている間だけ 1 秒ごとに FPS などを読む
+  const [renderStats, setRenderStats] = useState<AvatarStage["stats"] | null>(null);
+  useEffect(() => {
+    if (!panelOpen) return;
+    const id = window.setInterval(() => setRenderStats(stageRef.current?.stats ?? null), 1000);
+    return () => window.clearInterval(id);
+  }, [panelOpen]);
   // モーションフォルダ(歯車の「モーションフォルダ」)が変わったら読み直す。
   // モデルより先に読み終えても、舞台が覚えておいてモデルを読んだときに当てる
   useEffect(() => {
@@ -569,6 +591,27 @@ export function AvatarApp() {
               </ul>
             </section>
           )}
+
+          {/* 描画の重さ(ADR 0122)。照明や背景を変えたときに、重くなっていないか目で確かめる */}
+          <section>
+            <h2>描画</h2>
+            {renderStats ? (
+              <dl>
+                <dt>いまの FPS</dt>
+                <dd>
+                  {renderStats.fps.toFixed(1)}(上限 {renderStats.cap})
+                </dd>
+                <dt>三角形</dt>
+                <dd>{renderStats.triangles.toLocaleString()}</dd>
+                <dt>テクスチャ</dt>
+                <dd>{renderStats.textures}</dd>
+                <dt>形(ジオメトリ)</dt>
+                <dd>{renderStats.geometries}</dd>
+              </dl>
+            ) : (
+              <p className="avatar-small">計測中…</p>
+            )}
+          </section>
 
           {/* 待機中のときどきの仕草を、間隔を待たずに試す(ADR 0121 PR2。手の位置の調整用) */}
           <section>

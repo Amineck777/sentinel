@@ -9,6 +9,7 @@ import { VoiceSection } from "../voice/VoiceSection";
 import type { Voice } from "../voice/useVoice";
 import { AffectResetSection } from "./AffectResetSection";
 import { OutfitSection } from "./OutfitSection";
+import { StageSection } from "./StageSection";
 import { getHotkey, isTauri, pickVrmFile, useShellSettings } from "./shellSettings";
 
 /** 右上のギアから開く設定画面。窓の右側に重ねて出す */
@@ -214,6 +215,10 @@ export function SettingsPanel(props: {
                 のような感情タグを書けば、そちらを優先)。
                 待機中は手を前で組みます。モデルによって手が体にめり込むときは「腕を下ろす」にしてください。
               </p>
+
+              {/* 照明と描画(ADR 0122)。プリセットの中身は avatar/scene/lighting.ts */}
+              <h3 className="settings__sub">照明と描画</h3>
+              <StageSection settings={settings} change={change} />
 
               {/* アバターに触れる機能(ADR 0120)。細かい値は config.yaml の touch: 節 */}
               <h3 className="settings__sub">触れ合い</h3>
