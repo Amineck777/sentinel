@@ -71,6 +71,13 @@ export async function loadRoom(bytes: ArrayBuffer): Promise<THREE.Group> {
     throw new Error(problem);
   }
 
+  // 部屋に入っている明かり(KHR_lights_punctual)は外す。アバターと同じ照明で照らして、時間帯の変化をそろえるため
+  const lights: THREE.Object3D[] = [];
+  room.traverse((o) => {
+    if ((o as THREE.Light).isLight) lights.push(o);
+  });
+  for (const l of lights) l.removeFromParent();
+
   // 目印の位置と向き(左右の回転だけ)の逆を部屋に掛けて、目印をアバターの足元へ持ってくる
   const wrapper = new THREE.Group();
   wrapper.name = "room";
