@@ -61,6 +61,10 @@ export type ShellSettings = {
   avatarGroundShadow: boolean;
   /** アバター窓の FPS の上限(24 / 30 / 45 / 60)。使う側で toFpsCap で読み替える */
   avatarFpsCap: number;
+  /** カメラの構図: "full"(全身)/ "bust"(バストアップ)/ "face"(顔)。使う側で toCameraPreset で読み替える */
+  avatarCameraPreset: string;
+  /** 構図からの見る向き(avatar/scene/camera.ts の CameraView と同じ形)。使う側で clampView で収める */
+  avatarCameraView: { yaw: number; pitch: number; zoom: number };
 };
 
 /**

@@ -4,16 +4,30 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { HIT_CLASS } from "./useClickThrough";
 
-/** メニューから選べること。Rust の avatar_menu コマンド(main.rs)の名前と同じ */
-export type MenuAction = "chat" | "memory" | "settings" | "hide" | "quit";
+/** Rust の avatar_menu コマンド(main.rs)へ送る動き。名前は Rust と同じ */
+export type ShellMenuAction = "chat" | "memory" | "settings" | "hide" | "quit";
+/** この窓の中で済むカメラの動き(ADR 0122 PR2)。Rust へは送らない */
+export type CameraMenuAction = "camera-full" | "camera-bust" | "camera-face" | "camera-reset";
+/** メニューから選べること */
+export type MenuAction = ShellMenuAction | CameraMenuAction;
 
-type Item = { action: MenuAction; label: string; icon: React.ReactNode };
+type Item = { action: ShellMenuAction | "camera-reset"; label: string; icon: React.ReactNode };
+
+/** カメラの構図。1 行に並べた小さなボタンにする(縦に 3 行使うと細い窓ではメニューが長すぎる) */
+const CAMERA_CHIPS: { action: CameraMenuAction; label: string }[] = [
+  { action: "camera-full", label: "全身" },
+  { action: "camera-bust", label: "胸から上" },
+  { action: "camera-face", label: "顔" },
+];
 
 /** 並び順。null は区切り線(よく使うものを上、窓を消す・終了は下に分ける) */
 const ITEMS: (Item | null)[] = [
   { action: "chat", label: "チャットを開く", icon: <ChatIcon /> },
   { action: "memory", label: "記憶の窓を開く", icon: <MemoryIcon /> },
   { action: "settings", label: "設定", icon: <SettingsIcon /> },
+  null,
+  // ここにカメラの構図の行(CAMERA_CHIPS)が入る。下の描画で "camera-reset" の前に差し込む
+  { action: "camera-reset", label: "カメラを正面に戻す", icon: <CameraIcon /> },
   null,
   { action: "hide", label: "アバターを隠す", icon: <HideIcon /> },
   { action: "quit", label: "終了", icon: <PowerIcon /> },
@@ -81,19 +95,52 @@ export function ContextMenu(props: {
     >
       {ITEMS.map((item, i) =>
         item ? (
-          <button
-            key={item.action}
-            type="button"
-            role="menuitem"
-            className="avatar-menu__item"
-            onClick={() => {
-              onClose();
-              onSelect(item.action);
-            }}
-          >
-            {item.icon}
-            <span>{item.label}</span>
-          </button>
+          item.action === "camera-reset" ? (
+            <div key="camera" role="group" aria-label="カメラ">
+              <div className="avatar-menu__chips">
+                {CAMERA_CHIPS.map((c) => (
+                  <button
+                    key={c.action}
+                    type="button"
+                    role="menuitem"
+                    className="avatar-menu__chip"
+                    onClick={() => {
+                      onClose();
+                      onSelect(c.action);
+                    }}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                role="menuitem"
+                className="avatar-menu__item"
+                onClick={() => {
+                  onClose();
+                  onSelect(item.action);
+                }}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              key={item.action}
+              type="button"
+              role="menuitem"
+              className="avatar-menu__item"
+              onClick={() => {
+                onClose();
+                onSelect(item.action);
+              }}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+            </button>
+          )
         ) : (
           <div key={`sep-${i}`} className="avatar-menu__sep" role="separator" />
         ),
@@ -160,6 +207,15 @@ function PowerIcon() {
     <Svg>
       <path d="M12 4v8" />
       <path d="M7 7a7 7 0 1 0 10 0" />
+    </Svg>
+  );
+}
+
+function CameraIcon() {
+  return (
+    <Svg>
+      <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+      <circle cx="12" cy="13" r="3.5" />
     </Svg>
   );
 }

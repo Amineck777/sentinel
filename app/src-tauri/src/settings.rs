@@ -69,6 +69,35 @@ pub struct ShellSettings {
     /// アバター窓の FPS の上限(24 / 30 / 45 / 60)。GPU を LLM と分け合うので既定は 45。
     /// PC を買い替えたら 60 にする(MAINTENANCE.md「アバターの舞台」)
     pub avatar_fps_cap: u32,
+    /// カメラの構図(ADR 0122 PR2): "full"(全身)/ "bust"(バストアップ)/ "face"(顔)。
+    /// 知らない値は全身扱い(フロントの camera.ts の toCameraPreset)
+    pub avatar_camera_preset: String,
+    /// 構図からの見る向き(ホイールで寄る・Ctrl+左ドラッグで回す)。次に起動したときも同じ見え方にする
+    pub avatar_camera_view: CameraView,
+}
+
+/// カメラの見る向き(ADR 0122 PR2)。フロントの camera.ts の CameraView と同じ形。
+/// 範囲(左右 ±70 度・上下 -10〜30 度・寄り 0.6〜1.6 倍)はフロントの clampView が収める
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(default)]
+pub struct CameraView {
+    /// 左右に回した角度(度)
+    pub yaw: f32,
+    /// 上下に回した角度(度)
+    pub pitch: f32,
+    /// 寄り(1 = 構図のまま)
+    pub zoom: f32,
+}
+
+/// 初めは真正面・構図のまま
+impl Default for CameraView {
+    fn default() -> Self {
+        Self {
+            yaw: 0.0,
+            pitch: 0.0,
+            zoom: 1.0,
+        }
+    }
 }
 
 /// 照明の「自分で調整」の値(ADR 0122)。フロントの lighting.ts の LightCustom と同じ形
@@ -128,6 +157,8 @@ impl Default for ShellSettings {
             avatar_light_custom: LightCustom::default(),
             avatar_ground_shadow: true,
             avatar_fps_cap: 45,
+            avatar_camera_preset: "full".to_string(),
+            avatar_camera_view: CameraView::default(),
         }
     }
 }

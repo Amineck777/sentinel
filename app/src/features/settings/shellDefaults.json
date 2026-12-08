@@ -27,5 +27,11 @@
     "ambientIntensity": 1.2
   },
   "avatarGroundShadow": true,
-  "avatarFpsCap": 45
+  "avatarFpsCap": 45,
+  "avatarCameraPreset": "full",
+  "avatarCameraView": {
+    "yaw": 0,
+    "pitch": 0,
+    "zoom": 1
+  }
 }

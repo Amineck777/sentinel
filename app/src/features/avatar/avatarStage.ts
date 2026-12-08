@@ -6,7 +6,8 @@
 //   blink.ts まばたき / mouth.ts 口パク / gaze.ts 視線と頭の向き / pose.ts 呼吸・揺れ・傾き・うなずき /
 //   face.ts 表情の目標 / outfit.ts 衣装の部位 / smooth.ts 滑らかに近づける計算 /
 //   motion/ 腕と指(armPoses.ts 状態ごとの手の置き場所・ik.ts 腕の IK・armRig.ts 骨に当てる。ADR 0121)
-//   scene/ 舞台(lighting.ts 照明の値・stageLights.ts 光と足元の影・renderBudget.ts 描画の重さの歯止め。ADR 0122)
+//   scene/ 舞台(lighting.ts 照明の値・stageLights.ts 光と足元の影・renderBudget.ts 描画の重さの歯止め・
+//          camera.ts 構図と見る向き。ADR 0122)
 //
 // 1 フレームで骨に当てる順(ADR 0121 の「層」): 体幹(背骨・胸・頭)→ 腕と指 → 視線・表情。
 // 腕は体幹の後に合わせるので、胸が傾いても組んだ手が体に付いていく
@@ -17,7 +18,6 @@
 //           話し中=文の切れ目でうなずく / 居眠り=あくびの後に目を閉じてうつむく / 困り=うつむいて悲しげ
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { VRM, VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
 import { Blinker } from "./blink";
 import type { AvatarState } from "./cueChannel";
@@ -55,6 +55,14 @@ import {
   renderPixelRatio,
 } from "./scene/renderBudget";
 import { StageLights } from "./scene/stageLights";
+import {
+  DEFAULT_VIEW,
+  framePreset,
+  orbitPosition,
+  type BodyHeights,
+  type CameraPreset,
+  type CameraView,
+} from "./scene/camera";
 
 // 表情の名前は face.ts へ移した。AvatarApp などはこれまでどおりここから読める
 export { EMOTIONS, type Emotion } from "./face";
@@ -101,7 +109,6 @@ export class AvatarStage {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly camera: THREE.PerspectiveCamera;
-  private readonly controls: OrbitControls | null;
   private lastTime = performance.now();
   private readonly resizeObserver: ResizeObserver;
   private vrm: VRM | null = null;
@@ -166,27 +173,30 @@ export class AvatarStage {
   fpsCap = DEFAULT_FPS_CAP;
   /** 実際に描いた回数(試験パネルの「いまの FPS」) */
   private readonly fpsMeter = new FpsMeter();
+  /** カメラの構図(全身・バストアップ・顔)と、そこからの見る向き(scene/camera.ts) */
+  private cameraPreset: CameraPreset = "full";
+  private cameraView: CameraView = DEFAULT_VIEW;
+  /** 構図を決める骨の高さ。モデルを読んだときに T ポーズで測る。モデルが無ければ標準的な身長 */
+  private body: BodyHeights = { head: 1.45, neck: 1.35, chest: 1.15, foot: 0 };
+  /**
+   * 頭のてっぺんの画面上の高さ(キャンバス上端からの CSS ピクセル)が変わったら呼ぶ。
+   * 吹き出しを頭の上に出すため(カメラで寄ったり回したりすると頭の位置が変わる)
+   */
+  onHeadTop: ((y: number) => void) | null = null;
+  private lastHeadTop = Number.NaN;
 
-  constructor(
-    private readonly canvas: HTMLCanvasElement,
-    options: { orbit?: boolean } = {},
-  ) {
+  constructor(private readonly canvas: HTMLCanvasElement) {
     // alpha: true で背景を透明にしておく(後で透明・枠なしの Tauri 窓に載せるため)
     this.renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
     // 高 DPI の画面でも描く解像度の倍率は 1.5 まで(4K 画面で画素が何倍にも増えるのを防ぐ。ADR 0122)
     this.renderer.setPixelRatio(renderPixelRatio(window.devicePixelRatio));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-    this.camera = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
-    this.camera.position.set(0, 1.35, 1.6);
-    const target = new THREE.Vector3(0, 1.3, 0);
-    this.camera.lookAt(target);
-    // ドラッグで回す・ホイールで寄る。デスクトップ表示ではドラッグを窓の移動に使うので付けない
-    this.controls = options.orbit === false ? null : new OrbitControls(this.camera, canvas);
-    if (this.controls) {
-      this.controls.target.copy(target);
-      this.controls.update();
-    }
+    // カメラの位置は applyCamera が構図(全身など)と見る向きから決める。
+    // 回す・寄るは AvatarApp がホイールと Ctrl+左ドラッグで setCamera を呼ぶ
+    // (前は開発用ページだけ OrbitControls を付けていたが、デスクトップと同じ操作にそろえた)
+    this.camera = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
+    this.applyCamera();
 
     this.scene.add(this.lookTarget);
 
@@ -237,7 +247,8 @@ export class AvatarStage {
     this.clips = new ClipPlayer(vrm);
     void this.buildClips(vrm, this.motionSources);
     this.current.clear();
-    this.frameModel(vrm);
+    this.measureBody(vrm);
+    this.applyCamera();
     this.parts = collectParts(vrm.scene);
 
     const meta = vrm.meta;
@@ -295,6 +306,16 @@ export class AvatarStage {
     this.lightPreset = preset;
     this.lightCustom = custom;
     this.updateLighting(true);
+  }
+
+  /**
+   * カメラの構図と見る向きを変える(歯車・右クリックメニューの「カメラ」、ホイール、Ctrl+左ドラッグ)。
+   * 範囲の制限は呼ぶ側で clampView してから渡す
+   */
+  setCamera(preset: CameraPreset, view: CameraView): void {
+    this.cameraPreset = preset;
+    this.cameraView = view;
+    this.applyCamera();
   }
 
   /** 足元の丸影を出すか(歯車の「足元の影」) */
@@ -509,30 +530,50 @@ export class AvatarStage {
   dispose(): void {
     cancelAnimationFrame(this.frame);
     this.resizeObserver.disconnect();
-    this.controls?.dispose();
     this.lights.dispose();
     if (this.vrm) VRMUtils.deepDispose(this.vrm.scene);
     this.renderer.dispose();
   }
 
   /**
-   * 頭が窓の上から 4 割ほどの所に来るよう、カメラを合わせる。上の余白は吹き出しのため。
-   * モデルごとに身長が違うので、頭の骨の高さから決める
+   * 構図を決める骨の高さを測る(読み込んだ直後の T ポーズで)。
+   * 胸の骨が無いモデルは背骨、首の骨が無いモデルは頭から少し下を使う
    */
-  private frameModel(vrm: VRM): void {
+  private measureBody(vrm: VRM): void {
     vrm.scene.updateMatrixWorld(true);
-    const head = vrm.humanoid.getNormalizedBoneNode("head");
-    const headY = head ? head.getWorldPosition(new THREE.Vector3()).y : 1.4;
-    const half = Math.max(0.45, headY * 0.38); // 画面の縦の半分に映す高さ(m)
-    const centerY = headY - 0.15 * half;
-    const dist = half / Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
-    this.camera.position.set(0, centerY, dist);
-    const target = new THREE.Vector3(0, centerY, 0);
-    this.camera.lookAt(target);
-    if (this.controls) {
-      this.controls.target.copy(target);
-      this.controls.update();
-    }
+    const y = (name: Parameters<typeof vrm.humanoid.getNormalizedBoneNode>[0]) =>
+      vrm.humanoid.getNormalizedBoneNode(name)?.getWorldPosition(this.tmpVec).y;
+    const head = y("head") ?? 1.45;
+    const neck = y("neck") ?? head - 0.1;
+    const chest = y("upperChest") ?? y("chest") ?? y("spine") ?? head - 0.3;
+    const foot = Math.min(y("leftFoot") ?? 0.08, y("rightFoot") ?? 0.08) - 0.08;
+    this.body = { head, neck, chest, foot: Math.min(0, foot) };
+  }
+
+  /** 構図と見る向きから、カメラの位置と向きを決めて当てる(scene/camera.ts) */
+  private applyCamera(): void {
+    const { targetY, distance } = framePreset(this.cameraPreset, this.body, this.camera.fov);
+    const [x, y, z] = orbitPosition(targetY, distance, this.cameraView);
+    this.camera.position.set(x, y, z);
+    this.camera.lookAt(0, targetY, 0);
+    this.lastHeadTop = Number.NaN; // 吹き出しの位置を次のフレームで知らせ直す
+  }
+
+  /**
+   * 頭のてっぺん(頭の骨の少し上)を画面に写した高さを、変わったときだけ onHeadTop で知らせる。
+   * 2px 未満の揺れ(呼吸・うなずき)では知らせない(吹き出しがぷるぷる動かないように)
+   */
+  private reportHeadTop(vrm: VRM): void {
+    if (!this.onHeadTop) return;
+    const head = vrm.humanoid.getRawBoneNode("head");
+    if (!head) return;
+    const p = head.getWorldPosition(this.tmpVec);
+    p.y += 0.14;
+    p.project(this.camera);
+    const y = ((1 - p.y) / 2) * (this.canvas.clientHeight || 1);
+    if (Math.abs(y - this.lastHeadTop) < 2) return;
+    this.lastHeadTop = y;
+    this.onHeadTop(y);
   }
 
   private resize(): void {
@@ -541,6 +582,7 @@ export class AvatarStage {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.lastHeadTop = Number.NaN; // 窓の高さが変わると頭の画面上の位置も変わる
   }
 
   private loop = (): void => {
@@ -555,7 +597,10 @@ export class AvatarStage {
     const step = Math.min(this.sinceRender, 0.1);
     this.sinceRender = 0;
     this.elapsed += step;
-    if (this.vrm) this.animate(this.vrm, step);
+    if (this.vrm) {
+      this.animate(this.vrm, step);
+      this.reportHeadTop(this.vrm);
+    }
     this.updateLighting();
     this.renderer.render(this.scene, this.camera);
     this.fpsMeter.tick(now);
