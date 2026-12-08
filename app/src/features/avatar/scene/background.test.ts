@@ -17,7 +17,7 @@ describe("設定の読み替え", () => {
     expect(toBackgroundMode("room")).toBe("room");
     expect(toBackgroundMode("glass")).toBe("transparent");
     expect(toRoomKind("image")).toBe("image");
-    expect(toRoomKind("hdri")).toBe("gradient");
+    expect(toRoomKind("video")).toBe("gradient");
   });
 
   it("色は #rrggbb だけ受け、ほかは初めの色", () => {
@@ -67,5 +67,49 @@ describe("照明に合わせた明るさ", () => {
     const n = backgroundBrightness(night.keyIntensity, night.ambientIntensity);
     expect(n).toBeLessThan(0.6);
     expect(n).toBeGreaterThanOrEqual(0.45);
+  });
+});
+
+describe("背景のファイルの種類(PR4)", () => {
+  it("拡張子から種類を決める", async () => {
+    const { kindForFile } = await import("./background");
+    expect(kindForFile("C:\\bg\\Room.JPG")).toBe("image");
+    expect(kindForFile("sky.hdr")).toBe("hdri");
+    expect(kindForFile("room.glb")).toBe("glb");
+    expect(kindForFile("room.gltf")).toBeNull();
+    expect(toRoomKind("hdri")).toBe("hdri");
+  });
+});
+
+describe("素材の大きさの歯止め(PR4)", () => {
+  it("三角形とテクスチャの上限", async () => {
+    const { roomBudgetProblem, MAX_ROOM_TRIANGLES, textureBytes } = await import("./background");
+    expect(roomBudgetProblem(1000, textureBytes(2048, 2048))).toBeNull();
+    expect(roomBudgetProblem(MAX_ROOM_TRIANGLES + 1, 0)).toMatch(/三角形/);
+    expect(roomBudgetProblem(0, textureBytes(4096, 4096) * 5)).toMatch(/テクスチャ/);
+  });
+
+  it("HDRI は横 2048 以下に縮め、色は平均になる", async () => {
+    const { downsampleRgba, hdriShrinkFactor } = await import("./background");
+    expect(hdriShrinkFactor(2048)).toBe(1);
+    expect(hdriShrinkFactor(8192)).toBe(4);
+    // 4×2 の画像を 2 画素ずつまとめると 2×1
+    const data = new Float32Array(4 * 2 * 4);
+    for (let i = 0; i < 8; i++) data.set([i, 0, 0, 1], i * 4);
+    const s = downsampleRgba(data, 4, 2, 2);
+    expect([s.width, s.height]).toEqual([2, 1]);
+    expect(s.data[0]).toBeCloseTo((0 + 1 + 4 + 5) / 4);
+  });
+
+  it("HDRI の空が青く床が茶色なら、環境光もそうなる", async () => {
+    const { hdriAmbientColors } = await import("./background");
+    const w = 2;
+    const h = 2;
+    const data = new Float32Array(w * h * 4);
+    data.set([0.2, 0.4, 2.0, 1, 0.2, 0.4, 2.0, 1], 0); // 上の行: 明るい青
+    data.set([0.5, 0.3, 0.1, 1, 0.5, 0.3, 0.1, 1], 8); // 下の行: 茶
+    const { sky, ground } = hdriAmbientColors(data, w, h);
+    expect(sky & 0xff).toBe(255); // 青がいちばん強い
+    expect((ground >> 16) & 0xff).toBe(255); // 赤がいちばん強い
   });
 });

@@ -2,16 +2,17 @@
 //!
 //! - 置き場所は設定の avatar_room_file(git の外。歯車で選ぶ)
 //! - 任意のファイルを読めると危ないので、引数でパスを受け取らず「設定済みのファイル」だけを読む
-//!   (モデルの read_avatar_model と同じ考え方)。拡張子も画像だけに限る(PR4 で .hdr・.glb を足す)
+//!   (モデルの read_avatar_model と同じ考え方)。拡張子も画像・HDRI(.hdr)・glTF の部屋(.glb)に限る
 //! - 大きすぎるファイルは読まない(背景 1 枚で何百 MB も渡さないように)。縮めるのはフロント(background.ts)
 
 use crate::settings::SettingsState;
 use std::path::Path;
 
-/// 読んでよい拡張子(小文字で比べる)。フロントの background.ts の IMAGE_EXTENSIONS と同じ
-const EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
-/// 読むファイルの大きさの上限(バイト)。写真でも 64MB あれば十分
-const MAX_BYTES: u64 = 64 * 1024 * 1024;
+/// 読んでよい拡張子(小文字で比べる)。フロントの background.ts の ROOM_FILE_EXTENSIONS と同じ
+const EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "hdr", "glb"];
+/// 読むファイルの大きさの上限(バイト)。4K の HDRI(約 50MB)や小さな部屋の .glb が入る大きさ。
+/// 三角形やテクスチャの細かい上限は、読んだ後にフロント(background.ts)で確かめる
+const MAX_BYTES: u64 = 128 * 1024 * 1024;
 
 /// 設定された背景ファイルの中身を返す。バイト列のまま渡す(ipc::Response)
 #[tauri::command]
@@ -34,7 +35,7 @@ pub fn read_avatar_room_file(
 fn check(path: &Path) -> Result<(), String> {
     if !is_room_file(path) {
         return Err(format!(
-            "背景にできない種類のファイルです: {}(png・jpg・webp)",
+            "背景にできない種類のファイルです: {}(png・jpg・webp・hdr・glb)",
             path.display()
         ));
     }
@@ -65,6 +66,9 @@ mod tests {
     fn accepts_only_images() {
         assert!(is_room_file(Path::new("C:/bg/room.PNG")));
         assert!(is_room_file(Path::new("room.webp")));
+        assert!(is_room_file(Path::new("sky.HDR")));
+        assert!(is_room_file(Path::new("room.glb")));
+        assert!(!is_room_file(Path::new("room.gltf")));
         assert!(!is_room_file(Path::new("model.vrm")));
         assert!(!is_room_file(Path::new("notes.txt")));
         assert!(!is_room_file(Path::new("noext")));

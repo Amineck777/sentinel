@@ -67,11 +67,11 @@ export type ShellSettings = {
   avatarCameraView: { yaw: number; pitch: number; zoom: number };
   /** 背景: "transparent"(透明モード)/ "room"(部屋モード)。使う側で toBackgroundMode で読み替える */
   avatarBackgroundMode: string;
-  /** 部屋の中身: "solid" / "gradient" / "image"。使う側で toRoomKind で読み替える */
+  /** 部屋の中身: "solid" / "gradient" / "image" / "hdri" / "glb"。使う側で toRoomKind で読み替える */
   avatarRoomKind: string;
   /** 単色・グラデーションの色("#rrggbb" を 2 つ。上・下) */
   avatarRoomColors: string[];
-  /** 背景の画像ファイル(git の外)。null なら画像なし */
+  /** 背景のファイル(画像・HDRI・glTF。git の外)。null ならまだ選んでいない */
   avatarRoomFile: string | null;
 };
 
@@ -167,13 +167,18 @@ export async function readAvatarRoomFile(): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("read_avatar_room_file");
 }
 
-/** 背景の画像を選ぶダイアログ。キャンセルなら null */
-export async function pickRoomImage(): Promise<string | null> {
+/** 背景のファイル(画像・HDRI・3D の部屋)を選ぶダイアログ。キャンセルなら null */
+export async function pickRoomFile(): Promise<string | null> {
   const { open } = await import("@tauri-apps/plugin-dialog");
   const picked = await open({
     multiple: false,
     directory: false,
-    filters: [{ name: "画像", extensions: ["png", "jpg", "jpeg", "webp"] }],
+    filters: [
+      {
+        name: "背景(画像・HDRI・3D の部屋)",
+        extensions: ["png", "jpg", "jpeg", "webp", "hdr", "glb"],
+      },
+    ],
   });
   return typeof picked === "string" ? picked : null;
 }
