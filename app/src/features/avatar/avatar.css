@@ -381,3 +381,38 @@ html.avatar-desktop .avatar-panel {
   margin: 6px 8px;
   background: var(--paper-line);
 }
+
+/* --- 右クリックメニューのカメラの構図(ADR 0122 PR2)。小さなボタンを 1 行に並べる --- */
+.avatar-menu__chips {
+  display: flex;
+  gap: 4px;
+  padding: 4px 8px 2px;
+}
+.avatar-menu__chip {
+  flex: 1;
+  min-height: 30px;
+  padding: 0 6px;
+  border: 1px solid var(--line, rgba(127, 127, 127, 0.35));
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.avatar-menu__chip:hover,
+.avatar-menu__chip:focus-visible {
+  background: var(--accent-soft);
+  outline: none;
+}
+
+/* --- 吹き出しを頭のてっぺんの上に出す(ADR 0122 PR2)。--avatar-head-top は AvatarApp が舞台から聞いて入れる。
+   頭の上に余白が無いとき(顔の構図で寄ったときなど)は bubble-pinned で、これまでどおり窓の上に固定する --- */
+.avatar-page:not(.bubble-pinned) .avatar-bubble {
+  top: auto;
+  bottom: calc(100% - var(--avatar-head-top, 40%) + 14px);
+}
+.avatar-page:not(.bubble-pinned) .avatar-zz {
+  top: calc(var(--avatar-head-top, 16%) - 28px);
+}

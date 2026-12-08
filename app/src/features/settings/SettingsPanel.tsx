@@ -216,8 +216,8 @@ export function SettingsPanel(props: {
                 待機中は手を前で組みます。モデルによって手が体にめり込むときは「腕を下ろす」にしてください。
               </p>
 
-              {/* 照明と描画(ADR 0122)。プリセットの中身は avatar/scene/lighting.ts */}
-              <h3 className="settings__sub">照明と描画</h3>
+              {/* カメラ・照明・描画(ADR 0122)。プリセットの中身は avatar/scene/camera.ts・lighting.ts */}
+              <h3 className="settings__sub">カメラ・照明・描画</h3>
               <StageSection settings={settings} change={change} />
 
               {/* アバターに触れる機能(ADR 0120)。細かい値は config.yaml の touch: 節 */}

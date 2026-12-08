@@ -13,6 +13,8 @@ import { CLIP_LABEL } from "./motion/clipMap";
 import { loadMotionFolder } from "./motion/motionFolder";
 import { sanitizeCustom, toLightPreset } from "./scene/lighting";
 import { toFpsCap } from "./scene/renderBudget";
+import { useCameraControl } from "./useCameraControl";
+import { toCameraPreset } from "./scene/camera";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -44,6 +46,8 @@ import type { TouchGesture } from "./touchReactions";
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
 const LOCAL_MODEL_URL = "/__avatar/model.vrm";
+/** 頭の上にこれだけ(CSS ピクセル)空いていなければ、吹き出しを窓の上に固定する(顔に重なってもよい) */
+const BUBBLE_MIN_ROOM = 110;
 /** Tauri の窓の中で動いているか(ブラウザには __TAURI_INTERNALS__ が無い) */
 const IN_TAURI = "__TAURI_INTERNALS__" in window;
 // VRM 1.0 の標準表情(プリセット)。モデルによってはこれ以外に ARKit 由来の表情を大量に持つ
@@ -91,6 +95,7 @@ type Status =
 
 export function AvatarApp() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<AvatarStage | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -124,7 +129,14 @@ export function AvatarApp() {
   // 左ボタンの押し方の見分け(押してから離すまで)。押している間はクリック透過を止める
   const gestureRef = useRef(new GestureTracker());
   const tapTimer = useRef<number | undefined>(undefined);
-  const holding = useCallback(() => gestureRef.current.active, []);
+  // カメラ(ADR 0122 PR2): ホイールで寄る・Ctrl+左ドラッグで回す・メニューで構図を選ぶ
+  const camera = useCameraControl(getStage, getCanvas, shell, {
+    inTauri: IN_TAURI,
+    ready: status.kind === "ready",
+  });
+  // 撫でている間・カメラを回している間は、クリック透過に切り替えない(マウスを見失わないように)
+  const isRotating = camera.isRotating;
+  const holding = useCallback(() => gestureRef.current.active || isRotating(), [isRotating]);
   useEffect(() => () => window.clearTimeout(tapTimer.current), []);
   // 手のカーソル(touchCursor.ts)。再描画を起こさないよう、キャンバスの style を直接替える
   const lastHover = useRef(0);
@@ -198,8 +210,16 @@ export function AvatarApp() {
   }, []);
 
   useEffect(() => {
-    // デスクトップ表示ではドラッグを「窓の移動」に使うので、カメラの回転は切る
-    const stage = new AvatarStage(canvasRef.current!, { orbit: !IN_TAURI });
+    const stage = new AvatarStage(canvasRef.current!);
+    // 吹き出しは頭のてっぺんの上に出す。カメラで寄ったり回したりすると頭の位置が変わるので、
+    // 舞台から画面上の高さを聞いて CSS の変数に入れる(再描画を起こさないよう、style を直接書く)。
+    // 頭が窓の上端に近すぎて吹き出しが入らないときは、これまでどおり窓の上に固定する
+    stage.onHeadTop = (y) => {
+      const page = pageRef.current;
+      if (!page) return;
+      page.style.setProperty("--avatar-head-top", `${Math.round(y)}px`);
+      page.classList.toggle("bubble-pinned", y < BUBBLE_MIN_ROOM);
+    };
     stageRef.current = stage;
     if (import.meta.env.DEV) {
       (window as Window & { __avatarStage?: AvatarStage }).__avatarStage = stage;
@@ -296,6 +316,8 @@ export function AvatarApp() {
    */
   const onCanvasMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
+    // Ctrl+左ドラッグはカメラを回す(撫でる・窓を動かすとは分ける)
+    if (camera.startRotate(e)) return;
     // 2回目の押下はダブルクリック(調整パネル)。1回目のタッチは出さない
     if (e.detail >= 2) {
       window.clearTimeout(tapTimer.current);
@@ -396,6 +418,11 @@ export function AvatarApp() {
   };
   // 選んだ動きは Rust 側(main.rs の avatar_menu)が、トレイやボタンにある既存の処理で行う
   const onMenuSelect = (action: MenuAction) => {
+    // カメラの項目はこの窓の中で済む(Rust へは送らない)
+    if (action === "camera-reset") return camera.resetView();
+    if (action.startsWith("camera-")) {
+      return camera.choosePreset(toCameraPreset(action.slice("camera-".length)));
+    }
     void import("@tauri-apps/api/core").then(({ invoke }) => invoke("avatar_menu", { action }));
   };
 
@@ -437,6 +464,7 @@ export function AvatarApp() {
 
   return (
     <div
+      ref={pageRef}
       className={`avatar-page${panelOpen ? "" : " panel-closed"}`}
       onDragOver={(e) => e.preventDefault()}
       onDrop={onDrop}

@@ -1,5 +1,5 @@
 /**
- * 設定画面の「照明と描画」欄(ADR 0122 PR1)。アバター窓の舞台のうち、毎日触る値だけをここに出す。
+ * 設定画面の「カメラ・照明・描画」欄(ADR 0122 PR1・PR2)。アバター窓の舞台のうち、毎日触る値だけをここに出す。
  * プリセットの中身(朝昼夕夜の明るさ・色)はコードの定数(avatar/scene/lighting.ts)で、
  * 調整のしかたは MAINTENANCE.md「アバターの舞台」に書いてある(設定のルール M5)。
  *
@@ -17,6 +17,13 @@ import {
   type TimeOfDay,
 } from "../avatar/scene/lighting";
 import { FPS_CAP_CHOICES, toFpsCap } from "../avatar/scene/renderBudget";
+import {
+  clampView,
+  DEFAULT_VIEW,
+  isDefaultView,
+  toCameraPreset,
+  type CameraPreset,
+} from "../avatar/scene/camera";
 import type { ShellSettings } from "./shellSettings";
 
 const PRESET_LABEL: Record<LightPreset, string> = {
@@ -26,6 +33,11 @@ const PRESET_LABEL: Record<LightPreset, string> = {
   evening: "夕",
   night: "夜",
   custom: "自分で調整",
+};
+const CAMERA_LABEL: Record<CameraPreset, string> = {
+  full: "全身",
+  bust: "胸から上",
+  face: "顔",
 };
 const TIME_LABEL: Record<TimeOfDay, string> = {
   morning: "朝",
@@ -64,8 +76,43 @@ export function StageSection(props: {
   const setCustom = (key: keyof LightCustom, value: number) =>
     void change({ avatarLightCustom: { ...custom, [key]: value } });
 
+  const view = clampView(settings.avatarCameraView);
+
   return (
     <>
+      {/* カメラ(PR2)。構図を変えたら、回した向き・寄りは正面に戻す */}
+      <label className="settings__field">
+        <span>カメラ</span>
+        <select
+          className="settings__select"
+          value={toCameraPreset(settings.avatarCameraPreset)}
+          onChange={(e) =>
+            void change({ avatarCameraPreset: e.target.value, avatarCameraView: DEFAULT_VIEW })
+          }
+        >
+          {(Object.keys(CAMERA_LABEL) as CameraPreset[]).map((p) => (
+            <option key={p} value={p}>
+              {CAMERA_LABEL[p]}
+            </option>
+          ))}
+        </select>
+      </label>
+      {!isDefaultView(view) && (
+        <div className="settings__buttons">
+          <button
+            className="settings__btn"
+            onClick={() => void change({ avatarCameraView: DEFAULT_VIEW })}
+          >
+            正面に戻す(いま: 左右 {Math.round(view.yaw)} 度・上下 {Math.round(view.pitch)} 度・寄り{" "}
+            {Math.round(100 / view.zoom)}%)
+          </button>
+        </div>
+      )}
+      <p className="settings__note">
+        アバターの上でホイールを回すと寄る・引く、Ctrl を押しながら左ドラッグで周りを回れます。
+        右クリックのメニューからも構図を選べます。
+      </p>
+
       <label className="settings__field">
         <span>
           照明
