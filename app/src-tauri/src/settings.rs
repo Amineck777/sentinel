@@ -74,6 +74,15 @@ pub struct ShellSettings {
     pub avatar_camera_preset: String,
     /// 構図からの見る向き(ホイールで寄る・Ctrl+左ドラッグで回す)。次に起動したときも同じ見え方にする
     pub avatar_camera_view: CameraView,
+    /// 背景(ADR 0122 PR3): "transparent"(透明モード。デスクトップに立つ)/ "room"(部屋モード)。
+    /// 部屋モードではクリック透過しない。窓の大きさはモードごとに覚える(layout.rs)
+    pub avatar_background_mode: String,
+    /// 部屋の中身: "solid"(単色)/ "gradient"(グラデーション)/ "image"(画像)。PR4 で HDRI と glTF を足す
+    pub avatar_room_kind: String,
+    /// 単色・グラデーションの色("#rrggbb" を 2 つ。上・下)
+    pub avatar_room_colors: Vec<String>,
+    /// 背景の画像ファイル。git の外(persona_private\backgrounds\ など)。読むのは room.rs
+    pub avatar_room_file: Option<String>,
 }
 
 /// カメラの見る向き(ADR 0122 PR2)。フロントの camera.ts の CameraView と同じ形。
@@ -159,6 +168,10 @@ impl Default for ShellSettings {
             avatar_fps_cap: 45,
             avatar_camera_preset: "full".to_string(),
             avatar_camera_view: CameraView::default(),
+            avatar_background_mode: "transparent".to_string(),
+            avatar_room_kind: "gradient".to_string(),
+            avatar_room_colors: vec!["#dfe6f0".to_string(), "#8e9bb3".to_string()],
+            avatar_room_file: None,
         }
     }
 }
@@ -214,9 +227,14 @@ pub fn apply(app: &AppHandle, s: &ShellSettings) {
 /// 設定を置き換えて、保存・反映・通知まで行う。トレイからの切り替えもここを通す
 pub fn replace(app: &AppHandle, next: ShellSettings) -> Result<ShellSettings, String> {
     let state = app.state::<SettingsState>();
-    *state.0.lock().unwrap() = next.clone();
+    let old_mode =
+        std::mem::replace(&mut *state.0.lock().unwrap(), next.clone()).avatar_background_mode;
     save(app, &next)?;
     apply(app, &next);
+    // 背景のモードが変わったら、アバター窓をそのモードで覚えた大きさにする(ADR 0122 PR3)
+    if old_mode != next.avatar_background_mode {
+        crate::layout::switch_avatar_mode(app, next.avatar_background_mode == "room");
+    }
     let _ = app.emit(CHANGED_EVENT, &next);
     Ok(next)
 }
@@ -258,6 +276,11 @@ pub fn update_settings(
     if let Some(d) = &settings.avatar_motion_dir {
         if !std::path::Path::new(d).is_dir() {
             return Err(format!("フォルダが見つかりません: {d}"));
+        }
+    }
+    if let Some(f) = &settings.avatar_room_file {
+        if !std::path::Path::new(f).is_file() {
+            return Err(format!("ファイルが見つかりません: {f}"));
         }
     }
     // 画面から変な値が来ても壊れないよう、範囲に収める

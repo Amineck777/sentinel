@@ -10,6 +10,7 @@ import type { Voice } from "../voice/useVoice";
 import { AffectResetSection } from "./AffectResetSection";
 import { OutfitSection } from "./OutfitSection";
 import { StageSection } from "./StageSection";
+import { BackgroundSection } from "./BackgroundSection";
 import { getHotkey, isTauri, pickVrmFile, useShellSettings } from "./shellSettings";
 
 /** 右上のギアから開く設定画面。窓の右側に重ねて出す */
@@ -219,6 +220,10 @@ export function SettingsPanel(props: {
               {/* カメラ・照明・描画(ADR 0122)。プリセットの中身は avatar/scene/camera.ts・lighting.ts */}
               <h3 className="settings__sub">カメラ・照明・描画</h3>
               <StageSection settings={settings} change={change} />
+
+              {/* 背景(ADR 0122 PR3)。透明モード / 部屋モード */}
+              <h3 className="settings__sub">背景</h3>
+              <BackgroundSection settings={settings} change={change} />
 
               {/* アバターに触れる機能(ADR 0120)。細かい値は config.yaml の touch: 節 */}
               <h3 className="settings__sub">触れ合い</h3>

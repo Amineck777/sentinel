@@ -14,6 +14,7 @@ import { loadMotionFolder } from "./motion/motionFolder";
 import { sanitizeCustom, toLightPreset } from "./scene/lighting";
 import { toFpsCap } from "./scene/renderBudget";
 import { useCameraControl } from "./useCameraControl";
+import { useRoomBackground } from "./useRoomBackground";
 import { toCameraPreset } from "./scene/camera";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -24,6 +25,7 @@ import {
   onSettingsChanged,
   readAvatarModel,
   reportAvatarParts,
+  updateSettings,
   type ShellSettings,
 } from "../settings/shellSettings";
 import {
@@ -134,6 +136,12 @@ export function AvatarApp() {
     inTauri: IN_TAURI,
     ready: status.kind === "ready",
   });
+  // 背景(ADR 0122 PR3): 透明モード / 部屋モード。部屋モードではクリック透過しない
+  const room = useRoomBackground(getStage, shell, {
+    inTauri: IN_TAURI,
+    ready: status.kind === "ready",
+  });
+  const inRoom = room.mode === "room";
   // 撫でている間・カメラを回している間は、クリック透過に切り替えない(マウスを見失わないように)
   const isRotating = camera.isRotating;
   const holding = useCallback(() => gestureRef.current.active || isRotating(), [isRotating]);
@@ -147,7 +155,8 @@ export function AvatarApp() {
     active: IN_TAURI,
     holding,
     // モデルが無いとき・試験パネルを開いているときは、窓全体でクリックを受ける
-    enabled: shell.avatarClickThrough && status.kind === "ready" && !panelOpen,
+    // 部屋モードは窓の四角全体が見えているので、透過しない(見えているのに触れない窓にしない)
+    enabled: shell.avatarClickThrough && status.kind === "ready" && !panelOpen && !inRoom,
   });
   useEffect(() => {
     if (stageRef.current) stageRef.current.followCursor = shell.avatarFollowCursor;
@@ -334,6 +343,12 @@ export function AvatarApp() {
       return;
     }
     const rect = canvas.getBoundingClientRect();
+    // 部屋モードで体の外(背景)を押したら、窓を動かす(触れたことにはしない)
+    if (inRoom && !stage.hoverPart(e.clientX - rect.left, e.clientY - rect.top)) {
+      setHand("grabbing");
+      if (IN_TAURI) void getCurrentWindow().startDragging();
+      return;
+    }
     const part = stage.pickPart(e.clientX - rect.left, e.clientY - rect.top);
     const g = gestureRef.current;
     g.start(e.clientX, e.clientY, performance.now(), STROKEABLE.has(part));
@@ -420,6 +435,14 @@ export function AvatarApp() {
   const onMenuSelect = (action: MenuAction) => {
     // カメラの項目はこの窓の中で済む(Rust へは送らない)
     if (action === "camera-reset") return camera.resetView();
+    if (action === "background-transparent" || action === "background-room") {
+      // 設定に書く。Rust が窓の大きさをそのモードで覚えた大きさに替え、全窓へ知らせる
+      void updateSettings({
+        ...shell,
+        avatarBackgroundMode: action === "background-room" ? "room" : "transparent",
+      }).catch((e: unknown) => console.warn("背景を切り替えられませんでした:", e));
+      return;
+    }
     if (action.startsWith("camera-")) {
       return camera.choosePreset(toCameraPreset(action.slice("camera-".length)));
     }
@@ -465,7 +488,7 @@ export function AvatarApp() {
   return (
     <div
       ref={pageRef}
-      className={`avatar-page${panelOpen ? "" : " panel-closed"}`}
+      className={`avatar-page${panelOpen ? "" : " panel-closed"}${inRoom ? " avatar-room" : ""}`}
       onDragOver={(e) => e.preventDefault()}
       onDrop={onDrop}
     >
@@ -478,7 +501,27 @@ export function AvatarApp() {
         onDoubleClick={() => IN_TAURI && setPanelOpen((v) => !v)}
         onContextMenu={onCanvasContextMenu}
       />
-      {menu && <ContextMenu x={menu.x} y={menu.y} onSelect={onMenuSelect} onClose={closeMenu} />}
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          onSelect={onMenuSelect}
+          onClose={closeMenu}
+          backgroundMode={room.mode}
+        />
+      )}
+      {/* 部屋モードは右下の角をつまんで大きさを変えられる(大きさはモードごとに Rust が覚える) */}
+      {inRoom && IN_TAURI && (
+        <div
+          className={`avatar-resize-grip ${HIT_CLASS}`}
+          aria-label="窓の大きさを変える"
+          onMouseDown={(e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            void getCurrentWindow().startResizeDragging("SouthEast");
+          }}
+        />
+      )}
       {status.kind === "ready" && (
         <Bubble view={behavior.bubble} onOpenChat={IN_TAURI ? openChat : undefined} />
       )}
@@ -629,6 +672,10 @@ export function AvatarApp() {
                 <dd>
                   {renderStats.fps.toFixed(1)}(上限 {renderStats.cap})
                 </dd>
+                <dt>1 フレームの計算</dt>
+                <dd>{renderStats.calcMs.toFixed(2)} ms(TypeScript)</dd>
+                <dt>描く命令</dt>
+                <dd>{renderStats.drawMs.toFixed(2)} ms(GPU へ渡すまで)</dd>
                 <dt>三角形</dt>
                 <dd>{renderStats.triangles.toLocaleString()}</dd>
                 <dt>テクスチャ</dt>
@@ -639,6 +686,7 @@ export function AvatarApp() {
             ) : (
               <p className="avatar-small">計測中…</p>
             )}
+            {room.error && <p className="avatar-small avatar-error">{room.error}</p>}
           </section>
 
           {/* 待機中のときどきの仕草を、間隔を待たずに試す(ADR 0121 PR2。手の位置の調整用) */}

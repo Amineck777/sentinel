@@ -64,3 +64,20 @@ export class FpsMeter {
     }
   }
 }
+
+/**
+ * 1 フレームにかかった時間(ミリ秒)をならして持つ(試験パネルの「計算」「描く命令」)。
+ * 計算 = 骨・表情・視線などの TypeScript の計算、描く命令 = three.js が GPU へ命令を出すまで。
+ * GPU が実際に描く時間はここでは測れない(命令を出した後、GPU は別に動くため)
+ */
+export class FrameTimer {
+  calcMs = 0;
+  drawMs = 0;
+
+  /** 1 フレームぶんを足す。急な 1 回に振り回されないよう、指数移動平均でならす */
+  add(calcMs: number, drawMs: number): void {
+    const k = 0.1;
+    this.calcMs += (calcMs - this.calcMs) * k;
+    this.drawMs += (drawMs - this.drawMs) * k;
+  }
+}
