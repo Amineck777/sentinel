@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,8 @@ from sentinel_core.evals.rules import (
     load_rules,
     polite_ratio,
 )
-from sentinel_core.evals.runner import run_cases
+from sentinel_core.evals.runner import raw_factory, run_cases
+from sentinel_core.settings import Settings
 
 TEMPLATE = Path(__file__).resolve().parents[2] / "character_pack_template"
 
@@ -186,7 +188,7 @@ def test_run_multi_turn_and_repeat(tmp_path: Path) -> None:
     chat = FakeChat(
         ["はい、話しましょう!", "承知しました。", "はい、話しましょう。", "承知しました。"]
     )
-    result = run_cases(cases, chat=chat, rules=POLITE, system="人格の文", repeat=2)
+    result = run_cases(cases, make=raw_factory(chat, "人格の文"), rules=POLITE, repeat=2)
     case = result.cases[0]
     assert case.pass_count == 1
     assert [a.passed for a in case.attempts] == [False, True]
@@ -201,3 +203,83 @@ def test_run_multi_turn_and_repeat(tmp_path: Path) -> None:
     assert "1往復目" in report  # 途中の返事で落ちたことが分かる
     # JSON に保存して読み直しても同じレポートになる
     assert render(json.loads(json.dumps(result.to_dict()))) == report
+
+
+# --- core モード(本物の組み立てを通す) ---
+
+
+class RecordingLLM:
+    """コアから送られた会話を記録し、決まった返事を流す偽の LLM。"""
+
+    def __init__(self) -> None:
+        self.sent: list[list[dict[str, str]]] = []
+
+    async def stream_chat(
+        self, messages: list[dict[str, str]], *, model: str | None = None
+    ) -> AsyncIterator[str]:
+        self.sent.append(list(messages))
+        yield "承知しました、マスター。"
+
+    async def is_reachable(self) -> bool:
+        return True
+
+
+def _file_pack(root: Path) -> Path:
+    """file モード(persona/system.md を人格の文として送る)の小さな Pack。"""
+    pack = root / "pack"
+    (pack / "persona").mkdir(parents=True)
+    (pack / "character.yaml").write_text(
+        'id: "tester"\ndisplay_name: "テスター"\nllm:\n  system_prompt: "file"\n'
+        'style:\n  first_person: "私"\n  second_person: "マスター"\n  politeness: "polite"\n',
+        encoding="utf-8",
+    )
+    (pack / "persona" / "system.md").write_text("あなたは評価用の人格です。", encoding="utf-8")
+    (pack / "evals" / "runs").mkdir(parents=True)  # evals/ はコアに写さない
+    return pack
+
+
+def test_core_mode_uses_real_prompt_and_leaves_nothing(tmp_path: Path) -> None:
+    from sentinel_core.evals.core_mode import core_factory
+
+    pack = _file_pack(tmp_path)
+    cases = load_cases(
+        _cases(
+            tmp_path,
+            "- id: c1\n  axis: E\n  state: {feel: [{kind: sadness, strength: 0.8}]}\n  turns:\n"
+            "    - user: 前の話\n      assistant: 固定の返事です。\n"
+            "    - user: 調子はどう?\n",
+        )
+    )
+    llm = RecordingLLM()
+    real = tmp_path / "real"  # ふだんのデータの場所(何も作られないこと)
+    settings = Settings.load(data_dir=real)
+    make = core_factory(settings.data, pack, "tester", llm=llm)  # type: ignore[arg-type]
+    result = run_cases(cases, make=make, rules=load_rules(pack))
+
+    assert result.cases[0].attempts[0].reply == "承知しました、マスター。"
+    assert result.cases[0].pass_count == 1
+    system = llm.sent[0][0]
+    assert system["role"] == "system"
+    assert system["content"].startswith("あなたは評価用の人格です。")
+    # 疑似感情の内面メモが人格の文の後ろに入っている(コアの本物の組み立てを通った)
+    assert len(system["content"]) > len("あなたは評価用の人格です。")
+    # 固定の返事は、生成せずに会話の履歴へ入っている
+    assert {"role": "assistant", "content": "固定の返事です。"} in llm.sent[0]
+    # ふだんのデータの場所には会話の DB が作られない
+    assert not list(real.glob("**/*.db"))
+
+
+def test_parse_set_and_check_state(tmp_path: Path) -> None:
+    from sentinel_core.evals.core_mode import check_state, parse_set
+
+    assert parse_set(["motion.ask_llm_for_tags=true", "memory.recall_tokens=500"]) == {
+        "motion": {"ask_llm_for_tags": True},
+        "memory": {"recall_tokens": 500},
+    }
+    with pytest.raises(ValueError):
+        parse_set(["motion.ask_llm_for_tags"])
+    bad = load_cases(
+        _cases(tmp_path, "- id: s\n  axis: A\n  state: {mood: tired}\n  turns: [{user: hi}]\n")
+    )
+    with pytest.raises(ValueError, match="知らない項目"):
+        check_state(bad[0])

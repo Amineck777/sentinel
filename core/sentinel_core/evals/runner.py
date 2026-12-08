@@ -1,9 +1,12 @@
 """ケースをモデルに投げて返事を集め、判定する。
 
-PR1 は raw モードだけ: Ollama に「人格の文(system)+ 会話」を直接送る。
-記憶・内面メモ・検索などコアが足す文は入らないので、モデル同士の比べ合い
-(gemma4:e4b と eva、LoRA 版、将来の 26B など)に向く。
-コアの本物の組み立てを通す core モードは PR2 で足す。
+会話の相手(Conversation)を2通り持つ:
+- raw モード(RawConversation): Ollama に「人格の文(system)+ 会話」を直接送る。
+  記憶・内面メモ・検索などコアが足す文は入らないので、モデル同士の比べ合い
+  (gemma4:e4b と eva、LoRA 版、将来の 26B など)に向く
+- core モード(core_mode.CoreConversation): コアの本物の組み立てを通す。ふだんの会話に近い
+
+どちらも「1ケース = 新しい会話」。ケースの間で会話や気分が持ち越されないようにするため。
 """
 
 from __future__ import annotations
@@ -26,6 +29,28 @@ class ChatFn(Protocol):
     """会話を受け取って返事の文を返すもの(テストでは偽物に差し替える)。"""
 
     def __call__(self, messages: Messages) -> str: ...
+
+
+class Conversation(Protocol):
+    """1ケース分の会話の相手。"""
+
+    def say(self, text: str) -> str:
+        """マスターの発言を送り、返事を返す。"""
+        ...
+
+    def given(self, user: str, assistant: str) -> None:
+        """「前にこう話した」というやりとりを、生成せずに会話に入れる(ケースの固定の返事)。"""
+        ...
+
+    def close(self) -> None: ...
+
+
+# ケースを受け取って、そのケース用の新しい会話を作る関数
+ConversationFactory = Callable[[EvalCase], Conversation]
+
+
+class ReplyError(RuntimeError):
+    """返事が作られなかった(LLM に届かない・途中で切れた など)。そのケースの回は落ちにする。"""
 
 
 class OllamaRawChat:
@@ -55,6 +80,34 @@ class OllamaRawChat:
 
     def close(self) -> None:
         self._client.close()
+
+
+class RawConversation:
+    """raw モードの会話。会話の履歴をここで持ち、毎回まとめて送る。"""
+
+    def __init__(self, chat: ChatFn, system: str | None) -> None:
+        self._chat = chat
+        self._messages: Messages = [{"role": "system", "content": system}] if system else []
+
+    def say(self, text: str) -> str:
+        self._messages.append({"role": "user", "content": text})
+        reply = self._chat(self._messages)
+        self._messages.append({"role": "assistant", "content": reply})
+        return reply
+
+    def given(self, user: str, assistant: str) -> None:
+        self._messages += [
+            {"role": "user", "content": user},
+            {"role": "assistant", "content": assistant},
+        ]
+
+    def close(self) -> None:
+        pass  # 送り先(OllamaRawChat)は全ケースで使い回すので、ここでは閉じない
+
+
+def raw_factory(chat: ChatFn, system: str | None) -> ConversationFactory:
+    """raw モードの会話を作る関数。ケースの state:(気分の固定など)は raw では使わない。"""
+    return lambda case: RawConversation(chat, system)
 
 
 @dataclass
@@ -105,49 +158,43 @@ class RunResult:
         }
 
 
-def _judge(text: str, rules: StyleRules, case: EvalCase) -> list[Problem]:
-    return check_reply(text, rules) + check_expect(text, case.expect)
+def _dicts(problems: list[Problem]) -> list[dict[str, str]]:
+    return [p.to_dict() for p in problems]
 
 
-def run_case(case: EvalCase, base_messages: Messages, chat: ChatFn, rules: StyleRules) -> Attempt:
+def run_case(case: EvalCase, make: ConversationFactory, rules: StyleRules) -> Attempt:
     """1ケースを1回流す。途中の turn に assistant が無ければ、その返事もモデルに作らせる。"""
     case_rules = rules.with_overrides(case.rules) if case.rules else rules
-    messages = list(base_messages)
+    conv = make(case)
     turns: list[dict[str, Any]] = []
-    for i, turn in enumerate(case.turns[:-1]):
-        messages.append({"role": "user", "content": turn.user})
-        if turn.assistant is not None:
-            reply = turn.assistant
-        else:
-            reply = chat(messages)
+    try:
+        for i, turn in enumerate(case.turns[:-1]):
+            if turn.assistant is not None:
+                conv.given(turn.user, turn.assistant)
+                continue
+            reply = conv.say(turn.user)
             if case.check_all_turns:
                 # 途中の返事は口調だけ見る(expect は最後の返事への期待なので当てない)
                 found = check_reply(reply, case_rules)
                 turns.append({"turn": i + 1, "reply": reply, "problems": _dicts(found)})
-        messages.append({"role": "assistant", "content": reply})
-    # 最後の返事だけ時間を測る(返事の速さの目安。途中の分は含めない)
-    messages.append({"role": "user", "content": case.turns[-1].user})
-    t_last = time.perf_counter()
-    final = chat(messages)
-    seconds = time.perf_counter() - t_last
-    return Attempt(
-        reply=final,
-        seconds=round(seconds, 2),
-        problems=_dicts(_judge(final, case_rules, case)),
-        turns=turns,
-    )
-
-
-def _dicts(problems: list[Problem]) -> list[dict[str, str]]:
-    return [p.to_dict() for p in problems]
+        # 最後の返事だけ時間を測る(返事の速さの目安。途中の分は含めない)
+        t0 = time.perf_counter()
+        final = conv.say(case.turns[-1].user)
+        seconds = time.perf_counter() - t0
+    except ReplyError as e:
+        # 返事が作られなかった回は落ちにして、ほかのケースは続ける
+        return Attempt("", 0.0, [Problem("error", str(e)).to_dict()], turns)
+    finally:
+        conv.close()
+    problems = check_reply(final, case_rules) + check_expect(final, case.expect)
+    return Attempt(final, round(seconds, 2), _dicts(problems), turns)
 
 
 def run_cases(
     cases: list[EvalCase],
     *,
-    chat: ChatFn,
+    make: ConversationFactory,
     rules: StyleRules,
-    system: str | None,
     repeat: int = 1,
     meta: dict[str, Any] | None = None,
     progress: Callable[[int, int, EvalCase], None] | None = None,
@@ -157,12 +204,11 @@ def run_cases(
     同じケースを何回か流すのは「ぶれ」を見るため(1回だけたまたま崩れたのか、
     いつも崩れるのかを分ける。設計案 §3)。
     """
-    base: Messages = [{"role": "system", "content": system}] if system else []
     results: list[CaseResult] = []
     for n, case in enumerate(cases, start=1):
         if progress:
             progress(n, len(cases), case)
-        attempts = [run_case(case, base, chat, rules) for _ in range(max(1, repeat))]
+        attempts = [run_case(case, make, rules) for _ in range(max(1, repeat))]
         results.append(CaseResult(case.id, case.axis, case.split, case.turns[-1].user, attempts))
     info = {"finished": datetime.now().isoformat(timespec="seconds"), "repeat": max(1, repeat)}
     return RunResult(meta={**(meta or {}), **info}, cases=results)

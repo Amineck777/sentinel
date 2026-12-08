@@ -250,6 +250,15 @@ class ChatService:
         """どこかのセッションで返答を生成中か。生成中は GPU を記憶づくりに使わせない。"""
         return any(lock.locked() for lock in self._session_locks.values())
 
+    async def wait_idle(self) -> None:
+        """今動いている返答づくりが全部終わるまで待つ。
+
+        評価セットの core モード(evals/core_mode.py)が、1往復ずつ返事を待つために使う。
+        画面は token / message_done のイベントで終わりを知るので、ふだんの会話では使わない。
+        """
+        while self._tasks:
+            await asyncio.gather(*list(self._tasks), return_exceptions=True)
+
     def start_turn(
         self,
         content: str,
