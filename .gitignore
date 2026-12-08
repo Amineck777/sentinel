@@ -53,3 +53,6 @@ app/.env.local
 
 # pytest --cov の結果(手元だけ)
 .coverage
+
+# 評価セットの結果(返事の全文が入る。見本の Pack で試したときもコミットしない)
+**/evals/runs/

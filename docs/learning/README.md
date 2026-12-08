@@ -49,6 +49,7 @@
 | 39 | [コアが文ごとに仕草を選ぶ](39-gesture-tags-and-guessing.md) | タグがあれば従い無ければ言葉から推測(LLM を足さない)、GestureTag を別の型に、タグは次の 1 文だけ、`^` 文頭・`$` 文末の手がかりと並び = 優先度、Line、声の文に載せて話し始めに動かす、ask_llm_for_tags、Pack の motion: | 07, 38 |
 | 40 | [モーションファイルを仕草の代わりに再生する](40-motion-clips.md) | あれば上乗せ・無くても動く、VRMA は回転だけ、Mixamo の骨の向きの補正、AnimationMixer の重みを使わず自分で slerp(バインド姿勢と混ざる罠)、begin で骨を戻す、idle クリップ、Rust は直下のファイル名だけ | 36, 37, 38 |
 | 41 | [「返事が遅い」を直す前に測る](41-reply-latency-timing.md) | 体感は最初の字・最初の声で決まる、marks(いつ)と spans(どれだけ)、/api/ps で読み込み済み・GPU % を 0.5 秒で聞く、声の時間は when_done で書き直す、bench_chat.py の report と ollama、KV キャッシュは未確認 | 09, 06, 21 |
+| 42 | [人格の一貫性を測る評価セット](42-persona-eval-set.md) | 機械のルール判定を主にする理由(LLM 審査は参考値)、dev / test、学習データとの重なり、style: を正にする、--repeat で「ぶれ」、丁寧語判定の呼びかけ、raw モード、Pack に置き git に入れない | 05, 41 |
 
 ## ノートの書き方(自分用ルール)
 
@@ -152,3 +153,8 @@ Claude Code では `/learn-note` で下書きを作れます(`.claude/skills/lea
 | prompt eval | LLM が送られた文を読む処理。長い・毎回変わるほど時間がかかる |
 | keep_alive | Ollama がモデルをメモリに置いておく時間(既定 5 分)。過ぎると外れ、次は読み込みから |
 | marks / spans | 計測の2種類。marks は開始から何 ms 後、spans は何 ms かかったか。`turn_timing.py` |
+| 評価セット | 前と同じ質問を流して人格の崩れを数字で見る仕組み。`core/sentinel_core/evals/`、`scripts/eval_persona.py`。ノート 42 |
+| ケース(評価) | 質問(会話)と、返事への期待を1組にしたもの。Pack の `evals/cases/*.yaml` |
+| dev / test(評価の分割) | dev は人格の文を直すときに見てよい調整用、test は採用を決めるときだけ流す。test に合わせ込むと点数が当てにならない |
+| raw モード | Ollama に人格の文+会話を直接送る評価の方式。記憶・内面メモ・検索は入らない。モデル比較向け |
+| ぶれ | `--repeat` で同じケースを複数回流したとき、一部の回だけ合格すること。温度による揺れの目安 |
