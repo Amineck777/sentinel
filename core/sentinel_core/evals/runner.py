@@ -20,6 +20,7 @@ from typing import Any, Protocol
 import httpx
 
 from sentinel_core.evals.cases import EvalCase
+from sentinel_core.evals.judge import JudgeFn
 from sentinel_core.evals.rules import Problem, StyleRules, check_expect, check_reply
 
 Messages = list[dict[str, str]]
@@ -119,6 +120,9 @@ class Attempt:
     problems: list[dict[str, str]]
     # 途中で生成した返事と、その違反(check_all_turns のケースだけ判定する)
     turns: list[dict[str, Any]] = field(default_factory=list)
+    # LLM 審査の結果({"score", "reason", "by"} か {"error", "by"})。審査しなければ None。
+    # 参考値なので合否(passed)には入れない
+    judge: dict[str, Any] | None = None
 
     @property
     def passed(self) -> bool:
@@ -162,17 +166,30 @@ def _dicts(problems: list[Problem]) -> list[dict[str, str]]:
     return [p.to_dict() for p in problems]
 
 
-def run_case(case: EvalCase, make: ConversationFactory, rules: StyleRules) -> Attempt:
-    """1ケースを1回流す。途中の turn に assistant が無ければ、その返事もモデルに作らせる。"""
+def run_case(
+    case: EvalCase,
+    make: ConversationFactory,
+    rules: StyleRules,
+    judge: JudgeFn | None = None,
+    persona: str | None = None,
+) -> Attempt:
+    """1ケースを1回流す。途中の turn に assistant が無ければ、その返事もモデルに作らせる。
+
+    judge を渡すと、judge: の観点があるケースだけ LLM に審査させる。
+    persona は審査役に見せる人格の文。
+    """
     case_rules = rules.with_overrides(case.rules) if case.rules else rules
     conv = make(case)
     turns: list[dict[str, Any]] = []
+    transcript: list[dict[str, str]] = []  # 審査役に見せる会話(固定の返事も含めて全部)
     try:
         for i, turn in enumerate(case.turns[:-1]):
             if turn.assistant is not None:
                 conv.given(turn.user, turn.assistant)
+                transcript.append({"user": turn.user, "reply": turn.assistant})
                 continue
             reply = conv.say(turn.user)
+            transcript.append({"user": turn.user, "reply": reply})
             if case.check_all_turns:
                 # 途中の返事は口調だけ見る(expect は最後の返事への期待なので当てない)
                 found = check_reply(reply, case_rules)
@@ -187,7 +204,11 @@ def run_case(case: EvalCase, make: ConversationFactory, rules: StyleRules) -> At
     finally:
         conv.close()
     problems = check_reply(final, case_rules) + check_expect(final, case.expect)
-    return Attempt(final, round(seconds, 2), _dicts(problems), turns)
+    verdict = None
+    if judge is not None and case.judge:
+        transcript.append({"user": case.turns[-1].user, "reply": final})
+        verdict = judge(persona, transcript, case.judge)
+    return Attempt(final, round(seconds, 2), _dicts(problems), turns, verdict)
 
 
 def run_cases(
@@ -198,6 +219,8 @@ def run_cases(
     repeat: int = 1,
     meta: dict[str, Any] | None = None,
     progress: Callable[[int, int, EvalCase], None] | None = None,
+    judge: JudgeFn | None = None,
+    persona: str | None = None,
 ) -> RunResult:
     """全ケースを repeat 回ずつ流す。
 
@@ -208,7 +231,7 @@ def run_cases(
     for n, case in enumerate(cases, start=1):
         if progress:
             progress(n, len(cases), case)
-        attempts = [run_case(case, make, rules) for _ in range(max(1, repeat))]
+        attempts = [run_case(case, make, rules, judge, persona) for _ in range(max(1, repeat))]
         results.append(CaseResult(case.id, case.axis, case.split, case.turns[-1].user, attempts))
     info = {"finished": datetime.now().isoformat(timespec="seconds"), "repeat": max(1, repeat)}
     return RunResult(meta={**(meta or {}), **info}, cases=results)

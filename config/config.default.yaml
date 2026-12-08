@@ -83,6 +83,13 @@ search:                               # ネット検索(docs/adr/0119)。mode �
   safesearch: "moderate"              # セーフサーチ(ddgs: on / moderate / off)
   ddgs_backend: "duckduckgo,brave,startpage,yahoo"  # ddgs が使う検索サイト。wikipedia は外れが先頭に来やすいので外す
   ddgs_fallback_backend: "auto"      # 上で見つからなかったとき、もう1回だけ使う検索サイト("" ならやり直さない)
+eval:                                 # 評価セット(scripts/eval_persona.py)。歯車の画面には出さない
+  judge:                              # LLM 審査(--judge のとき。参考値で合否には入れない)
+    provider: "ollama"                # ollama(手元。外に出さない)/ anthropic(Claude。人格の文と会話を外部に送る)
+    ollama_model: "gemma4:e4b"        # 手元の審査役。人格を焼き込んだ eva ではなく土台のモデル
+    anthropic_model: "claude-opus-5-5"  # 外部の審査役。キーは scripts/eval_persona.py set-key か ANTHROPIC_API_KEY
+    anthropic_effort: "low"           # 考える深さ。審査は短い判定なので low
+    timeout_sec: 120
 touch:                                # アバターに触れる機能(docs/adr/0120)。意味は MAINTENANCE.md「アバターに触れる」
   repeat_window_sec: 60               # 連打を数える時間(秒)。この間のタッチの回数で段階を決める
   ticklish_count: 4                   # この回数から「くすぐったい」

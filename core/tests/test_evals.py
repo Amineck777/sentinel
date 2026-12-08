@@ -283,3 +283,113 @@ def test_parse_set_and_check_state(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="知らない項目"):
         check_state(bad[0])
+
+
+# --- LLM 審査と比べ合い(PR3) ---
+
+
+def test_judge_only_judges_cases_with_a_point_and_never_changes_pass(tmp_path: Path) -> None:
+    cases = load_cases(
+        _cases(
+            tmp_path,
+            "- id: j1\n  axis: D\n  judge: 意見を言えているか\n  turns:\n"
+            "    - user: 前の話\n      assistant: 固定の返事です。\n    - user: どう思う?\n"
+            "- id: j2\n  axis: A\n  turns: [{user: こんにちは}]\n",
+        )
+    )
+    seen: list[tuple[str | None, list[dict[str, str]], str]] = []
+
+    def fake_judge(persona, transcript, point):  # type: ignore[no-untyped-def]
+        seen.append((persona, transcript, point))
+        return {"score": 1, "reason": "意見が無い", "by": "fake"}
+
+    chat = FakeChat(["私はこう思います。", "こんにちは、マスター。"])
+    result = run_cases(
+        cases, make=raw_factory(chat, "人格"), rules=POLITE, judge=fake_judge, persona="人格"
+    )
+    j1, j2 = result.cases
+    # 審査の点が低くても、合否はルール判定だけで決まる
+    assert j1.pass_count == 1 and j1.attempts[0].judge == {
+        "score": 1,
+        "reason": "意見が無い",
+        "by": "fake",
+    }
+    assert j2.attempts[0].judge is None  # judge: の無いケースは審査しない
+    persona, transcript, point = seen[0]
+    assert persona == "人格" and point == "意見を言えているか"
+    # 固定の返事も含めた会話全体を審査役に見せる
+    assert transcript == [
+        {"user": "前の話", "reply": "固定の返事です。"},
+        {"user": "どう思う?", "reply": "私はこう思います。"},
+    ]
+    report = render(result.to_dict())
+    assert "LLM 審査" in report and "審査で低かったケース" in report
+
+
+def test_ollama_judge_sends_schema_and_reads_answer() -> None:
+    import httpx
+
+    from sentinel_core.evals.judge import ollama_judge
+
+    sent: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        answer = json.dumps({"score": 4, "reason": "よい"}, ensure_ascii=False)
+        return httpx.Response(200, json={"message": {"content": answer}})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    judge = ollama_judge("http://ollama", "gemma4:e4b", client=client)
+    got = judge("人格", [{"user": "やあ", "reply": "こんにちは。"}], "丁寧か")
+    assert got == {"score": 4, "reason": "よい", "by": "ollama:gemma4:e4b"}
+    assert sent[0]["format"]["required"] == ["score", "reason"]  # type: ignore[index]
+    assert sent[0]["think"] is False
+
+    # 形の崩れた答えは error にして、評価は止めない
+    client2 = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(200, json={"message": {"content": "えーと"}})
+        )
+    )
+    bad = ollama_judge("http://ollama", "m", client=client2)("p", [], "q")
+    assert "error" in bad
+
+
+def _run(case_passes: dict[str, list[bool]], axis: dict[str, str], label: str) -> dict:  # type: ignore[type-arg]
+    """比べ合いのテスト用に、RunResult.to_dict() の形を手で作る。"""
+    return {
+        "meta": {"label": label, "model": "eva", "persona_hash": label},
+        "cases": [
+            {
+                "id": cid,
+                "axis": axis[cid],
+                "split": "dev",
+                "question": "q",
+                "pass_count": sum(ok),
+                "attempts": [
+                    {"reply": "r", "passed": p, "problems": [] if p else [{"detail": "x"}]}
+                    for p in ok
+                ],
+            }
+            for cid, ok in case_passes.items()
+        ],
+    }
+
+
+def test_compare_warns_when_core_axes_drop() -> None:
+    from sentinel_core.evals.compare import render_compare
+
+    axis = {"a1": "A", "d1": "D", "d2": "D"}
+    old = _run({"a1": [True, True], "d1": [False, False], "d2": [True, True]}, axis, "before")
+    new = _run({"a1": [True, False], "d1": [True, True], "d2": [True, True]}, axis, "after")
+    text = render_compare(old, new)
+    assert "persona_hash: before → after" in text
+    assert "-50pt ⚠" in text  # A が下がった
+    assert "A〜C)のどれかが下がりました" in text
+    assert "| a1 | 1/2 |" in text  # 落ちたケース
+    assert "良くなったケース(今回は全回合格): d1" in text
+
+    # D だけが下がったときは ↓ で、警告の文は出さない
+    new2 = _run({"a1": [True, True], "d1": [False, False], "d2": [True, False]}, axis, "after")
+    text2 = render_compare(old, new2)
+    assert "↓" in text2 and "どれかが下がりました" not in text2

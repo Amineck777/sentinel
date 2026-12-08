@@ -385,6 +385,8 @@ Ollama の設定画面にはこの項目が無く、Windows の環境変数で�
 
 ## 評価セット(人格のぶれを測る。2026-12-08〜、設計案 v0.1)
 
+**基準線(2026-12-08、raw モード・eva・dev × 3回): 合計 82%**(A 口調 97% / B 呼び方 78% / C 価値観 86% / D 意見 75% / E 持続 72%)。多かった崩れは「1つの返事でマスターを2回呼ぶ」「長すぎる(太字の説明・物語)」「誤字に気づかない」。人格の更新(内面は独立)で直す候補
+
 人格の文・プロンプトの組み立て・モデル・設定を変えたら、**前と同じ質問を流して口調や考え方が崩れていないか**を数字で確かめる。
 補足資料 §7「人格の一貫性テストは必須。ほかが伸びてもここが落ちる変更は採用しない」の道具。
 送り方は2つ。**core モード(既定)**はコアの本物の組み立て(人格 → 内面メモ → 記憶 → 仕草タグの作法 …)を通す。ケースごとに空の一時フォルダでコアを組み立てるので、ふだんの記憶・会話・気分は汚さない(声・記憶づくり・意味の検索は切る。歯車の画面の設定は使わず config.yaml の値だけ)。**raw モード**は Ollama に人格の文と会話を直接送る(内面メモなどは入らない)。モデル同士を比べるとき用。
@@ -399,10 +401,25 @@ Ollama の設定画面にはこの項目が無く、Windows の環境変数で�
 
 1. ケースの書き間違いと、学習データとの重なりを調べる: `core\.venv\Scripts\python.exe scripts\eval_persona.py check --pack C:\Myself_Project\AI_Assistant\persona_private\sentinel_pack\eva --train C:\Myself_Project\AI_Assistant\persona_private\data\main_persona.jsonl`
 2. ふだんの確認(dev だけ): `core\.venv\Scripts\python.exe scripts\eval_persona.py run --pack C:\Myself_Project\AI_Assistant\persona_private\sentinel_pack\eva --repeat 3`
-3. 変更の前後を比べるときは `--label before-xxx` / `--label after-xxx` を付けて2回流し、2つの .md を並べて見る(自動の比べ合いは次の PR)
+3. 変更の前後を比べるときは `--label before-xxx` / `--label after-xxx` を付けて2回流し、`... compare <before の .json> <after の .json>` で比べる。口調・呼び方・価値観(A〜C)の合格率が下がると ⚠ が付く(補足資料 §7「人格が落ちる変更は採用しない」の判断材料。採用はマスターが決める)。結果は after の横に `_compare.md` で残る
 4. 設定を変えたときの影響は、変えずに `--set` で上書きして比べられる(core モードだけ)。例: `... run --pack <エヴァの Pack> --set motion.ask_llm_for_tags=true --label tags-on`。何度でも書ける
 5. 採用を決めるときだけ `--split test` も流す。**test の中身を見て人格の文を合わせ込まない**(合わせ込むと点数が当てにならなくなる)
 6. モデル同士を比べるときは `--mode raw --model gemma4:e4b` のようにモデルを替えて流す(core モードのモデルは Pack の `llm.model` が優先)
+
+**LLM 審査(`--judge`。参考値):** ケースの `judge:` の一文に沿って、審査役の LLM が 1〜5 点と理由を付ける。合否には入れず、レポートの「LLM 審査」欄と「審査で低かったケース」(人の ○/× を書き込む欄つき)に出る。小さいモデルの採点は甘くなりやすいので、点だけで採用を決めない。
+
+- 審査役は config.yaml の `eval.judge.provider`。既定 `ollama`(手元の `gemma4:e4b`。外に出さない)
+- `--judge-provider anthropic` か `provider: anthropic` で Claude にも切り替えられる(2026-12-08 悠斗の決定: 基本は手元、外部は既定オフ)。**エヴァの人格の文と会話を外部に送る**ので、使うたびに表示が出る
+  - 準備(1行ずつ): `core\.venv\Scripts\python.exe -m pip install anthropic` → `core\.venv\Scripts\python.exe scripts\eval_persona.py set-key`(キーは資格情報マネージャーに入る。環境変数 `ANTHROPIC_API_KEY` でもよい)
+- 審査の分だけ時間が延びる(手元なら1ケース数秒)
+
+| 値(config.yaml の `eval.judge`) | 標準 | 意味 |
+|---|---|---|
+| `provider` | ollama | 審査役。ollama / anthropic |
+| `ollama_model` | gemma4:e4b | 手元の審査役。人格を焼き込んだ eva ではなく土台のモデル |
+| `anthropic_model` | claude-opus-5-5 | 外部の審査役 |
+| `anthropic_effort` | low | 外部の審査役の考える深さ(low / medium / high …) |
+| `timeout_sec` | 120 | 審査1回を待つ最長の秒数 |
 
 **気分を固定したケース(core モードだけ):** ケースに `state: {feel: [{kind: loneliness, strength: 0.7}]}` のように書くと、その気持ちを起こしてから話しかける(`pulse: [{hormone: cortisol, amount: 0.4}]` でホルモンも)。気持ちがあっても口調が崩れないか・気持ちでマスターを縛らないかを見る。書けるものは `character_pack_template/evals/cases/sample.yaml` の tone-003 にある。時刻による眠気などは、流した時刻のまま(固定していない)
 
