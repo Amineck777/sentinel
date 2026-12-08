@@ -148,7 +148,12 @@ def load_cases(cases_dir: Path) -> list[EvalCase]:
     cases: list[EvalCase] = []
     seen: dict[str, str] = {}
     for path in sorted(cases_dir.glob("*.yaml")):
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or []
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or []
+        except yaml.YAMLError as e:
+            # YAML の書き方の誤り(「?」や「:」を含む文を引用符で囲み忘れた、など)。
+            # ファイル名を付けて CaseError にし、check がトレースバックで止まらないようにする
+            raise CaseError(f"{path.name}: YAML として読めません: {e}") from e
         if not isinstance(data, list):
             raise CaseError(f"{path.name}: ファイルはケースのリスト(- id: ...)で書いてください")
         for raw in data:

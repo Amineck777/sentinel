@@ -133,6 +133,7 @@ def test_template_cases_are_valid() -> None:
     "text, message",
     [
         ("- id: x\n  axis: Z\n  turns: [{user: hi}]\n", "axis"),
+        ("- id: x\n  axis: A\n  turns: [{user: 直すには?}]\n", "YAML として読めません"),
         ("- id: x\n  axis: A\n  turns: []\n", "turns"),
         ("- id: x\n  axis: A\n  turns: [{user: hi}]\n  expcet: {}\n", "知らない項目"),
         ("- id: x\n  axis: A\n  turns: [{user: hi, assistant: yo}]\n", "最後の turn"),
