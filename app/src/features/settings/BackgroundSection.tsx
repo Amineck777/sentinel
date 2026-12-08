@@ -1,23 +1,27 @@
 /**
- * 設定画面の「背景」欄(ADR 0122 PR3)。透明モードと部屋モードを切り替え、部屋の中身を選ぶ。
+ * 設定画面の「背景」欄(ADR 0122 PR3・PR4)。透明モードと部屋モードを切り替え、部屋の中身を選ぶ。
  *
  * - 透明モード: 今までどおり、デスクトップの上に体だけ立つ
  * - 部屋モード: 角を丸めた小窓に背景ごと描く。クリック透過はしない。窓の大きさはモードごとに覚える
- * 背景の画像は手元のファイルを読むだけで、アプリやリポジトリには取り込まない(git にも入れない)。
+ * 部屋の中身は「単色」「グラデーション」「ファイル」の 3 つから選ぶ。ファイルの種類(画像・HDRI・3D の部屋)は
+ * 選んだファイルの拡張子で決まる(background.ts の kindForFile)。
+ * ファイルは手元のものを読むだけで、アプリやリポジトリには取り込まない(git にも入れない)。
  */
 import {
   DEFAULT_ROOM_COLORS,
+  FILE_KINDS,
+  kindForFile,
   toBackgroundMode,
   toRoomColors,
   toRoomKind,
-  type RoomKind,
 } from "../avatar/scene/background";
-import { pickRoomImage, type ShellSettings } from "./shellSettings";
+import { pickRoomFile, type ShellSettings } from "./shellSettings";
 
-const KIND_LABEL: Record<RoomKind, string> = {
-  solid: "単色",
-  gradient: "グラデーション",
+/** ファイルを使う種類の名前 */
+const FILE_KIND_LABEL: Record<string, string> = {
   image: "画像",
+  hdri: "HDRI(360 度の写真)",
+  glb: "3D の部屋(glTF)",
 };
 
 /** パスの最後のファイル名(Windows の \ と / のどちらでも) */
@@ -31,10 +35,23 @@ export function BackgroundSection(props: {
   const mode = toBackgroundMode(settings.avatarBackgroundMode);
   const kind = toRoomKind(settings.avatarRoomKind);
   const colors = toRoomColors(settings.avatarRoomColors);
+  const file = settings.avatarRoomFile;
+  const usesFile = FILE_KINDS.includes(kind);
+  // 選択欄の値: ファイルを使う種類はまとめて "file"
+  const choice = usesFile ? "file" : kind;
 
   const pick = async () => {
-    const path = await pickRoomImage();
-    if (path) await change({ avatarRoomFile: path, avatarRoomKind: "image" });
+    const path = await pickRoomFile();
+    const k = path ? kindForFile(path) : null;
+    if (path && k) await change({ avatarRoomFile: path, avatarRoomKind: k });
+  };
+  const choose = (value: string) => {
+    // 「ファイル」を選んだら、前に選んだファイルの種類に戻す(まだ無ければ画像)
+    if (value === "file") {
+      void change({ avatarRoomKind: (file && kindForFile(file)) || "image" });
+    } else {
+      void change({ avatarRoomKind: value });
+    }
   };
   const setColor = (i: 0 | 1, value: string) => {
     const next: [string, string] = [...colors];
@@ -61,17 +78,16 @@ export function BackgroundSection(props: {
             <span>部屋の中身</span>
             <select
               className="settings__select"
-              value={kind}
-              onChange={(e) => void change({ avatarRoomKind: e.target.value })}
+              value={choice}
+              onChange={(e) => choose(e.target.value)}
             >
-              {(Object.keys(KIND_LABEL) as RoomKind[]).map((k) => (
-                <option key={k} value={k}>
-                  {KIND_LABEL[k]}
-                </option>
-              ))}
+              <option value="solid">単色</option>
+              <option value="gradient">グラデーション</option>
+              <option value="file">ファイル(画像・HDRI・3D の部屋)</option>
             </select>
           </label>
-          {kind !== "image" && (
+          {/* 3D の部屋の外(窓の外など)にもグラデーションを使うので、色はそのときも出す */}
+          {(kind === "solid" || kind === "gradient" || kind === "glb") && (
             <div className="settings__row">
               <span>{kind === "solid" ? "色" : "上の色・下の色"}</span>
               <span>
@@ -81,7 +97,7 @@ export function BackgroundSection(props: {
                   aria-label={kind === "solid" ? "色" : "上の色"}
                   onChange={(e) => setColor(0, e.target.value)}
                 />
-                {kind === "gradient" && (
+                {kind !== "solid" && (
                   <input
                     type="color"
                     value={colors[1]}
@@ -92,17 +108,16 @@ export function BackgroundSection(props: {
               </span>
             </div>
           )}
-          {kind === "image" && (
+          {usesFile && (
             <p className="settings__note">
-              画像:{" "}
-              {settings.avatarRoomFile ? fileName(settings.avatarRoomFile) : "(まだ選んでいません)"}
+              {FILE_KIND_LABEL[kind]}: {file ? fileName(file) : "(まだ選んでいません)"}
             </p>
           )}
           <div className="settings__buttons">
             <button className="settings__btn" onClick={() => void pick()}>
-              背景の画像を選ぶ…
+              背景のファイルを選ぶ…
             </button>
-            {kind !== "image" && (
+            {!usesFile && (
               <button
                 className="settings__btn"
                 onClick={() => void change({ avatarRoomColors: [...DEFAULT_ROOM_COLORS] })}
@@ -116,8 +131,9 @@ export function BackgroundSection(props: {
       <p className="settings__note">
         部屋モードでは窓の全体をクリックでき(下のアプリへは通しません)、背景をつかむと窓が動きます。
         右下の角で大きさを変えられ、大きさは透明モードと別に覚えます。右クリックのメニューからも切り替えられます。
-        画像(png・jpg・webp)は長い辺 2048px
-        まで縮めて使います。夜は照明に合わせて背景も暗くなります。
+        ファイルは画像(png・jpg・webp、長い辺 2048px まで縮める)、HDRI(.hdr、横 2048px
+        まで縮め、色味を光にも使う)、 3D の部屋(.glb、三角形 30 万・テクスチャ約 256MB
+        まで。中の「avatar_spot」の所に立つ)。 夜は照明に合わせて背景も暗くなります。
       </p>
     </>
   );

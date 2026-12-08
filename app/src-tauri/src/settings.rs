@@ -77,11 +77,12 @@ pub struct ShellSettings {
     /// 背景(ADR 0122 PR3): "transparent"(透明モード。デスクトップに立つ)/ "room"(部屋モード)。
     /// 部屋モードではクリック透過しない。窓の大きさはモードごとに覚える(layout.rs)
     pub avatar_background_mode: String,
-    /// 部屋の中身: "solid"(単色)/ "gradient"(グラデーション)/ "image"(画像)。PR4 で HDRI と glTF を足す
+    /// 部屋の中身: "solid"(単色)/ "gradient"(グラデーション)/ "image"(画像)/ "hdri"(360 度の写真)/
+    /// "glb"(3D の部屋)。ファイルを使う種類は、選んだファイルの拡張子で決まる
     pub avatar_room_kind: String,
     /// 単色・グラデーションの色("#rrggbb" を 2 つ。上・下)
     pub avatar_room_colors: Vec<String>,
-    /// 背景の画像ファイル。git の外(persona_private\backgrounds\ など)。読むのは room.rs
+    /// 背景のファイル(画像・.hdr・.glb)。git の外(persona_private\backgrounds\ など)。読むのは room.rs
     pub avatar_room_file: Option<String>,
 }
 

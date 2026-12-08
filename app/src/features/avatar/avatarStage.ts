@@ -363,7 +363,10 @@ export class AvatarStage {
     const now = Date.now();
     if (!force && (this.lightPreset !== "auto" || now - this.lightCheckedAt < 30_000)) return;
     this.lightCheckedAt = now;
-    const light = resolveLight(this.lightPreset, this.lightCustom, new Date(now));
+    let light = resolveLight(this.lightPreset, this.lightCustom, new Date(now));
+    // HDRI の背景なら、環境光の空・床の色は HDRI から取った色にする(明るさはプリセットのまま)
+    const amb = this.background.ambient;
+    if (amb) light = { ...light, skyColor: amb.sky, groundColor: amb.ground };
     this.lights.apply(light);
     // 部屋モードの背景も、光に合わせて夜は暗くする
     this.background.setBrightness(backgroundBrightness(light.keyIntensity, light.ambientIntensity));
