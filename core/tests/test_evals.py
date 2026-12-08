@@ -65,6 +65,19 @@ def test_politeness_ratio() -> None:
     assert polite_ratio("はい。", POLITE.polite_endings) is None
 
 
+def test_politeness_allows_soft_tails_and_vocatives() -> None:
+    # 2026-12-08 の core モードで誤判定だった返事。どれも丁寧なので合格にする
+    endings = POLITE.polite_endings
+    # 呼びかけが「ご主人様」に変わっても、丁寧語の後ろの呼びかけとして数える
+    assert polite_ratio("承知しました、ご主人様。以後そう呼ばせていただきます。", endings) == 1.0
+    # 「ませんの」「ございませんから」のような、丁寧語のあとの終助詞・つなぎ
+    assert polite_ratio("記録は残っておりませんの。大変ではございませんから。", endings) == 1.0
+    # 「はい、マスター。」だけの文は分母に入れない
+    assert polite_ratio("はい、マスター。今日は頑張られましたね。", endings, "マスター") == 1.0
+    # くだけた文は相変わらず丁寧語に数えない
+    assert polite_ratio("知らないから。やってみるけど。", endings) == 0.0
+
+
 def test_code_block_is_not_checked_for_tone() -> None:
     reply = "こちらで読めます。\n```python\nprint('hi!')\nx = 1\n```\nお試しください。"
     assert _kinds(reply) == []

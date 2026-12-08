@@ -37,8 +37,14 @@ DEFAULT_POLITE_ENDINGS = (
 )
 
 # 文末の後ろに付いてよい飾り(句読点・かっこ・三点リーダ・疑問の「か」など)。
-# 「ですか。」「ますね」「ましょうか…」も丁寧語として数えるため
-_TAIL = r"[かねよ]*[。、．.…‥?？」』）)\s]*$"
+# 「ですか。」「ますね」「ましょうか…」も丁寧語として数えるため。
+# 「ございませんから。」「ませんの。」のような、丁寧語のあとのつなぎ・終助詞も許す
+# (2026-12-08 の core モードの結果で、丁寧な返事が丁寧語不足と誤判定されたため)
+_TAIL = r"(?:から|ので|けれど|けど|が)?[かねよのわ]*[。、．.…‥?？」』）)\s]*$"
+
+# 呼びかけだけの短い文(「はい、マスター。」「ええ、ご主人様。」)。
+# 丁寧語の判定の分母から外す(丁寧でも乱暴でもない文のため)
+_ONLY_VOCATIVE = r"^(?:はい|ええ|いいえ|あの|その)?[、,]?\s*(?:{names})[。!！?？…]*$"
 
 # 絵文字のおおよその範囲(記号・絵文字・装飾記号)。顔文字までは見ない
 _EMOJI = re.compile("[\U0001f300-\U0001faff\U00002600-\U000027bf\U0001f000-\U0001f2ff]")
@@ -155,12 +161,17 @@ def polite_ratio(text: str, endings: tuple[str, ...], call_name: str | None = No
     """丁寧語で終わる文の割合。数えられる文が無ければ None。
 
     「おはようございます、マスター。」のように、丁寧語の後ろに呼びかけが付く文も
-    丁寧語として数える(call_name を渡したとき)。
+    丁寧語として数える。「はい、マスター。」のような呼びかけだけの文は数えない。
     """
-    sentences = _sentences(text)
+    # 呼びかけに使う語: キャラの呼び方と、「〜様」「〜さん」(ケースで呼び方を変えたときのため)
+    names = r"\S{1,6}?様|\S{1,6}?さん"
+    if call_name:
+        names = re.escape(call_name) + "|" + names
+    only_vocative = re.compile(_ONLY_VOCATIVE.format(names=names))
+    sentences = [s for s in _sentences(text) if not only_vocative.match(s)]
     if not sentences:
         return None
-    vocative = f"(?:[、,]\\s*{re.escape(call_name)})?" if call_name else ""
+    vocative = f"(?:[、,]\\s*(?:{names}))?"
     pattern = re.compile("(" + "|".join(map(re.escape, endings)) + ")" + vocative + _TAIL)
     polite = sum(1 for s in sentences if pattern.search(s))
     return polite / len(sentences)

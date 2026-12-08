@@ -108,6 +108,10 @@ def render(result: dict[str, Any]) -> str:
     if seconds:
         seconds.sort()
         lines += ["", f"返事の時間(最後の1往復): 中央値 {seconds[len(seconds) // 2]:.1f} 秒"]
+        if result.get("meta", {}).get("judge"):
+            # 審査役が別のモデルだと、Ollama が毎ケースでモデルを入れ替える(VRAM 8GB では
+            # 2つ同時に載らない)。その読み込み時間が返事の時間に混ざるので、注を付ける
+            lines[-1] += "(審査ありの回はモデルの入れ替えの時間が混ざる。速さの比較に使わない)"
     return "\n".join(lines) + "\n"
 
 
