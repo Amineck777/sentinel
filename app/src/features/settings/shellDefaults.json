@@ -17,5 +17,15 @@
   "avatarMotionDir": null,
   "chatBesideAvatar": true,
   "windowsMoveTogether": true,
-  "avatarHiddenParts": {}
+  "avatarHiddenParts": {},
+  "avatarLightPreset": "auto",
+  "avatarLightCustom": {
+    "keyIntensity": 3.0,
+    "keyAzimuth": 35,
+    "keyElevation": 40,
+    "keyKelvin": 6000,
+    "ambientIntensity": 1.2
+  },
+  "avatarGroundShadow": true,
+  "avatarFpsCap": 45
 }

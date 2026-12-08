@@ -59,6 +59,45 @@ pub struct ShellSettings {
     /// キーはモデルファイルのパス(avatar_model_path と同じ文字列)。モデルを切り替えても
     /// それぞれの着こなしが残り、戻したときに再現できるよう、モデルごとに分けて持つ
     pub avatar_hidden_parts: BTreeMap<String, Vec<String>>,
+    /// 照明(ADR 0122): "auto"(時計に合わせる)/ "morning" / "day" / "evening" / "night" / "custom"。
+    /// 知らない値は auto 扱い(フロントの lighting.ts の toLightPreset)
+    pub avatar_light_preset: String,
+    /// 照明を「自分で調整」にしたときの値
+    pub avatar_light_custom: LightCustom,
+    /// 足元に丸い影を出すか(本物の影ではなく、ぼかした丸。軽い)
+    pub avatar_ground_shadow: bool,
+    /// アバター窓の FPS の上限(24 / 30 / 45 / 60)。GPU を LLM と分け合うので既定は 45。
+    /// PC を買い替えたら 60 にする(MAINTENANCE.md「アバターの舞台」)
+    pub avatar_fps_cap: u32,
+}
+
+/// 照明の「自分で調整」の値(ADR 0122)。フロントの lighting.ts の LightCustom と同じ形
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LightCustom {
+    /// 主光源の明るさ
+    pub key_intensity: f32,
+    /// 主光源の左右の向き(度)。0 = 正面、+ = 画面の右から
+    pub key_azimuth: f32,
+    /// 主光源の高さ(度)。0 = 真横、90 = 真上
+    pub key_elevation: f32,
+    /// 主光源の色味(色温度 K)
+    pub key_kelvin: f32,
+    /// 環境光の明るさ
+    pub ambient_intensity: f32,
+}
+
+/// 初めの値は「昼」のプリセットと同じ(lighting.ts の TIME_PRESETS.day)
+impl Default for LightCustom {
+    fn default() -> Self {
+        Self {
+            key_intensity: 3.0,
+            key_azimuth: 35.0,
+            key_elevation: 40.0,
+            key_kelvin: 6000.0,
+            ambient_intensity: 1.2,
+        }
+    }
 }
 
 /// 既定値はここが正。フロントの写し(app/src/features/settings/shellDefaults.json)と
@@ -85,6 +124,10 @@ impl Default for ShellSettings {
             chat_beside_avatar: true,
             windows_move_together: true,
             avatar_hidden_parts: BTreeMap::new(),
+            avatar_light_preset: "auto".to_string(),
+            avatar_light_custom: LightCustom::default(),
+            avatar_ground_shadow: true,
+            avatar_fps_cap: 45,
         }
     }
 }
