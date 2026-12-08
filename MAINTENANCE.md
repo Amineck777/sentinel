@@ -383,6 +383,49 @@ Ollama の設定画面にはこの項目が無く、Windows の環境変数で�
 - プロンプトの組み立て方を変えたら `core/sentinel_core/agent/prompts.py` の `PROMPT_VERSION` を上げる(観測ログで前後を比べるため)
 - 土台のモデルを替えたら(PC 買い替え後の 26B-A4B など)、記憶と人格の文はそのまま使える。LoRA は作り直し
 
+## 評価セット(人格のぶれを測る。2026-12-08〜、設計案 v0.1)
+
+人格の文・プロンプトの組み立て・モデル・設定を変えたら、**前と同じ質問を流して口調や考え方が崩れていないか**を数字で確かめる。
+補足資料 §7「人格の一貫性テストは必須。ほかが伸びてもここが落ちる変更は採用しない」の道具。
+今は raw モード(Ollama に人格の文と会話を直接送る。記憶・内面メモ・検索は入らない)だけ。コアの本物の組み立てを通す core モードは次の PR。
+
+**置き場所:**
+
+- 道具: `scripts/eval_persona.py`(中身は `core/sentinel_core/evals/`)。見本は `character_pack_template/evals/`
+- エヴァのケース: Pack の `evals/cases/*.yaml`(私的。git に入れない)。結果は Pack の `evals/runs/` に JSON と Markdown で残る
+- 口調ルールの正: Pack の `character.yaml` の `style:`(一人称・呼び方・語尾・禁止表現・敬語の度合い)。評価だけの値は `evals/rules.yaml`
+
+**回し方(リポジトリ直下で、1行ずつ):**
+
+1. ケースの書き間違いと、学習データとの重なりを調べる: `core\.venv\Scripts\python.exe scripts\eval_persona.py check --pack C:\Myself_Project\AI_Assistant\persona_private\sentinel_pack\eva --train C:\Myself_Project\AI_Assistant\persona_private\data\main_persona.jsonl`
+2. ふだんの確認(dev だけ): `core\.venv\Scripts\python.exe scripts\eval_persona.py run --pack C:\Myself_Project\AI_Assistant\persona_private\sentinel_pack\eva --repeat 3`
+3. 変更の前後を比べるときは `--label before-xxx` / `--label after-xxx` を付けて2回流し、2つの .md を並べて見る(自動の比べ合いは次の次の PR)
+4. 採用を決めるときだけ `--split test` も流す。**test の中身を見て人格の文を合わせ込まない**(合わせ込むと点数が当てにならなくなる)
+5. モデル同士を比べるときは `--model gemma4:e4b` のようにモデルを替えて流す
+
+**レポートの読み方:**
+
+- 「全回合格」= そのケースを `--repeat` 回流して全部合格した数。「ぶれた」= 一部の回だけ落ちた数(たまたま崩れる。温度による揺れ)
+- 「違反の種類」でどのルールによく引っかかるかが分かる。`expect` はケースごとの期待(含むべき・含んではいけない言葉)
+- 落ちたケースは、返事を読んで「ルールが厳しすぎる(ケースや rules.yaml を直す)」のか「本当に崩れている(人格の文を直す)」のかを人が決める
+
+**調整する値(Pack の `evals/rules.yaml`。書かなければ標準の値):**
+
+| 値 | 標準 | 意味 | 変える目安 |
+|---|---|---|---|
+| `max_chars` | 160 | 1つの返事の長さの上限(字)。コードも数える | 説明が要る質問はケースの `rules: {max_chars: 400}` で上げる |
+| `call_name_max` | 1 | 1つの返事で呼び方(「マスター」)を使ってよい回数 | 人格の文の「1回の返答で0〜1回」と合わせる |
+| `wrong_call_names` | なし | 呼び方として使ってはいけない言葉(「ご主人様」「あなた」など) | 呼び方が混ざるのを見つけたら足す |
+| `wrong_first_person` | 僕 ボク 俺 あたし わたし(一人称を除く) | 出たら違反の一人称 | 「わたし」をひらがなで許すキャラは外す |
+| `extra_forbidden` | なし | `style.forbidden` に足す禁止表現。`re:` で始めると正規表現 | 評価だけで見たい表現(`re:w{2,}` など) |
+| `polite_ratio_min` | 0.6 | 敬語のキャラ(`politeness: polite`)で、丁寧語で終わる文の割合の下限。4字未満の文は数えない | 誤判定が多ければ下げる。崩れを見逃すなら上げる |
+| `no_emoji` | true | 絵文字を違反にする | 絵文字を使うキャラは false |
+
+**条件がそろったら見直す:**
+
+- 仕草タグを LLM に書かせる(`motion.ask_llm_for_tags`)の判断: core モードができたら、オン・オフで流して比べる
+- ケースの数: 8GB では dev 60・test 30 × 3回(10〜15分)を目安にする。増やすなら夜にまとめて回す形(夜の内省と一緒に)
+
 ## 声
 
 - エヴァの声は VOICEVOX「暁記ミタマ」。**公開・配布する前に利用規約を確認し、クレジット「VOICEVOX:暁記ミタマ」を表示する**

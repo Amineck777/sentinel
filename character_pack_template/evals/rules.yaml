@@ -1,0 +1,10 @@
+# 評価だけで使う口調ルールの細かい値(scripts/eval_persona.py が読む)。
+# 一人称・呼び方・語尾・禁止表現・敬語の度合いは character.yaml の style: が正。
+# ここには「評価で見る上限やしきい値」だけを書く。書かなければ標準の値。
+# 値の意味は MAINTENANCE.md「評価セット」を参照。
+
+max_chars: 160          # 1つの返事の長さの上限(字)。説明が要る質問はケースの rules: で上げる
+call_name_max: 1        # 1つの返事で呼び方(style.second_person)を使ってよい回数
+# wrong_call_names: [ご主人様]   # 呼び方として使ってはいけない言葉
+# extra_forbidden: ["re:w{2,}"]  # style.forbidden に足す禁止表現("re:" で正規表現)
+# polite_ratio_min: 0.6          # politeness: polite のとき、丁寧語で終わる文の割合の下限

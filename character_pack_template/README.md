@@ -19,6 +19,10 @@
 ├── voice/
 │   ├── model/            ← X2でSBV2学習済みモデルを配置(それまで空)
 │   └── reference/        ← GPT-SoVITS用参照音声(使う場合のみ)
+├── evals/                ← 人格の評価セット(任意。scripts/eval_persona.py で回す)
+│   ├── rules.yaml        ← 評価だけで使う口調の値(長さの上限など)
+│   ├── cases/*.yaml      ← 質問と期待(軸 A〜E、dev / test)
+│   └── runs/             ← 結果(自動で作られる)
 ├── lora/                 ← Lv3の口調LoRA(FC evalゲート通過後のみ)
 └── assets/               ← avatar.png 等(任意)
 ```
