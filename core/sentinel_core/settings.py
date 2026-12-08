@@ -167,6 +167,22 @@ DEFAULTS: dict[str, Any] = {
         # 上で見つからなかったとき、もう1回だけ使う検索サイト。空文字ならやり直さない
         "ddgs_fallback_backend": "auto",
     },
+    # 評価セット(scripts/eval_persona.py。MAINTENANCE.md「評価セット」)。歯車の画面には出さない
+    "eval": {
+        "judge": {
+            # LLM 審査をどこで行うか。ollama(手元。外に出さない)/ anthropic(Claude。外部に送る)。
+            # 2026-12-08 悠斗の決定: 基本は手元、外部にも切り替えられるように(既定はオフ)
+            "provider": "ollama",
+            # 手元の審査役。人格を焼き込んだ eva ではなく土台のモデルを使う
+            # (自分で自分を採点しないため)
+            "ollama_model": "gemma4:e4b",
+            # 外部の審査役(provider: anthropic のとき)。
+            # キーは資格情報マネージャーか環境変数 ANTHROPIC_API_KEY
+            "anthropic_model": "claude-opus-5-5",
+            "anthropic_effort": "low",  # 考える深さ。審査は短い判定なので low
+            "timeout_sec": 120,
+        },
+    },
     # アバターに触れる機能(設計 v0.1・ADR 0120)。意味は MAINTENANCE.md「アバターに触れる」
     "touch": {
         "repeat_window_sec": 60,  # 連打を数える時間(秒)。この間のタッチの回数で段階を決める

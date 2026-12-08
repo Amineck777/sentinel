@@ -30,6 +30,9 @@ dev = [
     "types-PyYAML",
 ]
 
+# 評価セットの審査を Claude で行うときだけ使う(既定は手元の Ollama。MAINTENANCE.md「評価セット」)
+judge = ["anthropic>=2.18"]
+
 [project.scripts]
 sentinel-core = "sentinel_core.__main__:main"
 
@@ -58,6 +61,11 @@ files = ["sentinel_core"]
 # voicevox_core は任意(scripts/setup_voicevox_core.py で入れる)。CI には無いので型を探さない
 [[tool.mypy.overrides]]
 module = ["voicevox_core", "voicevox_core.*"]
+ignore_missing_imports = true
+
+# anthropic は任意(評価セットの外部審査だけで使う。pip install anthropic)。CI には無いので型を探さない
+[[tool.mypy.overrides]]
+module = ["anthropic", "anthropic.*"]
 ignore_missing_imports = true
 
 # networkx は型情報を持たない(話題のまとまりでしか使わない)
