@@ -46,6 +46,17 @@ _ACTION_WORDS = re.compile(
     r"|何時|日付|バッテリー|電池|CPU|メモリ"
     # 書き足す・場所を聞く(2026-12-12 実機: 「helloworld って書いて」「どこにあるか答えて」)
     r"|書き足|追記|付け足|追加して|どこにあ|どこに保存|場所|パス"
+    # 「作成して」「書き込んで」が抜けていた(2026-12-12 実機3回目。道具の係が呼ばれなかった)
+    r"|作成|新規|書き込|記入|入力して|置いて|しまって|片付け|整理して|コピー|複製"
+)
+
+# 日本語の文字(ひらがな・カタカナ・漢字)を含むか。道具の失敗の理由を言ってよいかの目安
+_JAPANESE = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
+# 「何かをした・しておく」と言い切る言い方。道具を使っていないターンで見つけたら言い直しを足す
+_CLAIM = re.compile(
+    r"(作成|作り|作っ|書き込み|書き足し|記述|保存|入力|追記|移動|移し|起動|開き|削除|消し|設定|"
+    r"かけ|送り|捨て)(い?たしました|しました|ました|ておきました|ておきます|ておきますね|しておきます)"
+    r"|完了(です|しました|いたしました)"
 )
 
 FRAME_TAG = "道具の結果"
@@ -245,7 +256,24 @@ class ToolStep:
             return approval_line(lines, "approval_declined")
         if outcome.status == "timeout":
             return approval_line(lines, "approval_timeout")
+        if outcome.status in ("error", "blocked") and outcome.result is not None:
+            # 失敗も LLM に言わせない。e4b は「うまくいかなかった」の欄を無視して
+            # 「作成しました」と答えることがあった(2026-12-12 実機)
+            reason = outcome.result.error or ""
+            if not _JAPANESE.search(reason):
+                reason = ""  # 英語の例外の文はそのまま言わない
+            elif not reason.endswith(("。", "）", ")")):
+                reason += "。"
+            return approval_line(lines, "tool_failed", reason).strip()
         return None
+
+    def claims_action(self, reply: str) -> bool:
+        """返事が「作りました」「書いておきます」など、何かをした・すると言い切っているか。"""
+        return bool(_CLAIM.search(reply))
+
+    def not_done_line(self, lines: dict[str, str] | None) -> str:
+        """道具を使っていないのに「しました」と言ったときに足す言い直し。"""
+        return approval_line(lines, "tool_not_done")
 
     def no_tool_block(self) -> str:
         """道具を使おうとしたが使わなかったターンの欄(していないことを「した」と言わせない)。"""
