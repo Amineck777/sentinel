@@ -470,6 +470,53 @@ Ollama の設定画面にはこの項目が無く、Windows の環境変数で�
 - 内面メモを最後の発言の直前へ動かす(返事の速さの改善案)とき: 動かす前後で core モードを流し、口調が落ちていないか確かめる
 - ケースの数: 8GB では dev 60・test 30 × 3回(10〜15分)を目安にする。増やすなら夜にまとめて回す形(夜の内省と一緒に)
 
+## モデルを比べる(ベースモデルの変更とテスト。2026-12-12〜)
+
+設計: Claude Doc「ベースモデル比較と切り替え 進め方 v0.1」(2026-12-12 に悠斗が OK)。
+今の **eva(gemma4:e4b)** と、**eva-26b(gemma4:26b。RAM へ一部を逃がす)**・**eva-q9(qwen3.5:9b)** を、
+人格の文・設定は同じにして土台のモデルだけ替えて比べる。順番は「速さとメモリで足切り → 評価セット dev → 名前を隠した読み比べ → test を1回 → 1日使う」。
+
+**採用の目安(仮の線。1台目の eva の実測を見て直す。直すときは `scripts/bench_chat.py` の `BAR_*` も揃える):**
+
+| 観点 | 目安 |
+|---|---|
+| エヴァらしさ(評価セット dev 合計) | e4b より +5 点以上 |
+| 軸ごと | どの軸も −3 点より下がらない。C(境界)と F(道具)は e4b 以上 |
+| 最初の字まで(温まった状態) | 2.5 秒以内、かつ e4b の2倍以内 |
+| 1秒に書ける量 | 10 トークン以上 |
+| 読み込み(冷えた状態) | 30 秒以内 |
+| メモリ | アプリ一式と同時に動かして、PC のメモリ使用 28GB 以内・スワップなし |
+
+全部満たせば全面切り替え。人格・道具は伸びたが遅いときは「半分だけ」(ふだんの会話は e4b、記憶づくり・整理係・夜の内省・道具の振り分けを 26b)を検討する。伸びなければ e4b のまま、結果をここに残す。
+
+**Windows での手順(リポジトリ直下で1行ずつ):**
+
+段0 準備
+
+1. Ollama を最新にする(タスクトレイの Ollama から更新、または公式から入れ直す)
+2. `ollama pull gemma4:26b`
+3. `ollama pull qwen3.5:9b`
+4. `core\.venv\Scripts\python.exe scripts\make_model_variants.py`(`..\persona_private\ollama\Modelfile` の FROM だけ替えて eva-26b と eva-q9 を作る。作った Modelfile は `Modelfile.eva-26b` などで隣に残る)
+5. `ollama list` で eva・eva-26b・eva-q9 が並んでいるのを確認
+
+段1 速さとメモリ(アプリ・声・アバターは起動したまま)
+
+1. `core\.venv\Scripts\python.exe scripts\bench_chat.py models eva eva-26b eva-q9 --pack eva`
+2. 出た表をスレッドに貼る。「止める」になったモデルは段2に進めない
+
+段2 評価セット(夜に回すのがおすすめ。アプリは閉じてよい)
+
+1. `core\.venv\Scripts\python.exe scripts\eval_persona.py run --pack eva --repeat 3 --model eva --label e4b`
+2. `core\.venv\Scripts\python.exe scripts\eval_persona.py run --pack eva --repeat 3 --model eva-26b --label 26b`
+3. `core\.venv\Scripts\python.exe scripts\eval_persona.py run --pack eva --repeat 3 --model eva-q9 --label q9`
+4. 比べる: `core\.venv\Scripts\python.exe scripts\eval_persona.py compare <e4b の json> <26b の json>`
+
+- `--model` は core モードでも使える。Pack の**写し**の `llm.model` だけを書き換えるので、人格の文・設定はふだんと同じ。元の Pack は変わらない
+- 軸 F(道具)を入れるには、Pack の `evals/cases/` に `tools.yaml` が要る(「道具と承認」の節)
+- 26b は1ケースが重いので、dev 3回で 45〜60 分ほどの見込み(推測)
+
+**LoRA との関係:** LoRA は土台のモデルに貼る差分なので、土台を替えたら作り直し。学習データ(main_persona.jsonl)・人格の文・評価セット・記憶はそのまま持ち越せる。`make_model_variants.py` は Modelfile に ADAPTER(LoRA)があると止まる(別の土台に同じ LoRA を貼ると壊れた返事になるため)。
+
 ## 声
 
 - エヴァの声は VOICEVOX「暁記ミタマ」。**公開・配布する前に利用規約を確認し、クレジット「VOICEVOX:暁記ミタマ」を表示する**

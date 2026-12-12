@@ -56,6 +56,7 @@
 | 46 | [アバターの舞台 PR4:HDRI と glTF の部屋](46-avatar-hdri-gltf-room.md) | 歯車は 3 択・拡張子で種類を決める、HDRI は 2048px まで平均で縮め半精度で GPU へ、MToon は映り込みを使わないので空・床の平均色を環境光に(色味だけ)、.glb 1 ファイルのみ、avatar_spot に合わせて包む Group を動かす、三角形 30 万・テクスチャ 256MB の歯止め、dispose と読み込み中断時の後始末、Rust は 6 拡張子・128MB | 43, 45 |
 | 47 | [人格の更新「内面は自立」を評価セットで確かめる](47-persona-independent-update.md) | 変更前に test の基準を取る、数の指示より位置の指示(「マスター」は最初の文だけ)、意見が出ない原因は層をまたぐ(人格の文 + 内面メモの stage_words)、1文の追加が別の軸を壊す(Gemma を作り手と取り違え)、引用を指示に入れない、dev 88→99%・test 91→100%、前の版は .bak | 42 |
 | 48 | [エヴァの道具と承認ゲート](48-tool-calling-and-approval.md) | 振り分け役(JSON)で道具を選ぶ、承認の要否はコードが決める(床・taint)、許可は引数のハッシュに結ぶ、「はい」は書き込みだけ・消すはボタン、結果の枠と注入対策 |
+| 49 | [ベースモデルを公平に比べる](49-comparing-base-models.md) | 土台だけ替えた別名(FROM だけ・TEMPLATE を外す・LoRA は止める)、Pack の写しの llm.model だけ書き換える(--set が効かない理由)、モデルごとに全部外して測る・温は3通の中央値、size と size_vram の差が RAM 側、MoE が帯域で遅くなる見込み(実機は未測定) | 41, 42 |
 
 ## ノートの書き方(自分用ルール)
 
@@ -171,3 +172,8 @@ Claude Code では `/learn-note` で下書きを作れます(`.claude/skills/lea
 | PROMPT_VERSION | プロンプトの組み立てを変えたときに上げる版の印。`agent/prompts.py`。ノート 47 |
 | 振り分け役(router) | 動きの言葉の前ふるい後に、LLM へ {tool, args, missing} を JSON で答えさせる道具の選び方。`agent/tool_step.py`。ノート 48 |
 | ApprovalGate | 書き込み・消す・送る道具の前に許可を聞いて待つ係。1件だけ・180秒・引数のハッシュに結ぶ。`tools/approval.py`。ノート 48 |
+| MoE | Mixture of Experts。中身が多数の専門家に分かれ、1語ごとに一部だけ使うモデル。26b は1語に約 4B 分。専門家の重みが RAM にあると帯域で遅い。ノート 49 |
+| expert(専門家) | MoE の中の小さな部分ネットワーク。重みが RAM 側にあると DDR4 の帯域(理論約 51GB/s)で読むことになる |
+| size_vram | `ollama ps` の GPU に載った量。`size` との差が RAM 側。`bench_chat.py` の `placement` |
+| BAR_* | 採用の目安の定数(仮の線)。`scripts/bench_chat.py`。MAINTENANCE.md の表と揃えて直す |
+| ベースモデル(土台) | Modelfile の FROM が指す元のモデル。LoRA は土台ごとに作り直し。ノート 49 |
