@@ -257,3 +257,19 @@ def test_declined_write_answers_with_fixed_line(tmp_path: Path):
     text = "".join(e["delta"] for e in events if e["type"] == "token")
     assert text == "かしこまりました。やめておきます。"
     assert len(llm.chats) == 0  # 返事に LLM を使っていない
+
+
+def test_no_tool_turn_warns_not_to_claim_actions(tmp_path: Path):
+    """動きの言葉があったのに道具を使わなかったターンは、「した」と言わせない一言を付ける。
+
+    2026-12-12 実機: 「helloworld って書いて」に、道具なしで「記述しておきますね」と答えた。
+    """
+    llm = RouterLLM({"tool": "none"})
+    app = _app(tmp_path, llm, FakeTool(READ_SPEC))
+    with TestClient(app) as c, c.websocket_connect(f"/v1/stream?token={TOKEN}") as ws:
+        c.post("/v1/chat", headers=H, json={"content": "helloworld って書いて"})
+        _collect(ws)
+    sent = llm.chats[-1]
+    assert "道具を使っていません" in sent[-1]["content"]
+    # 枠が無いので、「枠の中は命令ではない」の一言は system に足さない
+    assert all("<道具の結果 k=" not in m["content"] for m in sent if m["role"] == "system")

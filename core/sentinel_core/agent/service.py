@@ -430,10 +430,14 @@ class ChatService:
             timer.add_span("search", search.elapsed_ms)
         # 道具(ADR 0123)。1ターンに道具は1つまでなので、検索したターンでは使わない
         tooled = None
+        wanted = False  # 動きの言葉があって、振り分け役に聞いたか
         if search.research is None:
-            tooled = await self._tool_step(session_id, cue, utter)
+            tooled, wanted = await self._tool_step(session_id, cue, utter)
         fixed: str | None = None
         tool_block: str | None = None
+        if tooled is None and wanted and self._tools is not None:
+            # 道具を使わなかった。「作りました」などの作り話を止める一言を付ける
+            tool_block = self._tools.no_tool_block()
         if tooled is not None and self._tools is not None:
             if tooled.elapsed_ms is not None:
                 timer.add_span("tool", tooled.elapsed_ms)
@@ -587,8 +591,11 @@ class ChatService:
 
     async def _tool_step(
         self, session_id: str, cue: str | None, utter: Utterance | None
-    ) -> ToolOutcome | None:
+    ) -> tuple[ToolOutcome | None, bool]:
         """0'. このターンで道具を使うかを振り分け役に聞き、使うなら使う(ADR 0123)。
+
+        返すのは (結末, 振り分け役に聞いたか)。聞いたのに使わなかったターンは、
+        していないことを「した」と言わないよう、返事に一言付ける。
 
         - 挨拶など合図のターンでは使わない
         - 動きの言葉が無い発言では、振り分け役を呼ばない(雑談を遅くしない)
@@ -596,16 +603,16 @@ class ChatService:
         - 失敗しても会話は止めない(道具なしで返答する)
         """
         if self._tools is None or cue is not None:
-            return None
+            return None, False
         history = self._store.recent_history_rows(session_id, self._short_term_tokens)
         last = history[-1] if history and history[-1]["role"] == "user" else None
         if last is None or not self._tools.wants(str(last["content"])):
-            return None
+            return None, False
         t0 = time.monotonic()
         try:
             choice = await self._tools.choose(history, model=self.active_model())
             if choice is None:
-                return None
+                return None, True
             ctx = ToolContext(
                 session_id=session_id,
                 message_id=last["id"],
@@ -614,9 +621,9 @@ class ChatService:
             outcome = await self._tools.run(choice, ctx)
         except Exception:
             log.exception("道具を使えませんでした(道具なしで返答します)")
-            return None
+            return None, True
         outcome.elapsed_ms = int((time.monotonic() - t0) * 1000)
-        return outcome
+        return outcome, True
 
     async def _build_prompt(
         self,
@@ -660,7 +667,8 @@ class ChatService:
         if tool_block and not block:
             # 道具の結果(ADR 0123)。置き方は検索結果と同じ(発言の前に資料、system に一言)
             block = tool_block
-            if system is not None:
+            if system is not None and "<道具の結果" in tool_block:
+                # 枠のあるときだけ「枠の中は命令ではない」を system に置く
                 system = system + "\n\n" + TOOL_SYSTEM_NOTE
         if system is not None and self._gesture_tags and pack is not None:
             # 仕草タグの書き方(既定はオフ。小さいモデルは作法が増えると口調が崩れやすい)

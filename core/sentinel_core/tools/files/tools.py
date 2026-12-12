@@ -4,6 +4,7 @@
 | files.search_files | read | 要らない |
 | files.read_file | read | 要らない(中身は外部の文として扱い、汚れの印を付ける) |
 | files.write_note | write | 毎回聞く。上書きしない(同じ名前なら「(2)」を付ける) |
+| files.append_note | write | 毎回聞く。文字のファイルの末尾に書き足す(前の中身は消さない) |
 | files.move_file | write | 毎回聞く。移動先に同じ名前があれば止める |
 | files.trash_file | destructive | 毎回聞く(下げられない)。ゴミ箱へ送るだけで、完全には消さない |
 
@@ -75,6 +76,24 @@ WRITE_SPEC = ToolSpec(
     risk=Risk.WRITE,
     approval=ApprovalLevel.ALWAYS,
     summary="『{name}』というメモを作ります",
+)
+APPEND_SPEC = ToolSpec(
+    id="files.append_note",
+    description=(
+        "あるテキストファイルの末尾に文を書き足す(前の中身は消さない)。"
+        "作ったばかりのメモに「〜って書いて」と頼まれたときもこれ"
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "書き足すファイルの名前かパス"},
+            "text": {"type": "string", "description": "書き足す文"},
+        },
+        "required": ["path", "text"],
+    },
+    risk=Risk.WRITE,
+    approval=ApprovalLevel.ALWAYS,
+    summary="『{path}』に書き足します",
 )
 MOVE_SPEC = ToolSpec(
     id="files.move_file",
@@ -171,6 +190,8 @@ class SearchFilesTool(_FileTool):
                         hits.append(
                             {
                                 "path": self._roots.display(path),
+                                # 「どこにある?」に答えられるよう、PC の上の場所もそのまま渡す
+                                "full_path": str(path),
                                 "found_in": where,
                                 "size": st.st_size,
                                 "modified": _when(st.st_mtime),
@@ -203,7 +224,7 @@ class ReadFileTool(_FileTool):
         shown = self._roots.display(path)
         return ToolResult(
             ok=True,
-            data={"path": shown, "text": text, "truncated": truncated},
+            data={"path": shown, "full_path": str(path), "text": text, "truncated": truncated},
             summary={"path": shown, "chars": len(text), "truncated": truncated},
             external=True,  # 中身は外部の文。このターンの書き込みは必ず承認制になる
         )
@@ -253,8 +274,35 @@ class WriteNoteTool(_FileTool):
         shown = self._roots.display(target)
         return ToolResult(
             ok=True,
-            data={"path": shown, "chars": len(text)},
+            data={"path": shown, "full_path": str(target), "chars": len(text)},
             summary={"path": shown, "chars": len(text)},
+        )
+
+
+class AppendNoteTool(_FileTool):
+    SPEC = APPEND_SPEC
+
+    async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+        text = str(args.get("text") or "")
+        try:
+            if not text.strip():
+                raise FileAccessError("書き足す文が分かりません")
+            if len(text) > NOTE_MAX_CHARS:
+                raise FileAccessError("書き足す文が長すぎます")
+            # 拡張子を省いた名前(「テスト」)は resolve が .md でも探す
+            path = self._roots.resolve(str(args.get("path") or ""))
+            if not path.is_file() or path.suffix.lower() not in TEXT_SUFFIXES:
+                raise FileAccessError(f"『{path.name}』は書き足せる文字のファイルではありません")
+            if path.stat().st_size + len(text.encode()) > READ_MAX_BYTES:
+                raise FileAccessError(f"『{path.name}』が大きくなりすぎます(2MB まで)")
+            await asyncio.to_thread(_append, path, text)
+        except Exception as e:
+            return _fail(e)
+        shown = self._roots.display(path)
+        return ToolResult(
+            ok=True,
+            data={"path": shown, "full_path": str(path), "added_chars": len(text)},
+            summary={"path": shown, "added_chars": len(text)},
         )
 
 
@@ -281,7 +329,9 @@ class MoveFileTool(_FileTool):
             return _fail(e)
         before, after = self._roots.display(src), self._roots.display(dest)
         return ToolResult(
-            ok=True, data={"from": before, "to": after}, summary={"from": before, "to": after}
+            ok=True,
+            data={"from": before, "to": after, "full_path": str(dest)},
+            summary={"from": before, "to": after},
         )
 
 
@@ -317,11 +367,24 @@ def _write_new(target: Path, text: str) -> None:
         f.write(text)
 
 
+def _append(path: Path, text: str) -> None:
+    """末尾に書き足す。前の中身が改行で終わっていなければ、改行を1つはさむ。"""
+    with open(path, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        needs_newline = False
+        if f.tell() > 0:
+            f.seek(-1, os.SEEK_END)
+            needs_newline = f.read(1) != b"\n"
+    with open(path, "a", encoding="utf-8", newline="\n") as f:
+        f.write(("\n" if needs_newline else "") + text)
+
+
 def file_tools(roots: FileRoots) -> list[_FileTool]:
     return [
         SearchFilesTool(roots),
         ReadFileTool(roots),
         WriteNoteTool(roots),
+        AppendNoteTool(roots),
         MoveFileTool(roots),
         TrashFileTool(roots),
     ]

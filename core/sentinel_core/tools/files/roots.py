@@ -127,6 +127,9 @@ class FileRoots:
             raise FileAccessError("触ってよいフォルダがありません(歯車の「道具」で足してください)")
         given = Path(text).expanduser()
         candidates = [given] if given.is_absolute() else [r / given for r in roots]
+        if must_exist and not given.suffix:
+            # 「テスト」のように拡張子を省いて呼ばれたら、メモの既定(.md)も探す
+            candidates += [c.with_name(c.name + ".md") for c in candidates]
         if must_exist:
             found = next((c for c in candidates if c.exists()), None)
             if found is None:
