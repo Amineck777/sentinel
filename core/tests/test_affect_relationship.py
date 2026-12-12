@@ -114,6 +114,11 @@ def test_effects_on_body_and_behaviour():
     assert relationship.harsh_scale(0.5) == pytest.approx(1.0)
     assert relationship.harsh_scale(1.0) == pytest.approx(0.5)
     assert "距離" in relationship.stage_words(0.5, 0.3)
+    # 意見はどの段階でも言う(内面は自立)。初期段階で「意見は控えめ」と書かないこと
+    for closeness in (0.1, 0.3, 0.5, 0.9):
+        words = relationship.stage_words(0.5, closeness)
+        assert "意見や冗談は控えめ" not in words
+    assert "意見は聞かれたら率直に言う" in relationship.stage_words(0.5, 0.3)
     assert "親しい" in relationship.stage_words(0.8, 0.8)
     assert "信頼" in relationship.stage_words(0.8, 0.8)
 
