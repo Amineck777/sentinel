@@ -77,6 +77,23 @@ def _merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def override_pack_model(pack_copy: Path, model: str) -> None:
+    """一時フォルダに写した Pack の character.yaml の llm.model を書き換える。
+
+    コアは「Pack の llm.model > 設定の llm.chat_model」の順でモデルを決めるので、
+    設定の上書き(--set llm.chat_model=...)では Pack 付きのキャラのモデルを替えられない。
+    ベースモデルを比べるとき(eva と eva-26b など)に、人格の文はそのままでモデルだけ替えたいので、
+    写しの方を書き換える。元の Pack には触らない(写しはケースが終われば消える)。
+    コメントは消えるが、写しなので構わない。
+    """
+    manifest = pack_copy / "character.yaml"
+    data = yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}
+    llm = data.get("llm") or {}
+    llm["model"] = model
+    data["llm"] = llm
+    manifest.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+
 def check_state(case: EvalCase) -> None:
     """ケースの state: の書き間違いを、流す前に見つける(途中で止まらないように)。"""
     bad = set(case.state) - STATE_KEYS
@@ -104,6 +121,7 @@ class CoreConversation:
         pack_id: str,
         case: EvalCase,
         llm: LLMClient | None = None,
+        model: str | None = None,
     ) -> None:
         check_state(case)  # 書き間違いは、一時フォルダを作る前に止める
         self._tmp = Path(tempfile.mkdtemp(prefix="sentinel-eval-"))
@@ -111,7 +129,7 @@ class CoreConversation:
         self._app: Any = None
         self._lifespan: Any = None
         try:
-            self._start(settings_data, pack_dir, pack_id, case, llm)
+            self._start(settings_data, pack_dir, pack_id, case, llm, model)
         except BaseException:
             # 組み立ての途中で失敗しても、一時フォルダとイベントループは残さない
             self.close()
@@ -124,11 +142,14 @@ class CoreConversation:
         pack_id: str,
         case: EvalCase,
         llm: LLMClient | None,
+        model: str | None,
     ) -> None:
         # Pack は evals/(ケースと結果)を除いて写す。コアは characters/<id>/ から読む
         shutil.copytree(
             pack_dir, self._tmp / "characters" / pack_id, ignore=shutil.ignore_patterns("evals")
         )
+        if model:
+            override_pack_model(self._tmp / "characters" / pack_id, model)
         data = _merge(settings_data, {"character": {"active": pack_id}})
         settings = Settings(data=data, data_dir=self._tmp)
         self._pack_id = pack_id
@@ -205,10 +226,12 @@ def core_factory(
     pack_id: str,
     overrides: dict[str, Any] | None = None,
     llm: LLMClient | None = None,
+    model: str | None = None,
 ) -> ConversationFactory:
     """core モードの会話を作る関数。settings_data はふだんの設定(Settings.load().data)。
 
     llm はテスト用(偽物の LLM を渡す)。ふだんは None で、設定の Ollama につなぐ。
+    model を渡すと、Pack の llm.model の代わりにそのモデルで流す(ベースモデルの比較用)。
     """
     data = _merge(_merge(settings_data, EVAL_OVERRIDES), overrides or {})
-    return lambda case: CoreConversation(data, pack_dir, pack_id, case, llm)
+    return lambda case: CoreConversation(data, pack_dir, pack_id, case, llm, model)

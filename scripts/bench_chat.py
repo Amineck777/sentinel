@@ -23,7 +23,16 @@
      (5分しゃべらないと Ollama は既定でモデルを外す。その後の1通目の遅さが分かる)
    - 会話の履歴には何も残らない(コアを通さないため)
 
-結果はどちらも Markdown の表で出す。手入れ帳(MAINTENANCE.md)や PR にそのまま貼れる。
+3) models: 複数のモデルを同じ条件で順に測り、1つの表で比べる(ベースモデルの比較。2026-12-12〜)
+    core\\.venv\\Scripts\\python.exe scripts\\bench_chat.py models eva eva-26b eva-q9 --pack eva
+   - モデルごとに「ほかのモデルを全部外す → 読み込みからの1通目(冷えた状態)→ 温まった状態で
+     3通」を測る。前のモデルが VRAM に残っていると次のモデルが不利になるので、毎回外す
+   - 読み込み時間・最初の字までの時間・1秒に書ける量・GPU と RAM への載り方(VRAM と RAM の量)・
+     PC 全体のメモリの使用量を並べ、採用の目安(BAR_*)に届いているかを ○/× で出す
+   - --pack を付けると、その Pack の人格の文(file モードなら persona/system.md)を使う
+   - アプリ(声・アバター)を起動したまま測る。ふだんの使い方で VRAM を取り合う状態を見るため
+
+結果はどれも Markdown の表で出す。手入れ帳(MAINTENANCE.md)や PR にそのまま貼れる。
 """
 
 from __future__ import annotations
@@ -428,6 +437,236 @@ def ollama_bench(args: argparse.Namespace) -> str:
     return "\n".join(out)
 
 
+# ---------------------------------------------------------------------------
+# 3) models: 複数のモデルを同じ条件で比べる(ベースモデルの比較)
+# ---------------------------------------------------------------------------
+
+# 採用の目安(設計「ベースモデル比較と切り替え 進め方 v0.1」で悠斗が OK した仮の線)。
+# 1台目(ふつうは今の eva)の実測を見て直すことがあるので、手入れ帳「モデルを比べる」と揃えて変える
+BAR_WARM_FIRST_MS = 2500  # 温まった状態で、最初の字が出るまで(これ以内)
+BAR_WARM_FIRST_RATIO = 2.0  # 1台目の何倍まで遅くてよいか
+BAR_TOK_PER_S = 10.0  # 1秒に書けるトークン数(これ以上。声の読み上げに追いつくため)
+BAR_LOAD_MS = 30_000  # 冷えた状態からの読み込み(これ以内)
+BAR_RAM_USED_GB = 28.0  # モデルを読み込んだあとの PC 全体のメモリ使用量(これ以内)
+
+# 温まった状態で送る質問。毎回変えて、同じ答えの使い回しにならないようにする
+WARM_QUESTIONS = (
+    "おすすめの本を教えて",
+    "週末の過ごし方で迷ってる",
+    "最近ちょっと寝不足なんだ",
+)
+
+
+def unload_all(client: httpx.Client, base: str) -> None:
+    """読み込まれているモデルを全部外す(次に測るモデルが VRAM を独り占めできるように)。
+
+    アプリの埋め込みモデルなども外れるが、次に使うときに読み直されるだけで困らない。
+    """
+    for m in ps(client, base):
+        name = m.get("name") or m.get("model")
+        if name:
+            client.post(f"{base}/api/generate", json={"model": name, "keep_alive": 0})
+    # 外れるまで少し待つ(すぐ次を読み込むと、VRAM がまだ空いていないことがある)
+    for _ in range(20):
+        if not ps(client, base):
+            return
+        time.sleep(0.5)
+
+
+def memory_now() -> dict[str, float] | None:
+    """PC 全体のメモリとスワップの使用量(GB)。psutil が無ければ None(表に出さないだけ)。"""
+    try:
+        import psutil
+    except ImportError:
+        return None
+    vm = psutil.virtual_memory()
+    sw = psutil.swap_memory()
+    return {"ram_used_gb": vm.used / 1e9, "ram_total_gb": vm.total / 1e9, "swap_gb": sw.used / 1e9}
+
+
+def placement(entry: dict[str, Any] | None) -> dict[str, float | None]:
+    """`ollama ps` の1行から、GPU に載った量と RAM 側の量を出す(GB と割合)。"""
+    if not entry:
+        return {"size_gb": None, "vram_gb": None, "ram_gb": None, "gpu_pct": None}
+    size = int(entry.get("size") or 0)
+    vram = int(entry.get("size_vram") or 0)
+    return {
+        "size_gb": round(size / 1e9, 1),
+        "vram_gb": round(vram / 1e9, 1),
+        "ram_gb": round((size - vram) / 1e9, 1),
+        "gpu_pct": round(vram * 100 / size) if size else None,
+    }
+
+
+def summarize_model(
+    model: str,
+    cold: dict[str, Any],
+    warm: list[dict[str, Any]],
+    ps_entry: dict[str, Any] | None,
+    mem: dict[str, float] | None,
+) -> dict[str, Any]:
+    """1モデル分の計測を、表の1行に使う値にまとめる(温まった状態は中央値)。"""
+
+    def med(key: str) -> float | None:
+        vals = [r[key] for r in warm if r.get(key) is not None]
+        return round(statistics.median(vals), 1) if vals else None
+
+    return {
+        "model": model,
+        "load_ms": cold.get("load_ms"),
+        "cold_first_ms": cold.get("first_ms"),
+        "warm_first_ms": med("first_ms"),
+        "prompt_ms": med("prompt_ms"),
+        "prompt_tokens": med("prompt_tokens"),
+        "tok_per_s": med("tok_per_s"),
+        **placement(ps_entry),
+        "ram_used_gb": round(mem["ram_used_gb"], 1) if mem else None,
+        "swap_gb": round(mem["swap_gb"], 1) if mem else None,
+    }
+
+
+def check_bars(row: dict[str, Any], baseline: dict[str, Any] | None) -> dict[str, bool | None]:
+    """採用の目安に届いているか。測れなかった項目は None(表では「-」)。
+
+    baseline は1台目(ふつうは今の eva)。「1台目の何倍まで」の比べ方に使う。
+    """
+
+    def le(v: float | None, bar: float) -> bool | None:
+        return None if v is None else v <= bar
+
+    warm = row.get("warm_first_ms")
+    base_warm = (baseline or {}).get("warm_first_ms")
+    if warm is None:
+        warm_ok = None
+    else:
+        warm_ok = warm <= BAR_WARM_FIRST_MS
+        if base_warm:
+            warm_ok = warm_ok and warm <= base_warm * BAR_WARM_FIRST_RATIO
+    tps = row.get("tok_per_s")
+    return {
+        "warm": warm_ok,
+        "tps": None if tps is None else tps >= BAR_TOK_PER_S,
+        "load": le(row.get("load_ms"), BAR_LOAD_MS),
+        "ram": le(row.get("ram_used_gb"), BAR_RAM_USED_GB),
+    }
+
+
+def render_models(rows: list[dict[str, Any]]) -> str:
+    """比べた結果を Markdown にする(スレッドや手入れ帳にそのまま貼れる形)。"""
+
+    def cell(v: Any) -> str:
+        return "-" if v is None else str(v)
+
+    def mark(v: bool | None) -> str:
+        return "-" if v is None else ("○" if v else "×")
+
+    out = [
+        "# モデルの比べ(速さとメモリ。時間は ms)",
+        "",
+        "| モデル | 読み込み | 最初の字(冷) | 最初の字(温) | 読む時間(温) | トークン/秒 "
+        "| 大きさ GB | GPU 側 GB | RAM 側 GB | GPU 割合 | PC のメモリ使用 GB | スワップ GB |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for r in rows:
+        gpu = f"{r['gpu_pct']}%" if r.get("gpu_pct") is not None else "-"
+        out.append(
+            f"| {r['model']} | {cell(r['load_ms'])} | {cell(r['cold_first_ms'])} | "
+            f"{cell(r['warm_first_ms'])} | {cell(r['prompt_ms'])} | {cell(r['tok_per_s'])} | "
+            f"{cell(r['size_gb'])} | {cell(r['vram_gb'])} | {cell(r['ram_gb'])} | {gpu} | "
+            f"{cell(r['ram_used_gb'])} | {cell(r['swap_gb'])} |"
+        )
+    baseline = rows[0] if rows else None
+    out += [
+        "",
+        "## 採用の目安",
+        "",
+        f"最初の字(温)≦{BAR_WARM_FIRST_MS}ms かつ 1台目の{BAR_WARM_FIRST_RATIO:g}倍以内 / "
+        f"{BAR_TOK_PER_S:g} トークン/秒以上 / 読み込み≦{BAR_LOAD_MS // 1000}秒 / "
+        f"PC のメモリ使用≦{BAR_RAM_USED_GB:g}GB",
+        "",
+        "| モデル | 最初の字 | 書く速さ | 読み込み | メモリ | 評価セットへ進める |",
+        "|---|:-:|:-:|:-:|:-:|:-:|",
+    ]
+    for r in rows:
+        bars = check_bars(r, baseline)
+        go = all(v is not False for v in bars.values())
+        out.append(
+            f"| {r['model']} | {mark(bars['warm'])} | {mark(bars['tps'])} | "
+            f"{mark(bars['load'])} | {mark(bars['ram'])} | {'進める' if go else '止める'} |"
+        )
+    out += [
+        "",
+        "## 読み方",
+        "",
+        "- 冷 = ほかのモデルを全部外してからの1通目(読み込みから)。温 = 続けて3通送った中央値",
+        "- RAM 側 GB が 0 より大きい: モデルの一部が CPU で動いている(26b はそういう作り)。"
+        "書く速さが落ちるのはここ",
+        "- スワップが増えていたら、メモリが足りずにディスクを使っている。"
+        "ほかのアプリを閉じて測り直す",
+        "- 「止める」のモデルは、評価セット(scripts/eval_persona.py)に進めなくてよい",
+    ]
+    return "\n".join(out)
+
+
+def system_from_pack(pack_arg: str) -> str:
+    """Pack の人格の文を、コアと同じ決め方で作る(file モードなら persona/system.md そのもの)。"""
+    from sentinel_core.agent.prompts import build_system
+    from sentinel_core.character.pack import load_pack
+
+    # パスならそのまま、そうでなければ入れてある Pack(characters/<id>)を指す(eval_persona と同じ)
+    path = Path(pack_arg).expanduser()
+    if not (path / "character.yaml").is_file():
+        path = Settings.load().characters_dir / pack_arg
+    if not (path / "character.yaml").is_file():
+        raise SystemExit(f"Pack が見つかりません(character.yaml が無い): {pack_arg}")
+    pack = load_pack(path)
+    if not pack.valid:
+        raise SystemExit(f"Pack が不正です: {pack.error}")
+    return build_system(pack, pack.system_fragment)
+
+
+def models_bench(args: argparse.Namespace) -> str:
+    base = args.endpoint.rstrip("/")
+    base = base[: -len("/v1")] if base.endswith("/v1") else base
+    if args.pack:
+        persona = system_from_pack(args.pack)
+    elif args.system_file:
+        persona = Path(args.system_file).read_text(encoding="utf-8")
+    else:
+        persona = DEFAULT_PERSONA
+    rows: list[dict[str, Any]] = []
+    with httpx.Client(timeout=args.timeout) as client:
+        for model in args.models:
+            print(f"… {model} を測っています", file=sys.stderr)
+            unload_all(client, base)  # 前のモデルを外して、同じ条件から始める
+            n = 1
+            # 今のコアと同じ並び(人格のすぐ後ろに毎ターン変わる内面メモ)で送る
+            cold = ollama_chat(
+                client, base, model, build_messages(persona, "head", n, "ただいま"), args.max_tokens
+            )
+            warm = []
+            for q in WARM_QUESTIONS:
+                n += 1
+                warm.append(
+                    ollama_chat(
+                        client, base, model, build_messages(persona, "head", n, q), args.max_tokens
+                    )
+                )
+            entry = next(
+                (m for m in ps(client, base) if (m.get("name") or m.get("model")) == model), None
+            )
+            if entry is None:
+                # 「eva」と「eva:latest」のように名前の書き方が違うときの予備
+                entry = next(
+                    (m for m in ps(client, base) if str(m.get("name", "")).startswith(model)),
+                    None,
+                )
+            rows.append(summarize_model(model, cold, warm, entry, memory_now()))
+    if args.json:
+        return json.dumps(rows, ensure_ascii=False, indent=2)
+    return render_models(rows)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="チャットの返事の遅さを計測する")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -442,6 +681,16 @@ def main() -> None:
     op.add_argument("--cold", action="store_true", help="最初にモデルを外して、読み込みから測る")
     op.add_argument("--max-tokens", type=int, default=120, help="1回に書かせる最大トークン数")
     op.add_argument("--timeout", type=float, default=180)
+    mp = sub.add_parser("models", help="複数のモデルを同じ条件で比べる(ベースモデルの比較)")
+    mp.add_argument("models", nargs="+", help="比べるモデル(1台目を基準にする。例: eva eva-26b)")
+    mp.add_argument("--pack", default=None, help="この Pack の人格の文を使う(例: eva)")
+    mp.add_argument("--system-file", default=None, help="人格の文のファイル(--pack が無いとき)")
+    mp.add_argument("--endpoint", default=None, help="省略時は config の llm.endpoint")
+    mp.add_argument("--max-tokens", type=int, default=120, help="1回に書かせる最大トークン数")
+    mp.add_argument(
+        "--timeout", type=float, default=300, help="1回の待ち(大きいモデルの読み込み用に長め)"
+    )
+    mp.add_argument("--json", action="store_true", help="表ではなく JSON で出す(結果を残す用)")
     args = parser.parse_args()
 
     # Windows のコンソールでも日本語の表が崩れないように UTF-8 で出す
@@ -458,7 +707,7 @@ def main() -> None:
     else:
         if args.endpoint is None:
             args.endpoint = Settings.load().data["llm"]["endpoint"]
-        print(ollama_bench(args))
+        print(models_bench(args) if args.cmd == "models" else ollama_bench(args))
 
 
 if __name__ == "__main__":

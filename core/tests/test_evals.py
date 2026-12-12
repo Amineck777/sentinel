@@ -227,11 +227,13 @@ class RecordingLLM:
 
     def __init__(self) -> None:
         self.sent: list[list[dict[str, str]]] = []
+        self.models: list[str | None] = []  # 返事を頼まれたときのモデル名(比較用の上書きの確認)
 
     async def stream_chat(
         self, messages: list[dict[str, str]], *, model: str | None = None
     ) -> AsyncIterator[str]:
         self.sent.append(list(messages))
+        self.models.append(model)
         yield "承知しました、マスター。"
 
     async def is_reachable(self) -> bool:
@@ -281,6 +283,33 @@ def test_core_mode_uses_real_prompt_and_leaves_nothing(tmp_path: Path) -> None:
     assert {"role": "assistant", "content": "固定の返事です。"} in llm.sent[0]
     # ふだんのデータの場所には会話の DB が作られない
     assert not list(real.glob("**/*.db"))
+
+
+def test_core_mode_model_override_keeps_persona_and_original_pack(tmp_path: Path) -> None:
+    """--model(ベースモデルの比較)で、人格の文はそのままモデルだけ替わる。
+
+    元の Pack は書き換わらない。
+    """
+    from sentinel_core.evals.core_mode import core_factory
+
+    pack = _file_pack(tmp_path)
+    before = (pack / "character.yaml").read_text(encoding="utf-8")
+    cases = load_cases(_cases(tmp_path, "- id: m1\n  axis: A\n  turns:\n    - user: こんにちは\n"))
+    llm = RecordingLLM()
+    settings = Settings.load(data_dir=tmp_path / "real")
+    make = core_factory(
+        settings.data,
+        pack,
+        "tester",
+        llm=llm,
+        model="eva-26b",  # type: ignore[arg-type]
+    )
+    run_cases(cases, make=make, rules=load_rules(pack))
+
+    assert llm.models[-1] == "eva-26b"
+    assert llm.sent[-1][0]["content"].startswith("あなたは評価用の人格です。")
+    # 元の Pack の character.yaml は一字も変わらない(書き換えるのは一時フォルダの写しだけ)
+    assert (pack / "character.yaml").read_text(encoding="utf-8") == before
 
 
 def test_parse_set_and_check_state(tmp_path: Path) -> None:

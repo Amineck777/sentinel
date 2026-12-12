@@ -171,9 +171,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         if any(c.state for c in cases):
             print("※ raw モードでは、ケースの state:(気分の固定)は使いません\n")
     else:
-        if args.model or args.host:
+        if args.host:
             print(
-                "core モードでは --model / --host は使えません(--set で設定を上書きしてください)"
+                "core モードでは --host は使えません(--set llm.endpoint=... で上書きしてください)"
             )
             return 1
         try:
@@ -184,10 +184,12 @@ def cmd_run(args: argparse.Namespace) -> int:
             print(f"書き間違いがあります: {e}")
             return 1
         # モデルは Pack の llm.model が優先(コアと同じ決め方)。無ければ設定の llm.chat_model
+        # --model を付けたときは、Pack の写しの llm.model を書き換えてそのモデルで流す
+        # (ベースモデルの比較: 人格の文・設定はそのままで、土台のモデルだけ替える)
         chat_model = overrides.get("llm", {}).get("chat_model", settings.chat_model)
-        model = pack.model or str(chat_model)
+        model = args.model or pack.model or str(chat_model)
         meta["overrides"] = overrides
-        make = core_factory(settings.data, pack_dir, pack.id, overrides)
+        make = core_factory(settings.data, pack_dir, pack.id, overrides, model=args.model)
     meta["model"] = model
     judge: JudgeFn | None = None
     if args.judge:
@@ -306,7 +308,10 @@ def main() -> int:
         action="append",
         help="core モードで設定を上書きする(例: motion.ask_llm_for_tags=true)。何度でも書ける",
     )
-    p.add_argument("--model", help="raw モードで使うモデル。既定は Pack の llm.model")
+    p.add_argument(
+        "--model",
+        help="使うモデル(例: eva-26b)。既定は Pack の llm.model。core モードでも人格の文はそのまま",
+    )
     p.add_argument(
         "--repeat", type=int, default=1, help="1ケースを何回流すか(ぶれを見る)"
     )
