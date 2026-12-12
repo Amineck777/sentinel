@@ -167,6 +167,11 @@ DEFAULTS: dict[str, Any] = {
         # 上で見つからなかったとき、もう1回だけ使う検索サイト。空文字ならやり直さない
         "ddgs_fallback_backend": "auto",
     },
+    # 道具と承認(ADR 0123)。道具ごとのオン・オフと承認の段階は画面(歯車 → 道具)の方が優先
+    "tools": {
+        # 承認を待つ最長の秒数。過ぎたら取りやめにして、エヴァがそう伝える
+        "approval_timeout_sec": 180,
+    },
     # 評価セット(scripts/eval_persona.py。MAINTENANCE.md「評価セット」)。歯車の画面には出さない
     "eval": {
         "judge": {

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from sentinel_core.tools.approval import ApprovalGate, ApprovalPolicy
 from sentinel_core.tools.registry import ToolCallLog, ToolRegistry
 from sentinel_core.tools.web.fetch import SafeFetcher
 from sentinel_core.tools.web.providers import SearchProvider, make_provider
@@ -17,10 +18,13 @@ def build_registry(
     tavily_key: str | None = None,
     provider: SearchProvider | None = None,
     fetcher: SafeFetcher | None = None,
+    gate: ApprovalGate | None = None,
+    policy: ApprovalPolicy | None = None,
 ) -> ToolRegistry:
     """検索(web.search_web)とページ取得(web.fetch_page)を登録した ToolRegistry を作る。
 
     provider / fetcher はテストで差し替えるため。渡さなければ設定から作る。
+    gate / policy は承認ゲートと道具ごとの段階(ADR 0123)。gate が無ければ承認の要る道具は動かない。
     検索のモードが off でも登録はする(使うかどうかは会話の側が決める)。
     """
     fetcher = fetcher or SafeFetcher(
@@ -28,7 +32,7 @@ def build_registry(
         max_bytes=int(search_cfg.get("fetch_max_bytes") or 1_000_000),
     )
     provider = provider or make_provider(search_cfg, tavily_key)
-    registry = ToolRegistry(log_store)
+    registry = ToolRegistry(log_store, gate=gate, policy=policy)
     registry.register(
         WebSearchTool(
             provider,

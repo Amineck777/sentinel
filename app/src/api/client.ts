@@ -66,7 +66,21 @@ export type StreamEvent =
       face: CoreEmotion | null;
       spoke: boolean;
     }
-  | { type: "approval_required"; approval_id: string; risk: string; summary: string }; // Phase 2予約
+  // 承認ゲート(ADR 0123)。書き換える・消す道具の前に、許可を聞くカードを出す
+  | {
+      type: "approval_required";
+      approval_id: string;
+      tool_id: string;
+      risk: string;
+      summary: string;
+      args: Record<string, unknown>;
+      args_hash: string; // 許可するときにそのまま返す(中身のすり替えを防ぐ)
+      session_id: string | null;
+      expires_at: string;
+      allow_session: boolean; // 「この会話の間は聞かなくていい」を出すか
+      allow_text: boolean; // チャットの「はい」で許可できるか
+    }
+  | { type: "approval_resolved"; approval_id: string; decision: string };
 
 const isTauri = () => "__TAURI_INTERNALS__" in window;
 

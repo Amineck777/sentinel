@@ -2,7 +2,7 @@
 
 - server→client イベントを全接続へファンアウトする最小pubsub
 - イベント型は `type` の追加のみ許可(既存フィールドの削除・意味変更は禁止)
-- `approval_required` はPhase 2(承認ゲート)用に型だけ予約
+- `approval_required` / `approval_resolved` は承認ゲート(ADR 0123)の知らせ。tools/approval.py が送る
 """
 
 from __future__ import annotations

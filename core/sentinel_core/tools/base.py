@@ -24,6 +24,49 @@ class Risk(StrEnum):
     EXTERNAL_SEND = "external_send"  # メールの送信など、外へ中身を送り出す
 
 
+class ApprovalLevel(StrEnum):
+    """承認の段階(ADR 0123)。歯車の「道具」で道具ごとに選べる。
+
+    - ALWAYS: 毎回聞く(書き込みの既定。2026-12-12 悠斗の決定)
+    - SESSION: この会話の間は、1回許可したらもう聞かない
+    - NEVER: 聞かない(登録したアプリを開く・タイマーなど、登録や中身が許可の代わりになるもの)
+    """
+
+    ALWAYS = "always"
+    SESSION = "session"
+    NEVER = "never"
+
+
+# 危険度ごとの「これより下げられない」段階。消す・外へ送るは設定でも毎回聞く(ADR 0123)
+_FLOOR: dict[Risk, ApprovalLevel] = {
+    Risk.DESTRUCTIVE: ApprovalLevel.ALWAYS,
+    Risk.EXTERNAL_SEND: ApprovalLevel.ALWAYS,
+}
+# 段階の強さ(大きいほど聞く)。床との比較に使う
+_STRENGTH = {ApprovalLevel.NEVER: 0, ApprovalLevel.SESSION: 1, ApprovalLevel.ALWAYS: 2}
+
+
+def effective_level(risk: Risk, level: ApprovalLevel) -> ApprovalLevel:
+    """設定の段階を、危険度の床より下がらないように直す。"""
+    floor = _FLOOR.get(risk)
+    if floor is not None and _STRENGTH[level] < _STRENGTH[floor]:
+        return floor
+    return level
+
+
+def allows_session_grant(risk: Risk) -> bool:
+    """「この会話の間は聞かなくていい」を受け付けるか。書き込みだけ(消す・外へ送るは毎回)。"""
+    return risk == Risk.WRITE
+
+
+def allows_text_answer(risk: Risk) -> bool:
+    """チャットの「はい」の文字で許可してよいか。書き込みだけで、消す・外へ送るはボタンだけ。
+
+    (2026-12-12 悠斗の決定。言葉の取り違えで取り返しのつかないことが起きないように)
+    """
+    return risk == Risk.WRITE
+
+
 @dataclass(frozen=True)
 class ToolSpec:
     """ツールの宣言。id は仕様 §5 の決まり `{namespace}.{verb}_{object}`(例: web.search_web)。"""
@@ -35,6 +78,11 @@ class ToolSpec:
     risk: Risk = Risk.READ
     # PC の外へ問い合わせるか(検索語やURLが外へ出る)。画面で「外へ出たもの」を見せる目印
     network: bool = False
+    # 承認の段階の既定(歯車で変えていないとき)。危険度の床より下には効かない
+    approval: ApprovalLevel = ApprovalLevel.ALWAYS
+    # 承認カードとエヴァのセリフに入れる「何をするか」の文。引数の名前を {path} のように書く。
+    # LLM には書かせない(説明と実際の動きがずれないように。ADR 0123)
+    summary: str = ""
 
     def as_openai_tool(self) -> dict[str, Any]:
         """OpenAI 互換の tools 欄の1件(モデルにツールを見せる段階で使う)。
@@ -87,16 +135,51 @@ class Tool(Protocol):
     async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult: ...
 
 
-def needs_approval(spec: ToolSpec, ctx: ToolContext) -> bool:
-    """このツールを実行する前に、マスターの承認が要るか。LLM の判断は入れない。
+def needs_approval(
+    spec: ToolSpec,
+    ctx: ToolContext,
+    level: ApprovalLevel | None = None,
+    *,
+    session_granted: bool = False,
+) -> bool:
+    """このツールを実行する前に、マスターの承認が要るか。LLM の判断は入れない(ADR 0123)。
 
-    - 読むだけのツールは要らない
-    - 消す・外へ送るツールはいつも要る
-    - 書き込みは、外部の文が入ったターン(汚れの印あり)では要る。
-      印の無いターンの書き込みをどうするかは、承認ゲートの段階で決める(今は要る側に倒す)
+    - level: 歯車で選んだ段階(None なら道具の既定 spec.approval)
+    - session_granted: この会話で「この会話の間は聞かなくていい」と許可済みか
+
+    決まり(上から順に見る):
+    1. 読むだけの道具は要らない
+    2. 外部の文が入ったターン(汚れの印あり)は、どの段階でも要る
+       (ファイルやページの中の指示で、承認なしに書き換えが走らないように)
+    3. 段階を危険度の床まで引き上げる(消す・外へ送るは ALWAYS)
+    4. ALWAYS は、書き込みで会話中の許可があるときだけ要らない。SESSION は会話中の許可で要らない。
+       NEVER は要らない
     """
     if spec.risk == Risk.READ:
         return False
-    if spec.risk in (Risk.DESTRUCTIVE, Risk.EXTERNAL_SEND):
+    if ctx.tainted:
         return True
-    return True  # WRITE: 承認ゲートの段階で、印の無いときの扱いを決め直す
+    eff = effective_level(spec.risk, level or spec.approval)
+    if eff == ApprovalLevel.NEVER:
+        return False
+    # 会話中の許可は書き込みにだけ効く(消す・外へ送るは毎回聞く)
+    return not (session_granted and allows_session_grant(spec.risk))
+
+
+def render_summary(spec: ToolSpec, args: dict[str, Any]) -> str:
+    """承認カードに出す「何をするか」の文を、道具の決まった文と引数から作る。
+
+    引数の値は改行を消して 80 字で切る(長いパスや注入めいた文でカードが崩れないように)。
+    決まった文が無い・名前が合わないときは「(道具 id)を実行する」にする。
+    """
+
+    def clean(value: Any) -> str:
+        text = " ".join(str(value).split())
+        return text if len(text) <= 80 else text[:79] + "…"
+
+    if spec.summary:
+        try:
+            return spec.summary.format_map({k: clean(v) for k, v in args.items()})
+        except (KeyError, IndexError, ValueError, AttributeError):
+            pass
+    return f"{spec.id} を実行する"
