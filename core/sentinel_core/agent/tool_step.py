@@ -149,8 +149,13 @@ class ToolStep:
         self._now = now or datetime.now  # テストで時刻を固定するため
 
     def specs(self) -> list[ToolSpec]:
-        """振り分け役に見せる道具(ネット検索以外。歯車でのオン・オフは PR5 で足す)。"""
-        return [s for s in self._registry.specs() if not s.id.startswith(SKIP_NAMESPACES)]
+        """振り分け役に見せる道具(ネット検索以外で、歯車でオンのもの)。"""
+        policy = self._registry.policy
+        return [
+            s
+            for s in self._registry.specs()
+            if not s.id.startswith(SKIP_NAMESPACES) and policy.enabled(s)
+        ]
 
     def wants(self, content: str) -> bool:
         """前ふるい: このターンで振り分け役を呼ぶか。道具が無い・オフなら呼ばない。"""

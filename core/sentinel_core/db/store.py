@@ -406,6 +406,22 @@ class Store:
             r["tainted"] = bool(r["tainted"])
         return out
 
+    def recent_tool_calls(self, limit: int = 30) -> list[dict[str, Any]]:
+        """最近の道具の実行(新しい順)。歯車の「道具」の記録に出す。引数と結果は JSON を読む。"""
+        with closing(self._connect()) as c:
+            rows = [
+                dict(r)
+                for r in c.execute(
+                    "SELECT * FROM tool_calls ORDER BY started_at DESC, rowid DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            ]
+        for r in rows:
+            r["arguments"] = json.loads(r["arguments"] or "{}")
+            r["result"] = json.loads(r["result"] or "{}")
+            r["tainted"] = bool(r["tainted"])
+        return rows
+
     def search_counts_since(self, since: str) -> dict[str, dict[str, int]]:
         """since(UTC の ISO 時刻)からの検索の回数を、エンジンごと・結果ごとに数える。
 

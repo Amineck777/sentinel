@@ -24,6 +24,8 @@ dependencies = [
     "send2trash>=1.8",
     # ファイルの道具で PDF の文字を読む。純 Python で配布が楽
     "pypdf>=5.0",
+    # 道具 system.get_info(ADR 0123 PR5)。電池・CPU・メモリの使い方を OS に聞く
+    "psutil>=5.9",
 ]
 
 [project.optional-dependencies]

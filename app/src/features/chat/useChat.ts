@@ -131,6 +131,10 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
         // 触れ合いの一言の差し替え。会話のログには出さず、アバターの吹き出しだけ(声なら lipsync 側)
         if (e.session_id && sessionRef.current && e.session_id !== sessionRef.current) return;
         director.touchReply(e.line, e.face, e.spoke);
+      } else if (e.type === "timer_done") {
+        // タイマーの知らせ。エヴァの発言としてチャットに残し、声で読まないときは吹き出しにも出す
+        setMsgs((prev) => [...prev, { role: "assistant", text: e.line }]);
+        director.touchReply(e.line, null, e.spoke);
       } else if (e.type === "notice") {
         setSearching(null);
         // 生成の失敗(LLM に繋がらない等)では message_done が来ないので、考え中を解く

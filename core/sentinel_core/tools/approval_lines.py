@@ -5,6 +5,8 @@
 - approval_declined: やめてと言われたとき
 - approval_timeout: 待ち時間が過ぎたとき
 - approval_button_only: 消す道具に文字の「はい」が来たとき(ボタンで押してもらう)
+- timer_done: タイマーの時間が来たとき(PR5)。{summary} にタイマーの名前(「お茶」)が入る
+- timer_done_plain: 名前の無いタイマーの時間が来たとき。{summary} に長さ(「3分」)が入る
 """
 
 from __future__ import annotations
@@ -17,6 +19,8 @@ DEFAULT_LINES: dict[str, str] = {
     "approval_declined": "かしこまりました。やめておきます。",
     "approval_timeout": "お返事がありませんでしたので、やめておきました。",
     "approval_button_only": "こちらは念のため、ボタンで許可をお願いいたします。",
+    "timer_done": "マスター、{summary}の時間になりました。",
+    "timer_done_plain": "マスター、{summary}経ちました。お時間です。",
 }
 
 

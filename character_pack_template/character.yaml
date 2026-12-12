@@ -80,6 +80,8 @@ llm:
 #   approval_declined: "かしこまりました。やめておきます。"
 #   approval_timeout: "お返事がありませんでしたので、やめておきました。"
 #   approval_button_only: "こちらは念のため、ボタンで許可をお願いいたします。"
+#   timer_done: "マスター、{summary}の時間になりました。"      # {summary} = タイマーの名前
+#   timer_done_plain: "マスター、{summary}経ちました。お時間です。"  # {summary} = 長さ(3分)
 
 # --- 会話の仕草(ADR 0121)。すべて省略できる(省略したものは標準の値。core/sentinel_core/gesture.py) ---
 # motion:

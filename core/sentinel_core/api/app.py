@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -50,9 +50,11 @@ from sentinel_core.memory.scheduler import MemoryScheduler
 from sentinel_core.settings import Settings
 from sentinel_core.tools.approval import ApprovalGate, ApprovalPolicy, PendingApproval
 from sentinel_core.tools.approval_lines import approval_line
+from sentinel_core.tools.apps import AppList
 from sentinel_core.tools.base import ToolContext
 from sentinel_core.tools.files.roots import FileRoots
 from sentinel_core.tools.setup import build_registry
+from sentinel_core.tools.system import Timer, TimerManager, describe_span
 from sentinel_core.tools.web.config import SearchSettings
 from sentinel_core.tools.web.fetch import SafeFetcher
 from sentinel_core.tools.web.providers import SearchProvider
@@ -111,6 +113,7 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
         app.state.memory.start()  # 少し待ってから、前回の記憶づくりの積み残しを処理する
         app.state.mood.start()  # 1分ごとに気分(脳波モード)を画面へ知らせる
         yield
+        app.state.timers.cancel_all()  # 動いているタイマーは閉じるときに捨てる(覚えておかない)
         await app.state.mood.aclose()
         # 終了時: 残りの記憶づくりを時間を区切って試みる(間に合わなければ次の起動時に作る)
         await app.state.memory.aclose(
@@ -366,6 +369,10 @@ def _wire_tools(
         timeout_sec=float(settings.data["tools"]["approval_timeout_sec"]),
     )
     app.state.approvals.attach_announcer(_approval_announcer(app))
+    # 開いてよいアプリ(歯車で登録)とタイマー(ADR 0123 PR5)
+    app.state.apps = AppList(store)
+    app.state.timers = TimerManager()
+    app.state.timers.attach(_timer_announcer(app))
     app.state.tools = build_registry(
         search_settings.provider_config(),
         store,
@@ -376,6 +383,8 @@ def _wire_tools(
         gate=app.state.approvals,
         policy=ApprovalPolicy(store),
         file_roots=app.state.file_roots,
+        apps=app.state.apps,
+        timers=app.state.timers,
     )
     tool = app.state.tools.get(SEARCH_SPEC.id)
     assert isinstance(tool, WebSearchTool)
@@ -425,6 +434,40 @@ def _approval_announcer(
             utter.say(line, "neutral")
             utter.finish()
         return line
+
+    return announce
+
+
+def _timer_announcer(app: FastAPI) -> Callable[[Timer], Awaitable[None]]:
+    """タイマーの時間が来たら、エヴァの決まったセリフで知らせる係(ADR 0123 PR5)。
+
+    LLM は通さない(すぐ言えるように。会話の途中でも割り込める短い一言)。
+    声がオンなら読み上げ、画面へは timer_done で送る(チャットに残し、吹き出しにも出す)。
+    """
+
+    async def announce(timer: Timer) -> None:
+        registry: CharacterRegistry = app.state.characters
+        pack = registry.get(registry.active_id)
+        lines = pack.lines if pack else None
+        if timer.label:
+            line = approval_line(lines, "timer_done", timer.label)
+        else:
+            line = approval_line(lines, "timer_done_plain", describe_span(timer.seconds))
+        spoke = False
+        utter = app.state.speech.begin(timer.session_id or "timer")
+        if utter:
+            utter.say(line, "neutral")
+            utter.finish()
+            spoke = True
+        await app.state.hub.publish(
+            {
+                "type": "timer_done",
+                "timer_id": timer.id,
+                "label": timer.label,
+                "line": line,
+                "spoke": spoke,
+            }
+        )
 
     return announce
 

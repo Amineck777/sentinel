@@ -1,13 +1,17 @@
 /**
  * 設定画面の「道具」(ADR 0123)。
- * PR4: ファイルの道具が触ってよいフォルダの足し引き。道具ごとのオン・オフと承認の段階、
- * 実行の記録は PR5 でここに足す。
+ * - 道具ごとのオン・オフと承認の段階(ToolList。PR5)
+ * - ファイルの道具が触ってよいフォルダの足し引き(この部品。PR4)
+ * - 開いてよいアプリ(AppsField)、動いているタイマーと最近の記録(ToolActivity。PR5)
  * 調整する値(待ち時間・文字数など)は config.yaml の tools:(MAINTENANCE.md の決まり M5)。
  */
 import { useEffect, useState } from "react";
 import { api, errText, resolveCore } from "../../api/client";
 import { isTauri } from "../settings/shellSettings";
+import { AppsField } from "./AppsField";
 import { addRoot, removeRoot, type FilesStatus } from "./folders";
+import { ToolActivity } from "./ToolActivity";
+import { ToolList } from "./ToolList";
 
 /** フォルダを選ぶダイアログ(デスクトップアプリだけ)。キャンセルなら null */
 async function pickFolder(): Promise<string | null> {
@@ -62,6 +66,7 @@ export function ToolsSection() {
   return (
     <section>
       <h2>道具</h2>
+      <ToolList />
       {!files ? (
         <p className="settings__note">{error ?? "読み込み中…"}</p>
       ) : (
@@ -129,6 +134,8 @@ export function ToolsSection() {
           {error && <p className="settings__error">{error}</p>}
         </>
       )}
+      <AppsField />
+      <ToolActivity />
     </section>
   );
 }

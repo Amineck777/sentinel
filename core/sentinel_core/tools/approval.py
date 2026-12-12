@@ -43,6 +43,8 @@ log = logging.getLogger("sentinel.approval")
 
 # 歯車で選んだ段階を kv に置くときのキーの頭(tools.approval.files.write_note など)
 LEVEL_KEY_PREFIX = "tools.approval."
+# 歯車で道具をオフにしたときのキーの頭(tools.enabled.apps.open_url など)。"0" ならオフ
+ENABLED_KEY_PREFIX = "tools.enabled."
 
 
 class Decision(StrEnum):
@@ -116,6 +118,16 @@ class ApprovalPolicy:
             raise ValueError("段階を保存する場所がありません")
         ApprovalLevel(level)  # 知らない値なら ValueError
         self._kv.set_state(LEVEL_KEY_PREFIX + tool_id, level)
+
+    def enabled(self, spec: ToolSpec) -> bool:
+        """歯車でオンになっているか(既定はオン)。オフの道具は振り分け役に見せず、呼ばれても動かさない。"""
+        raw = self._kv.get_state(ENABLED_KEY_PREFIX + spec.id) if self._kv else None
+        return raw != "0"
+
+    def set_enabled(self, tool_id: str, on: bool) -> None:
+        if self._kv is None:
+            raise ValueError("オン・オフを保存する場所がありません")
+        self._kv.set_state(ENABLED_KEY_PREFIX + tool_id, "1" if on else "0")
 
 
 @dataclass
