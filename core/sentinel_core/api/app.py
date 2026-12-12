@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI
@@ -27,6 +28,7 @@ from sentinel_core.api.http import (
     memory_window,
     search,
     system,
+    tools,
     touch,
     voice,
 )
@@ -49,6 +51,7 @@ from sentinel_core.settings import Settings
 from sentinel_core.tools.approval import ApprovalGate, ApprovalPolicy, PendingApproval
 from sentinel_core.tools.approval_lines import approval_line
 from sentinel_core.tools.base import ToolContext
+from sentinel_core.tools.files.roots import FileRoots
 from sentinel_core.tools.setup import build_registry
 from sentinel_core.tools.web.config import SearchSettings
 from sentinel_core.tools.web.fetch import SafeFetcher
@@ -352,6 +355,10 @@ def _wire_tools(
         timeout_sec=float(search_cfg["fetch_timeout_sec"]),
         max_bytes=int(search_cfg["fetch_max_bytes"]),
     )
+    # ファイルの道具が触ってよいフォルダ(ADR 0123 PR4)。歯車の「道具」で足し引きする。
+    # 既定のフォルダ(ドキュメント\エヴァ)は、初めて使うときに作る
+    default_dir = str(settings.data["tools"].get("files_default_root") or "")
+    app.state.file_roots = FileRoots(store, Path(default_dir) if default_dir else None)
     # 承認ゲート(ADR 0123)。承認の要る道具は、ここで画面に聞いて待つ
     app.state.approvals = ApprovalGate(
         app.state.hub.publish,
@@ -368,6 +375,7 @@ def _wire_tools(
         fetcher=app.state.search_fetcher,
         gate=app.state.approvals,
         policy=ApprovalPolicy(store),
+        file_roots=app.state.file_roots,
     )
     tool = app.state.tools.get(SEARCH_SPEC.id)
     assert isinstance(tool, WebSearchTool)
@@ -432,5 +440,6 @@ def _include_routers(app: FastAPI, token: str) -> None:
     app.include_router(affect.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(search.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(approvals.router, prefix="/v1", dependencies=[Depends(guard)])
+    app.include_router(tools.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(touch.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(stream.router, prefix="/v1")  # WSはハンドラ内でトークン検証

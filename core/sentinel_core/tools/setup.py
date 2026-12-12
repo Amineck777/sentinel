@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from sentinel_core.tools.approval import ApprovalGate, ApprovalPolicy
+from sentinel_core.tools.files.roots import FileRoots
+from sentinel_core.tools.files.tools import file_tools
 from sentinel_core.tools.registry import ToolCallLog, ToolRegistry
 from sentinel_core.tools.web.fetch import SafeFetcher
 from sentinel_core.tools.web.providers import SearchProvider, make_provider
@@ -20,11 +22,13 @@ def build_registry(
     fetcher: SafeFetcher | None = None,
     gate: ApprovalGate | None = None,
     policy: ApprovalPolicy | None = None,
+    file_roots: FileRoots | None = None,
 ) -> ToolRegistry:
     """検索(web.search_web)とページ取得(web.fetch_page)を登録した ToolRegistry を作る。
 
     provider / fetcher はテストで差し替えるため。渡さなければ設定から作る。
     gate / policy は承認ゲートと道具ごとの段階(ADR 0123)。gate が無ければ承認の要る道具は動かない。
+    file_roots を渡すと、ファイルの道具(files.*)も登録する(ADR 0123 PR4)。
     検索のモードが off でも登録はする(使うかどうかは会話の側が決める)。
     """
     fetcher = fetcher or SafeFetcher(
@@ -43,4 +47,7 @@ def build_registry(
         )
     )
     registry.register(FetchPageTool(fetcher, page_chars=int(search_cfg.get("page_chars") or 3000)))
+    if file_roots is not None:
+        for tool in file_tools(file_roots):
+            registry.register(tool)
     return registry

@@ -27,7 +27,7 @@ TOKEN = "t"
 H = {"X-Sentinel-Token": TOKEN}
 
 NOTE_SPEC = ToolSpec(
-    id="files.write_note",
+    id="test.write_note",
     description="メモを作る",
     parameters={
         "type": "object",
@@ -43,7 +43,7 @@ NOTE_SPEC = ToolSpec(
     summary="『{name}』というメモを作ります",
 )
 READ_SPEC = ToolSpec(
-    id="files.read_file",
+    id="test.read_file",
     description="ファイルを読む",
     parameters={
         "type": "object",
@@ -132,15 +132,15 @@ def test_wants_needs_tools_and_action_words():
 def test_choose_reads_router_answer():
     hist = [{"role": "user", "content": "牛乳と卵をメモして"}]
     step = _step(
-        RouterLLM({"tool": "files.write_note", "args": {"name": "買い物", "text": "牛乳と卵"}}),
+        RouterLLM({"tool": "test.write_note", "args": {"name": "買い物", "text": "牛乳と卵"}}),
         FakeTool(NOTE_SPEC),
     )
     choice = asyncio.run(step.choose(hist))
-    assert choice is not None and choice.spec.id == "files.write_note"
+    assert choice is not None and choice.spec.id == "test.write_note"
     assert choice.args == {"name": "買い物", "text": "牛乳と卵"} and choice.missing == []
     # OpenAI 形式の名前(__)でも分かる。足りない引数は聞き返す
     step = _step(
-        RouterLLM({"tool": "files__write_note", "args": {"text": "牛乳"}, "missing": ["name"]}),
+        RouterLLM({"tool": "test__write_note", "args": {"text": "牛乳"}, "missing": ["name"]}),
         FakeTool(NOTE_SPEC),
     )
     choice = asyncio.run(step.choose(hist))
@@ -156,7 +156,7 @@ def test_router_sees_tools_but_not_web_tools():
     step = _step(llm, FakeTool(NOTE_SPEC), web)
     asyncio.run(step.choose([{"role": "user", "content": "メモして"}]))
     system = llm.json_calls[0][0]["content"]
-    assert "files.write_note" in system and "name(string・必須)" in system
+    assert "test.write_note" in system and "name(string・必須)" in system
     assert "web.search_web" not in system
 
 
@@ -216,7 +216,7 @@ def _collect(ws) -> list[dict[str, Any]]:
 
 
 def test_read_tool_result_reaches_the_reply(tmp_path: Path):
-    llm = RouterLLM({"tool": "files.read_file", "args": {"path": "予定.txt"}})
+    llm = RouterLLM({"tool": "test.read_file", "args": {"path": "予定.txt"}})
     tool = FakeTool(READ_SPEC, {"text": "明日は歯医者"}, external=True)
     app = _app(tmp_path, llm, tool)
     with TestClient(app) as c, c.websocket_connect(f"/v1/stream?token={TOKEN}") as ws:
@@ -229,7 +229,7 @@ def test_read_tool_result_reaches_the_reply(tmp_path: Path):
 
 
 def test_plain_chat_does_not_call_router(tmp_path: Path):
-    llm = RouterLLM({"tool": "files.read_file", "args": {"path": "x"}})
+    llm = RouterLLM({"tool": "test.read_file", "args": {"path": "x"}})
     app = _app(tmp_path, llm, FakeTool(READ_SPEC))
     with TestClient(app) as c, c.websocket_connect(f"/v1/stream?token={TOKEN}") as ws:
         c.post("/v1/chat", headers=H, json={"content": "こんにちは"})
@@ -239,7 +239,7 @@ def test_plain_chat_does_not_call_router(tmp_path: Path):
 
 
 def test_declined_write_answers_with_fixed_line(tmp_path: Path):
-    llm = RouterLLM({"tool": "files.write_note", "args": {"name": "買い物", "text": "牛乳"}})
+    llm = RouterLLM({"tool": "test.write_note", "args": {"name": "買い物", "text": "牛乳"}})
     tool = FakeTool(NOTE_SPEC)
     app = _app(tmp_path, llm, tool)
     with TestClient(app) as c, c.websocket_connect(f"/v1/stream?token={TOKEN}") as ws:

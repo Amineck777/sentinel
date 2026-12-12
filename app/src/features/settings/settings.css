@@ -255,3 +255,20 @@
 .search-usage__bar--over > div {
   background: var(--danger);
 }
+
+/* 道具: 触ってよいフォルダの一覧(ADR 0123)。パスと「外す」を1行に並べる */
+.settings__list {
+  margin: 6px 0;
+  padding: 0;
+  list-style: none;
+}
+.settings__list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.settings__list .settings__path {
+  flex: 1;
+  min-width: 0;
+}

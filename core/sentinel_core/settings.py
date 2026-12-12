@@ -182,6 +182,9 @@ DEFAULTS: dict[str, Any] = {
         "router_history_turns": 4,
         # 道具の結果を返事の材料に渡す文字数の上限
         "result_chars": 1500,
+        # ファイルの道具の既定のフォルダ(歯車でフォルダを決めていないとき)。
+        # 空ならドキュメント\エヴァ
+        "files_default_root": "",
     },
     # 評価セット(scripts/eval_persona.py。MAINTENANCE.md「評価セット」)。歯車の画面には出さない
     "eval": {

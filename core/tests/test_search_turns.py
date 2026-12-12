@@ -417,8 +417,11 @@ def test_search_settings_api_and_key_storage(tmp_path: Path):
         st = c.patch("/v1/search", headers=H, json={"clear_tavily_key": True}).json()
         assert not st["has_tavily_key"]
         tools = c.get("/v1/tools", headers=H).json()["tools"]
-        assert {t["id"] for t in tools} == {"web.search_web", "web.fetch_page"}
-        assert all(t["risk"] == "read" and t["network"] for t in tools)
+        web = [t for t in tools if t["id"].startswith("web.")]
+        assert {t["id"] for t in web} == {"web.search_web", "web.fetch_page"}
+        assert all(t["risk"] == "read" and t["network"] for t in web)
+        # ファイルの道具(ADR 0123 PR4)はネットを使わない
+        assert all(not t["network"] for t in tools if t["id"].startswith("files."))
 
 
 def test_search_usage_counts_this_month_and_asks_tavily(tmp_path: Path):

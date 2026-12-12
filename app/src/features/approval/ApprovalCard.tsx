@@ -39,7 +39,8 @@ export function ApprovalCard({
         <span className="approval__left">あと {left} 秒</span>
       </header>
       <p className="approval__say">{view.say}</p>
-      {view.say !== view.summary && <p className="approval__summary">{view.summary}</p>}
+      {/* セリフに要約が入っているときは同じ文を二度出さない */}
+      {!view.say.includes(view.summary) && <p className="approval__summary">{view.summary}</p>}
       <button type="button" className="approval__more" onClick={() => setOpen((v) => !v)}>
         {open ? "詳しくを閉じる" : "詳しく"}
       </button>
