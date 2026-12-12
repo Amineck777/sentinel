@@ -204,3 +204,14 @@ def test_results_carry_full_path(roots: FileRoots):
     assert r.ok and r.data["full_path"] == str(home / "テスト.md")
     hits = run(ft.SearchFilesTool(roots), query="テスト").data["files"]
     assert hits[0]["full_path"] == str(home / "テスト.md")
+
+
+def test_folder_names_at_the_head_are_dropped(roots: FileRoots):
+    """「ドキュメントに作って」で振り分け役が付けがちな「ドキュメント/」「エヴァ/」は外す(実機)。"""
+    home = roots.default.resolve()
+    for name in ("ドキュメント/テスト.txt", "Documents/テスト2.txt", "エヴァ/テスト3.txt"):
+        r = run(ft.WriteNoteTool(roots), name=name, text="helloworld")
+        assert r.ok, (name, r.error)
+        assert Path(r.data["full_path"]).parent == home
+    # 中のフォルダ名はそのまま(メモ/買い物.txt)
+    assert roots.resolve("エヴァ/メモ/買い物.txt") == home / "メモ" / "買い物.txt"

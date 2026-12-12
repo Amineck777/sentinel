@@ -38,7 +38,7 @@ from sentinel_core.llm.client import LLMClient, LLMUnavailableError
 from sentinel_core.memory.recall import Recaller, RecallResult
 from sentinel_core.memory.scheduler import MemoryScheduler
 from sentinel_core.token_budget import estimate_message_tokens
-from sentinel_core.tools.base import ToolContext
+from sentinel_core.tools.base import Risk, ToolContext
 from sentinel_core.tts.service import SpeechService, Utterance
 from sentinel_core.turn_timing import TurnTimer, summary_line
 
@@ -457,7 +457,15 @@ class ChatService:
             utter,
             _guesser_for(pack),
         )
-        error = await self._stream_reply(prompt.messages, pack, reply, utter, timer, fixed)
+        # 道具を頼まれた流れで、何かを変える道具が動いていないのに「作成しました」と言い切ったら、
+        # 言い直しを足す。決まりを渡しても e4b は言うことがある(2026-12-12 実機)ので、
+        # マスターが「できた」と思い込まないように最後の砦を置く
+        amend: Callable[[str], str | None] | None = None
+        if wanted and fixed is None and self._tools is not None and not _acted(tooled):
+            tools = self._tools
+            lines = pack.lines if pack else None
+            amend = lambda text: tools.not_done_line(lines) if tools.claims_action(text) else None  # noqa: E731
+        error = await self._stream_reply(prompt.messages, pack, reply, utter, timer, fixed, amend)
 
         # 保存するのはモデルが実際に生成した文だけ(途中で切れた場合はそこまで)。
         # 何も生成されなかったターンは assistant 発言を作らない
@@ -717,8 +725,11 @@ class ChatService:
         utter: Utterance | None,
         timer: TurnTimer | None = None,
         fixed: str | None = None,
+        amend: Callable[[str], str | None] | None = None,
     ) -> str | None:
         """2. LLM の返事を流す。失敗したら画面へ知らせ、その文(観測ログ用)を返す。
+
+        amend は、言い終わった返事を見て、後ろに足す一言を返す係(無ければ None)。
 
         fixed があれば LLM を呼ばず、その決まったセリフを返事として流す(承認をやめたときなど)。
         """
@@ -732,6 +743,11 @@ class ChatService:
                 await reply.emit(*reply.expr.feed(delta))
             if timer:
                 timer.mark("llm_done")
+            extra = amend("".join(reply.parts)) if amend else None
+            if extra:
+                # 閉じていない最後の文を先に出してから、言い直しを別の文として足す
+                await reply.emit(*reply.expr.flush())
+                await reply.emit(*reply.expr.feed(extra))
         except LLMUnavailableError as e:
             # オフライン応答などの案内文は通知として見せ、履歴には残さない
             error = str(e)
@@ -901,6 +917,13 @@ class ChatService:
         except Exception:
             return None
         return got if isinstance(got, dict) else None
+
+
+def _acted(outcome: ToolOutcome | None) -> bool:
+    """このターンで、何かを変える道具(読む以外)が実際にうまく動いたか。"""
+    if outcome is None or outcome.result is None or not outcome.result.ok:
+        return False
+    return outcome.choice.spec.risk != Risk.READ
 
 
 async def _one(text: str) -> AsyncIterator[str]:

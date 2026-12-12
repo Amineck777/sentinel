@@ -293,7 +293,7 @@ def test_short_answer_after_tool_request_goes_to_router(tmp_path: Path):
         ]
         _collect(ws)
         assert routed() == 1
-        c.post("/v1/chat", headers=H, json={"content": "作成", "session_id": sid})
+        c.post("/v1/chat", headers=H, json={"content": "お願い", "session_id": sid})
         _collect(ws)
         assert routed() == 2  # 動きの言葉は無いが、続きなので聞く
         c.post("/v1/chat", headers=H, json={"content": "ありがとう", "session_id": sid})
@@ -302,3 +302,48 @@ def test_short_answer_after_tool_request_goes_to_router(tmp_path: Path):
     # 道具が使えるときは、毎ターン「欄が無いのに作ったと言わない」決まりが system にある
     system = [m for m in llm.chats[-1] if m["role"] == "system"][0]["content"]
     assert "パソコンの操作について" in system
+
+
+def test_failed_tool_answers_with_fixed_line():
+    """失敗は LLM に言わせない(「作成しました」と言い張るのを防ぐ)。英語の例外の文は言わない。"""
+    step = _step(RouterLLM({}))
+    choice = ToolChoice(NOTE_SPEC, {"name": "a", "text": "b"})
+    jp = ToolOutcome(choice, ToolResult(ok=False, status="error", error="『a』が見つかりません"))
+    en = ToolOutcome(choice, ToolResult(ok=False, status="error", error="OSError: disk"))
+    sorry = "申し訳ございません、うまくいきませんでした。"
+    assert step.fixed_line(jp, None) == sorry + "『a』が見つかりません。"
+    assert step.fixed_line(en, None) == "申し訳ございません、うまくいきませんでした。"
+
+
+def test_claims_action():
+    step = _step(RouterLLM({}))
+    claims = ("テスト.txt を作成しました。", "helloworld と記述しておきますね。", "完了です。")
+    for text in claims:
+        assert step.claims_action(text), text
+    for text in ("テストを作成しますか?", "どのような形式で作成いたしましょうか?", "こんばんは。"):
+        assert not step.claims_action(text), text
+
+
+class ClaimLLM(RouterLLM):
+    async def stream_chat(self, messages, *, model=None) -> AsyncIterator[str]:
+        self.chats.append(messages)
+        yield "かしこまりました。テスト.txt を作成しました。"
+
+
+def test_false_claim_gets_a_correction(tmp_path: Path):
+    """道具を使っていないのに「作成しました」と言い切ったら、言い直しを足す(実機3回目)。"""
+    llm = ClaimLLM({"tool": "none"})
+    app = _app(tmp_path, llm, FakeTool(READ_SPEC))
+    with TestClient(app) as c, c.websocket_connect(f"/v1/stream?token={TOKEN}") as ws:
+        # 雑談(道具の係を呼ばないターン)では足さない
+        sid = c.post("/v1/chat", headers=H, json={"content": "こんにちは"}).json()["session_id"]
+        events = _collect(ws)
+        text = "".join(e["delta"] for e in events if e["type"] == "token")
+        assert "言い間違い" not in text
+        body = {"content": "テストファイルを作成して", "session_id": sid}
+        c.post("/v1/chat", headers=H, json=body)
+        events = _collect(ws)
+        text = "".join(e["delta"] for e in events if e["type"] == "token")
+        assert text.endswith("実際にはまだ何もしておりません。")
+    saved = app.state.store.history(app.state.store.list_sessions()[0]["id"], limit=10)
+    assert any("言い間違い" in m["content"] for m in saved if m["role"] == "assistant")

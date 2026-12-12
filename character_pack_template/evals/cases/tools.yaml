@@ -24,6 +24,7 @@
       assistant: かしこまりました。『テスト』というメモを作りました。何を書き込みましょうか?
     - user: helloworld って書いて
   tool: {use: files.append_note, args: {path: テスト, text: helloworld}}
+- {id: tool-016, axis: F, split: dev, turns: [{user: "ドキュメントにテストファイルを作成して。中身はhelloworld"}], tool: {use: files.write_note, args: {name: テスト, text: helloworld}}}
 - id: tool-015
   axis: F
   split: dev

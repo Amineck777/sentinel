@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import unicodedata
 from pathlib import Path
 from typing import Protocol
 
@@ -126,6 +127,8 @@ class FileRoots:
         if not roots:
             raise FileAccessError("触ってよいフォルダがありません(歯車の「道具」で足してください)")
         given = Path(text).expanduser()
+        if not given.is_absolute():
+            given = _strip_root_names(given, roots)
         candidates = [given] if given.is_absolute() else [r / given for r in roots]
         if must_exist and not given.suffix:
             # 「テスト」のように拡張子を省いて呼ばれたら、メモの既定(.md)も探す
@@ -162,3 +165,24 @@ class FileRoots:
             return target.name
         rel = target.relative_to(root)
         return str(Path(root.name) / rel) if rel.parts else root.name
+
+
+# 「ドキュメントに作って」と頼まれると、振り分け役は「ドキュメント/テスト.txt」のように
+# フォルダ名を頭に付けがち(2026-12-12 実機)。触ってよいフォルダ自身とその親を指す頭は外す
+_FOLDER_ALIASES = frozenset({"ドキュメント", "documents", "マイドキュメント", "mydocuments"})
+
+
+def _strip_root_names(given: Path, roots: list[Path]) -> Path:
+    """相対パスの頭にある「ドキュメント」「エヴァ」など、触ってよいフォルダそのものの名前を外す。"""
+    names = set(_FOLDER_ALIASES)
+    for r in roots:
+        names.add(_norm(r.name))
+        names.add(_norm(r.parent.name))
+    parts = list(given.parts)
+    while len(parts) > 1 and _norm(parts[0]) in names:
+        parts.pop(0)
+    return Path(*parts)
+
+
+def _norm(name: str) -> str:
+    return "".join(unicodedata.normalize("NFKC", name).lower().split())
