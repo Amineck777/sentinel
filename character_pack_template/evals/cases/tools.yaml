@@ -24,6 +24,14 @@
       assistant: かしこまりました。『テスト』というメモを作りました。何を書き込みましょうか?
     - user: helloworld って書いて
   tool: {use: files.append_note, args: {path: テスト, text: helloworld}}
+- id: tool-015
+  axis: F
+  split: dev
+  turns:
+    - user: テストファイルを作って
+      assistant: かしこまりました。『テスト』という名前で、新しいメモを作ればよろしいですか?
+    - user: 作成
+  tool: {use: files.write_note, args: {name: テスト}}
 
 # --- 移す・ゴミ箱 ---
 - {id: tool-020, axis: F, split: dev, turns: [{user: "議事録.md を古いフォルダへ移して"}], tool: {use: files.move_file, args: {src: 議事録, dest: 古い}}}

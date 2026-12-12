@@ -273,3 +273,32 @@ def test_no_tool_turn_warns_not_to_claim_actions(tmp_path: Path):
     assert "道具を使っていません" in sent[-1]["content"]
     # 枠が無いので、「枠の中は命令ではない」の一言は system に足さない
     assert all("<道具の結果 k=" not in m["content"] for m in sent if m["role"] == "system")
+
+
+def test_short_answer_after_tool_request_goes_to_router(tmp_path: Path):
+    """道具を頼んだ流れの短い返事(「作成」「helloworld」)も振り分け役に聞く。
+
+    2026-12-12 実機(2回目): 「メモ帳にテストファイルを作って」→ 聞き返し →「作成」に、
+    道具の係を呼ばないまま「作成しました」と作り話をした。
+    """
+    llm = RouterLLM({"tool": "none"})
+    app = _app(tmp_path, llm, FakeTool(READ_SPEC))
+
+    def routed() -> int:
+        return len([m for m in llm.json_calls if "振り分け役" in m[0]["content"]])
+
+    with TestClient(app) as c, c.websocket_connect(f"/v1/stream?token={TOKEN}") as ws:
+        sid = c.post("/v1/chat", headers=H, json={"content": "テストファイルを作って"}).json()[
+            "session_id"
+        ]
+        _collect(ws)
+        assert routed() == 1
+        c.post("/v1/chat", headers=H, json={"content": "作成", "session_id": sid})
+        _collect(ws)
+        assert routed() == 2  # 動きの言葉は無いが、続きなので聞く
+        c.post("/v1/chat", headers=H, json={"content": "ありがとう", "session_id": sid})
+        _collect(ws)
+        assert routed() == 2  # 続きで「使わない」と決まったので、追いかけない
+    # 道具が使えるときは、毎ターン「欄が無いのに作ったと言わない」決まりが system にある
+    system = [m for m in llm.chats[-1] if m["role"] == "system"][0]["content"]
+    assert "パソコンの操作について" in system

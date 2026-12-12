@@ -68,6 +68,17 @@ NO_TOOL_BLOCK = (
     "- 頼まれたことが今はできないなら、できないと正直に短く伝えてください"
 )
 
+# 道具が使えるときは毎ターン system に置く決まり。道具の係を呼ばなかったターン
+# (「作成」「helloworld」のような短い返事)でも、小さいモデルは「作りました」と作り話をする
+# (2026-12-12 実機、2回目)ので、欄の無いターンでは何もしていないことを常に言っておく
+HONESTY_NOTE = (
+    "## パソコンの操作について\n"
+    "あなたがこのパソコンで実際に何かをした(ファイルを作る・書く・移す・アプリを開く・"
+    "タイマーをかける など)のは、「道具の結果」の欄が付いたターンだけです。"
+    "欄が無いターンに「作りました」「書いておきました」「開きました」と言ってはいけません。"
+    "まだしていないことは、していないと正直に伝えてください。"
+)
+
 ROUTER_PROMPT = (
     "あなたは道具の振り分け役です。会話の最後のマスターの発言を読み、"
     "下の道具のどれかを今使うべきかを決めます。\n\n"
@@ -170,11 +181,18 @@ class ToolStep:
             if not s.id.startswith(SKIP_NAMESPACES) and policy.enabled(s)
         ]
 
-    def wants(self, content: str) -> bool:
-        """前ふるい: このターンで振り分け役を呼ぶか。道具が無い・オフなら呼ばない。"""
-        if not self.enabled or not self.specs():
+    def available(self) -> bool:
+        """道具の係が使えるか(オンで、見せる道具が1つ以上ある)。"""
+        return self.enabled and bool(self.specs())
+
+    def wants(self, content: str, *, any_text: bool = False) -> bool:
+        """前ふるい: このターンで振り分け役を呼ぶか。道具が無い・オフなら呼ばない。
+
+        any_text は道具の話の続き(前のターンで道具を頼まれた)のとき。言葉を見ずに聞く。
+        """
+        if not self.available():
             return False
-        if _ACTION_WORDS.search(content):
+        if any_text or _ACTION_WORDS.search(content):
             return True
         return any(w in content for w in self._extra)
 
