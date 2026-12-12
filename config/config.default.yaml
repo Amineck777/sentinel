@@ -85,6 +85,11 @@ search:                               # ネット検索(docs/adr/0119)。mode �
   ddgs_fallback_backend: "auto"      # 上で見つからなかったとき、もう1回だけ使う検索サイト("" ならやり直さない)
 tools:                                # 道具と承認(docs/adr/0123)。道具ごとの段階は画面(歯車 → 道具)の方が優先
   approval_timeout_sec: 180           # 承認を待つ最長の秒数。過ぎたら取りやめ
+  router_enabled: true                # 振り分け役(道具を使うかを LLM に聞く係)。false なら道具を使わない
+  call_mode: "router"                 # 道具の選び方。今は router だけ(native は 26B にしてから)
+  action_words: []                    # 振り分け役を呼ぶきっかけに足したい言葉(例: ["片付けて"])
+  router_history_turns: 4             # 振り分け役に見せる直近の発言の数
+  result_chars: 1500                  # 道具の結果を返事の材料に渡す文字数の上限
 eval:                                 # 評価セット(scripts/eval_persona.py)。歯車の画面には出さない
   judge:                              # LLM 審査(--judge のとき。参考値で合否には入れない)
     provider: "ollama"                # ollama(手元。外に出さない)/ anthropic(Claude。人格の文と会話を外部に送る)

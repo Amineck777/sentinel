@@ -10,6 +10,7 @@ OpenAI 互換のツール呼び出し・Pydantic AI のツール・MCP のツー
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
@@ -108,6 +109,10 @@ class ToolContext:
     # 汚れの印(taint)。このターンに外部の文(検索結果・ページ)が入ったら True にする。
     # 印のあるターンでは、書き込み・削除・外への送信を必ず承認制にする(needs_approval)
     tainted: bool = False
+    # 承認のセリフをそのターンの声で読み上げる係(会話のターンが入れる)。
+    # 無ければ承認の係が新しく読み上げを始める。ターンの途中で新しく始めると、
+    # そのターンの返事の声が止まってしまうため(tts/service.py は新しいターンが古い声を捨てる)
+    speak: Callable[[str], None] | None = None
 
 
 @dataclass
@@ -124,6 +129,9 @@ class ToolResult:
     summary: dict[str, Any] = field(default_factory=dict)
     error: str | None = None
     external: bool = False
+    # 実行の結末(tool_calls.status と同じ: ok / error / blocked / declined / timeout / cancelled)。
+    # ToolRegistry.run が入れる。道具自身は入れなくてよい
+    status: str = "ok"
 
 
 class Tool(Protocol):

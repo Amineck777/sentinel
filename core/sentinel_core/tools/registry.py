@@ -115,6 +115,7 @@ class ToolRegistry:
                     status = _STATUS_BY_DECISION[decision]
         else:
             result, status = await self._execute(tool, args, ctx)
+        result.status = status
         if result.external:
             ctx.tainted = True
         self._record(spec, args, ctx, result, status, started_at, t0, approval_id)

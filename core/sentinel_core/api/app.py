@@ -17,6 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sentinel_core import __version__
 from sentinel_core.agent.research import ResearchService
 from sentinel_core.agent.service import ChatService
+from sentinel_core.agent.tool_step import ToolStep
 from sentinel_core.api.http import (
     affect,
     approvals,
@@ -47,6 +48,7 @@ from sentinel_core.memory.scheduler import MemoryScheduler
 from sentinel_core.settings import Settings
 from sentinel_core.tools.approval import ApprovalGate, ApprovalPolicy, PendingApproval
 from sentinel_core.tools.approval_lines import approval_line
+from sentinel_core.tools.base import ToolContext
 from sentinel_core.tools.setup import build_registry
 from sentinel_core.tools.web.config import SearchSettings
 from sentinel_core.tools.web.fetch import SafeFetcher
@@ -378,18 +380,38 @@ def _wire_tools(
         carry_turns=int(search_cfg["carry_turns"]),
     )
     app.state.chat.attach_research(app.state.research)
+    # 道具の係(ADR 0123)。振り分け役が道具を選び、Registry(承認・記録)を通して使う
+    tools_cfg = settings.data["tools"]
+    if str(tools_cfg.get("call_mode") or "router") != "router":
+        log.warning("tools.call_mode は今は router だけです。router で動かします")
+    app.state.tool_step = ToolStep(
+        app.state.tools,
+        app.state.llm,
+        enabled=bool(tools_cfg["router_enabled"]),
+        extra_words=[str(w) for w in tools_cfg.get("action_words") or []],
+        history_turns=int(tools_cfg["router_history_turns"]),
+        result_chars=int(tools_cfg["result_chars"]),
+    )
+    app.state.chat.attach_tools(app.state.tool_step)
 
 
-def _approval_announcer(app: FastAPI) -> Callable[[PendingApproval], str | None]:
+def _approval_announcer(
+    app: FastAPI,
+) -> Callable[[PendingApproval, ToolContext], str | None]:
     """承認を聞くセリフを、いまのキャラの lines から作って声に出す係(ADR 0123 PR2)。
 
     声がオフなら読み上げず、セリフだけ返す(画面の吹き出しとカードに出る)。
+    会話のターンの中なら、そのターンの声(ctx.speak)で読む。新しく読み上げを始めると、
+    そのターンの返事の声が捨てられてしまうため。
     """
 
-    def announce(p: PendingApproval) -> str | None:
+    def announce(p: PendingApproval, ctx: ToolContext) -> str | None:
         registry: CharacterRegistry = app.state.characters
         pack = registry.get(registry.active_id)
         line = approval_line(pack.lines if pack else None, "ask_approval", p.summary)
+        if ctx.speak is not None:
+            ctx.speak(line)
+            return line
         utter = app.state.speech.begin(p.session_id or "approval")
         if utter:
             utter.say(line, "neutral")

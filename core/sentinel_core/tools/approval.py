@@ -158,7 +158,7 @@ class PendingApproval:
 
 Publish = Callable[[dict[str, Any]], Awaitable[None]]
 # 承認を聞くときに、エヴァが言うセリフを作って声に出す係(app.py が付ける)。言った文を返す
-Announce = Callable[["PendingApproval"], str | None]
+Announce = Callable[["PendingApproval", ToolContext], str | None]
 
 
 class ApprovalGate:
@@ -232,7 +232,7 @@ class ApprovalGate:
         say: str | None = None
         if self._announce is not None:
             try:
-                say = self._announce(p)
+                say = self._announce(p, ctx)
             except Exception:
                 log.exception("承認のセリフを出せませんでした")
         p.say = say or p.summary

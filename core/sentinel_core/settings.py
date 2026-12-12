@@ -171,6 +171,17 @@ DEFAULTS: dict[str, Any] = {
     "tools": {
         # 承認を待つ最長の秒数。過ぎたら取りやめにして、エヴァがそう伝える
         "approval_timeout_sec": 180,
+        # 振り分け役(道具を使うかを LLM に JSON で聞く係)を使うか。false なら道具を使わない
+        "router_enabled": True,
+        # 道具の選び方。router(振り分け役。既定)のみ。native(モデル自身の関数呼び出し)は
+        # モデルを 26B にしたときに評価して足す(FUTURE_IDEAS.md)
+        "call_mode": "router",
+        # 振り分け役を呼ぶきっかけに足したい言葉(標準の「開いて」「消して」などに加える)
+        "action_words": [],
+        # 振り分け役に見せる直近の会話の数(発言の数)
+        "router_history_turns": 4,
+        # 道具の結果を返事の材料に渡す文字数の上限
+        "result_chars": 1500,
     },
     # 評価セット(scripts/eval_persona.py。MAINTENANCE.md「評価セット」)。歯車の画面には出さない
     "eval": {
