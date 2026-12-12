@@ -327,13 +327,18 @@ class Store:
         tainted: bool,
         started_at: str,
         duration_ms: int,
+        approval_id: str | None = None,
     ) -> str:
-        """ツールの実行1回を記録する(版18の tool_calls。tools/registry.py が呼ぶ)。"""
+        """ツールの実行1回を記録する(版18の tool_calls。tools/registry.py が呼ぶ)。
+
+        approval_id は承認を経た実行のとき、その承認の id(版22)。
+        """
         cid = new_id()
         with closing(self._connect()) as c, c:
             c.execute(
                 "INSERT INTO tool_calls(id,session_id,message_id,tool_id,arguments,result,risk,"
-                "status,error,tainted,started_at,duration_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                "status,error,tainted,started_at,duration_ms,approval_id)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     cid,
                     session_id,
@@ -347,9 +352,59 @@ class Store:
                     1 if tainted else 0,
                     started_at,
                     duration_ms,
+                    approval_id,
                 ),
             )
         return cid
+
+    def add_approval(
+        self,
+        *,
+        approval_id: str,
+        session_id: str | None,
+        message_id: str | None,
+        tool_id: str,
+        risk: str,
+        args_hash: str,
+        summary: str,
+        tainted: bool,
+        requested_at: str,
+        decided_at: str,
+        decision: str,
+        via: str,
+    ) -> None:
+        """承認1件の結末を足す(版22の approvals。tools/approval.py が呼ぶ)。書き換えはしない。"""
+        with closing(self._connect()) as c, c:
+            c.execute(
+                "INSERT INTO approvals(id,session_id,message_id,tool_id,risk,args_hash,summary,"
+                "tainted,requested_at,decided_at,decision,via) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    approval_id,
+                    session_id,
+                    message_id,
+                    tool_id,
+                    risk,
+                    args_hash,
+                    summary,
+                    1 if tainted else 0,
+                    requested_at,
+                    decided_at,
+                    decision,
+                    via,
+                ),
+            )
+
+    def recent_approvals(self, limit: int = 50) -> list[dict[str, Any]]:
+        """最近の承認(新しい順)。歯車の「道具」の記録と、確認用。"""
+        with closing(self._connect()) as c:
+            rows = c.execute(
+                "SELECT * FROM approvals ORDER BY requested_at DESC, rowid DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        out = [dict(r) for r in rows]
+        for r in out:
+            r["tainted"] = bool(r["tainted"])
+        return out
 
     def search_counts_since(self, since: str) -> dict[str, dict[str, int]]:
         """since(UTC の ISO 時刻)からの検索の回数を、エンジンごと・結果ごとに数える。

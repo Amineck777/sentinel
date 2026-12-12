@@ -83,6 +83,8 @@ search:                               # ネット検索(docs/adr/0119)。mode �
   safesearch: "moderate"              # セーフサーチ(ddgs: on / moderate / off)
   ddgs_backend: "duckduckgo,brave,startpage,yahoo"  # ddgs が使う検索サイト。wikipedia は外れが先頭に来やすいので外す
   ddgs_fallback_backend: "auto"      # 上で見つからなかったとき、もう1回だけ使う検索サイト("" ならやり直さない)
+tools:                                # 道具と承認(docs/adr/0123)。道具ごとの段階は画面(歯車 → 道具)の方が優先
+  approval_timeout_sec: 180           # 承認を待つ最長の秒数。過ぎたら取りやめ
 eval:                                 # 評価セット(scripts/eval_persona.py)。歯車の画面には出さない
   judge:                              # LLM 審査(--judge のとき。参考値で合否には入れない)
     provider: "ollama"                # ollama(手元。外に出さない)/ anthropic(Claude。人格の文と会話を外部に送る)

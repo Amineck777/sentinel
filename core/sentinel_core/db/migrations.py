@@ -460,7 +460,7 @@ ALTER TABLE affect_state ADD COLUMN drift_at TEXT
 # - risk: read / write / destructive / external_send(tools/base.py の Risk)
 # - status: ok / error / blocked(承認が要るので実行しなかった)
 # - tainted: 実行した時点で、そのターンに外部の文が入っていたか(1 = 入っていた)
-# 承認ゲートの段階で approvals 表(仕様 §6)をこの id につなぐ
+# 承認ゲート(版22)で approvals 表(仕様 §6)と tool_calls.approval_id でつないだ
 _V18 = """
 CREATE TABLE IF NOT EXISTS tool_calls (
   id TEXT PRIMARY KEY,
@@ -519,6 +519,33 @@ _V21 = """
 ALTER TABLE turn_logs ADD COLUMN timings TEXT
 """
 
+# 版22: 承認ゲート(ADR 0123。仕様 §6 の approvals)
+# - approvals: 承認1件の結末。決まったときに1行だけ足し、あとから書き換えない(追記だけの監査記録)。
+#   decision: approved / approved_session / declined / timeout / superseded
+#   (tools/approval.py の Decision)
+#   via: button(画面のボタン)/ text(チャットの「はい」)/ system(時間切れ・取りやめ)
+#   args_hash: 許可した引数のハッシュ。tool_calls.arguments と突き合わせられる
+#   summary: カードに出した「何をするか」の文
+# - tool_calls.approval_id: その実行が、どの承認を経たか(承認の要らない実行は NULL)
+_V22 = """
+CREATE TABLE IF NOT EXISTS approvals (
+  id TEXT PRIMARY KEY,
+  session_id TEXT,
+  message_id TEXT,
+  tool_id TEXT NOT NULL,
+  risk TEXT NOT NULL,
+  args_hash TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  tainted INTEGER NOT NULL DEFAULT 0,
+  requested_at TEXT NOT NULL,
+  decided_at TEXT NOT NULL,
+  decision TEXT NOT NULL,
+  via TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_approvals_requested ON approvals(requested_at);
+ALTER TABLE tool_calls ADD COLUMN approval_id TEXT
+"""
+
 MIGRATIONS: list[str] = [
     _V1,
     _V2,
@@ -541,6 +568,7 @@ MIGRATIONS: list[str] = [
     _V19,
     _V20,
     _V21,
+    _V22,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 

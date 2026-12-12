@@ -19,6 +19,7 @@ from sentinel_core.agent.research import ResearchService
 from sentinel_core.agent.service import ChatService
 from sentinel_core.api.http import (
     affect,
+    approvals,
     characters,
     chat,
     memory,
@@ -44,6 +45,7 @@ from sentinel_core.memory.organizer import Organizer
 from sentinel_core.memory.recall import Recaller
 from sentinel_core.memory.scheduler import MemoryScheduler
 from sentinel_core.settings import Settings
+from sentinel_core.tools.approval import ApprovalGate, ApprovalPolicy
 from sentinel_core.tools.setup import build_registry
 from sentinel_core.tools.web.config import SearchSettings
 from sentinel_core.tools.web.fetch import SafeFetcher
@@ -334,7 +336,7 @@ def _wire_tools(
     provider: SearchProvider | None,
     fetcher: SafeFetcher | None,
 ) -> None:
-    """ツール(ネット検索・ページ取得)と、会話の中の検索の係(ADR 0119)。
+    """ツール(ネット検索・ページ取得)と承認ゲート、会話の中の検索の係(ADR 0119・0123)。
 
     provider / fetcher はテストで外から渡す(本物のネットに出ないように)。
     """
@@ -347,6 +349,12 @@ def _wire_tools(
         timeout_sec=float(search_cfg["fetch_timeout_sec"]),
         max_bytes=int(search_cfg["fetch_max_bytes"]),
     )
+    # 承認ゲート(ADR 0123)。承認の要る道具は、ここで画面に聞いて待つ
+    app.state.approvals = ApprovalGate(
+        app.state.hub.publish,
+        store,
+        timeout_sec=float(settings.data["tools"]["approval_timeout_sec"]),
+    )
     app.state.tools = build_registry(
         search_settings.provider_config(),
         store,
@@ -354,6 +362,8 @@ def _wire_tools(
         tavily_key=search_settings.tavily_key() if search_settings.engine() == "tavily" else None,
         provider=provider,
         fetcher=app.state.search_fetcher,
+        gate=app.state.approvals,
+        policy=ApprovalPolicy(store),
     )
     tool = app.state.tools.get(SEARCH_SPEC.id)
     assert isinstance(tool, WebSearchTool)
@@ -378,5 +388,6 @@ def _include_routers(app: FastAPI, token: str) -> None:
     app.include_router(memory_window.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(affect.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(search.router, prefix="/v1", dependencies=[Depends(guard)])
+    app.include_router(approvals.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(touch.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(stream.router, prefix="/v1")  # WSはハンドラ内でトークン検証
