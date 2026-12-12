@@ -46,6 +46,8 @@ def main() -> None:
     # ネット検索(ADR 0119)。ddgs は検索エンジンごとの部品を中で読み分けるので、部品を全部入れる。
     # keyring(Tavily のキーの保存)は OS ごとの保存先を entry point で探すので、情報ごと同梱する
     extra += ["--collect-submodules", "ddgs", "--collect-all", "keyring"]
+    # ファイルの道具(ADR 0123)。send2trash は OS ごとの部品(win / mac)を実行時に選ぶので、全部入れる
+    extra += ["--collect-submodules", "send2trash"]
     if importlib.util.find_spec("voicevox_core") is not None:
         extra += ["--collect-all", "voicevox_core"]
         print("voicevox_core を同梱します")

@@ -39,7 +39,27 @@ export type AvatarCue =
    * 疑似感情の気分(ADR 0118)。avatar は待機中の様子(null ならふつうの待機)、
    * face・strength は待機中の顔。会話の出来事ではないので、居眠りの時間は数え直さない
    */
-  | { kind: "mood"; avatar: MoodState | null; face: CoreEmotion; strength: number };
+  | { kind: "mood"; avatar: MoodState | null; face: CoreEmotion; strength: number }
+  /**
+   * 承認のお願い(ADR 0123)。吹き出しにボタンを出す。null なら消す(答えた・時間切れ)。
+   * アバター窓はコアへの接続権限を持たないので、答えは sendApprovalAnswer でチャット窓へ返す
+   */
+  | { kind: "approval"; approval: AvatarApproval | null };
+
+/** アバター窓の吹き出しに出す承認(コアの approval_required から、出すものだけ) */
+export type AvatarApproval = {
+  approvalId: string;
+  say: string;
+  risk: string;
+  allowSession: boolean;
+};
+
+/** アバター窓 → チャット窓: 承認への答え */
+export type ApprovalReply = {
+  approvalId: string;
+  decision: "approve" | "decline";
+  scope: "once" | "session";
+};
 
 /**
  * アバター窓 → チャット窓: 体に触れられた(アバターに触れる機能。ADR 0120)。
@@ -61,10 +81,15 @@ export type TouchReport = {
 const CUE_EVENT = "avatar://cue";
 const HELLO_EVENT = "avatar://hello";
 const TOUCH_EVENT = "avatar://touch";
+const APPROVAL_EVENT = "avatar://approval";
 const CHANNEL = "sentinel-avatar-cue";
 const isTauri = () => "__TAURI_INTERNALS__" in window;
 
-type Wire = { t: "cue"; cue: AvatarCue } | { t: "hello" } | { t: "touch"; touch: TouchReport };
+type Wire =
+  | { t: "cue"; cue: AvatarCue }
+  | { t: "hello" }
+  | { t: "touch"; touch: TouchReport }
+  | { t: "approval"; reply: ApprovalReply };
 
 let channel: BroadcastChannel | null = null;
 const getChannel = () => (channel ??= new BroadcastChannel(CHANNEL));
@@ -127,4 +152,15 @@ export function sendTouch(touch: TouchReport): void {
 export function onTouch(cb: (touch: TouchReport) => void): () => void {
   if (isTauri()) return listenTauri<TouchReport>(TOUCH_EVENT, cb);
   return listenChannel((w) => w.t === "touch" && cb(w.touch));
+}
+
+/** アバター窓 → チャット窓: 承認への答え(吹き出しのボタン) */
+export function sendApprovalAnswer(reply: ApprovalReply): void {
+  if (isTauri()) emitTo("main", APPROVAL_EVENT, reply);
+  else getChannel().postMessage({ t: "approval", reply } satisfies Wire);
+}
+
+export function onApprovalAnswer(cb: (reply: ApprovalReply) => void): () => void {
+  if (isTauri()) return listenTauri<ApprovalReply>(APPROVAL_EVENT, cb);
+  return listenChannel((w) => w.t === "approval" && cb(w.reply));
 }

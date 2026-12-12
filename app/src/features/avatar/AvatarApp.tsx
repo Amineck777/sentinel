@@ -35,9 +35,15 @@ import {
   type ModelInfo,
   type MotionLoadResult,
 } from "./avatarStage";
-import { Bubble } from "./Bubble";
+import { ApprovalBubble, Bubble } from "./Bubble";
 import { ContextMenu, type MenuAction } from "./ContextMenu";
-import { sendCue, type CueState } from "./cueChannel";
+import {
+  onCue,
+  sendApprovalAnswer,
+  sendCue,
+  type AvatarApproval,
+  type CueState,
+} from "./cueChannel";
 import { useAvatarBehavior } from "./useAvatarBehavior";
 import { HIT_CLASS, useClickThrough } from "./useClickThrough";
 import { cursorCss, hoverCursor, pettingCursor, type HandCursor } from "./touchCursor";
@@ -183,6 +189,10 @@ export function AvatarApp() {
     if (stageRef.current) stageRef.current.fpsCap = toFpsCap(shell.avatarFpsCap);
   }, [shell.avatarFpsCap]);
   // 試験パネルの「描画」: 開いている間だけ 1 秒ごとに FPS などを読む
+  // 待っている承認(ADR 0123)。チャット窓から届き、答えたり時間切れになったら null が届く
+  const [approval, setApproval] = useState<AvatarApproval | null>(null);
+  useEffect(() => onCue((cue) => cue.kind === "approval" && setApproval(cue.approval)), []);
+
   const [renderStats, setRenderStats] = useState<AvatarStage["stats"] | null>(null);
   useEffect(() => {
     if (!panelOpen) return;
@@ -522,9 +532,12 @@ export function AvatarApp() {
           }}
         />
       )}
-      {status.kind === "ready" && (
-        <Bubble view={behavior.bubble} onOpenChat={IN_TAURI ? openChat : undefined} />
-      )}
+      {status.kind === "ready" &&
+        (approval ? (
+          <ApprovalBubble approval={approval} onAnswer={sendApprovalAnswer} />
+        ) : (
+          <Bubble view={behavior.bubble} onOpenChat={IN_TAURI ? openChat : undefined} />
+        ))}
       {status.kind !== "ready" && (
         <div className="avatar-overlay">
           {status.kind === "loading" && <p>読み込み中… {status.source}</p>}

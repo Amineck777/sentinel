@@ -255,3 +255,133 @@
 .search-usage__bar--over > div {
   background: var(--danger);
 }
+
+/* 道具: 触ってよいフォルダの一覧(ADR 0123)。パスと「外す」を1行に並べる */
+.settings__list {
+  margin: 6px 0;
+  padding: 0;
+  list-style: none;
+}
+.settings__list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.settings__list .settings__path {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 道具ごとのオン・オフと許可の聞き方(ADR 0123 PR5)。名前と説明を左、段階を右に並べる */
+.tools-list {
+  margin: 6px 0;
+  padding: 0;
+  list-style: none;
+}
+.tools-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.tools-list__off {
+  opacity: 0.55;
+}
+.tools-list__name {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+}
+.tools-list__name input {
+  margin-top: 3px;
+}
+.tools-list__name small {
+  display: block;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.tools-list__badge {
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--warn);
+  border-radius: 8px;
+  font-size: 11px;
+  font-style: normal;
+  color: var(--warn);
+  white-space: nowrap;
+}
+.tools-list li .settings__select {
+  flex: none;
+  width: auto;
+  max-width: 40%;
+}
+.tools-list__level {
+  flex: none;
+  max-width: 40%;
+  font-size: 12px;
+  color: var(--text-dim);
+  text-align: right;
+}
+/* 開いてよいアプリ: 名前・パス・「外す」を1行に */
+.tools-app__name {
+  flex: none;
+  font-size: 13px;
+}
+.tools-app__draft {
+  display: grid;
+  gap: 6px;
+}
+/* 動いているタイマー */
+.tools-timer {
+  flex: 1;
+  font-size: 13px;
+}
+.tools-timer small {
+  margin-left: 8px;
+  color: var(--text-dim);
+}
+/* 最近の道具の記録。ふだんは畳んでおく */
+.tools-history {
+  margin: 8px 0;
+  font-size: 12px;
+}
+.tools-history summary {
+  cursor: pointer;
+  color: var(--text-dim);
+}
+.tools-history ul {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.tools-history__item {
+  display: grid;
+  grid-template-columns: 74px 1fr auto;
+  gap: 2px 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+.tools-history__item small {
+  grid-column: 2 / 4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+}
+.tools-history__item em {
+  font-style: normal;
+}
+.tools-history__item--error em,
+.tools-history__item--blocked em {
+  color: var(--danger);
+}
+.tools-history__item--declined em,
+.tools-history__item--timeout em,
+.tools-history__item--cancelled em {
+  color: var(--text-dim);
+}

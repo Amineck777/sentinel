@@ -298,6 +298,28 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8765/v1/affect" -Headers $h | ConvertTo
 
 ---
 
+## 道具と承認(ADR 0123、学習ノート 48)
+
+道具ごとのオン・オフと許可の聞き方、触ってよいフォルダ、開いてよいアプリは歯車の「道具」で変える。下の表は `config.yaml` の `tools:` で詰める値。
+
+| 値 | 今 | 何が変わるか | 見直す目安 |
+|---|---|---|---|
+| `approval_timeout_sec` | 180 | 承認カードを待つ最長の秒数。過ぎたら「やめておきました」 | 席を外すことが多く取りやめが続く → 延ばす |
+| `router_enabled` | true | 振り分け役(道具を使うかを LLM に聞く係)を使うか。false なら道具は一切使わない | 誤って道具を選ぶのが続き、すぐ止めたいとき |
+| `call_mode` | router | 道具の選び方。今は router だけ(native は書いても router で動く) | 26B など関数呼び出しが安定するモデルにしてから native を作る |
+| `action_words` | [] | 振り分け役を呼ぶきっかけに足す言葉。標準の一覧は `core/sentinel_core/agent/tool_step.py` の `_ACTION_WORDS` | 頼んだのに道具を使わない → その言い回しを足す |
+| `router_history_turns` | 4 | 振り分け役に見せる直近の発言の数 | 「それ消して」が通じない → 増やす。古い話の道具を選ぶ → 減らす |
+| `result_chars` | 1500 | 道具の結果(ファイルの中身など)を返事の材料に渡す文字数 | 要約が途中で切れる → 増やす(`num_ctx` を押し出さない範囲で) |
+| `files_default_root` | "" | ファイルの道具の既定のフォルダ。空ならドキュメント\エヴァ(初めて使うときに作る) | 別のドライブに置きたいとき。歯車でフォルダを決めたらそちらが優先 |
+
+- **決まり(コードで決まっていて、設定では変えられない)**: 読むだけの道具は聞かない。ゴミ箱へ送る(destructive)と外へ送る(external_send)は毎回聞き、「この会話の間は聞かない」も効かない。チャットの「はい」で許可できるのは書き込みだけで、消す道具はボタンだけ(「やめて」はどれでも文字で効く)。外部の文(検索結果・ファイルの中身)が入ったターンは、段階が「聞かない」でも書き込みは必ず聞く
+- 承認は引数のハッシュに紐づく(カードに出した中身と違う引数では動かない)。待てる承認は1つだけで、新しい承認が来たら古いものは取り消し
+- **記録**: 1回ずつの実行は `tool_calls` 表(`status` = ok / error / declined / timeout / cancelled / blocked、`approval_id`)、承認は `approvals` 表(追記のみ)。歯車の「道具」の「最近の道具の記録」でも見られる。API は `Invoke-RestMethod http://127.0.0.1:8765/v1/tools/history -Headers $h`
+- 開いてよいアプリは歯車で登録した名前とパス(.exe / .lnk など)だけ。LLM がパスやコマンドを書く道は無い。シェルの道具は作らない(ADR 0123)
+- タイマーはコアの中だけで数える(24 時間まで・同時に 10 個まで)。コアを閉じると消える。知らせのセリフは Pack の `lines: timer_done:` / `timer_done_plain:` で変えられる
+- 道具の選び方を測るときは評価セットの軸 F(`character_pack_template/evals/cases/tools.yaml` を Pack の `evals/cases/` に写す)。core モードだけで、返事は作らず道具も実行しない。`python scripts/eval_persona.py run --pack eva --axis F` のように軸を絞る
+- 承認のセリフは Pack の `lines: ask_approval / approval_declined / approval_timeout / approval_button_only`
+
 ## 記憶の重さ(健康診断 H1、学習ノート 21)
 
 記憶が増えたときの重さは `scripts/bench_memory.py` で測る(一時フォルダに偽の記憶を作るので、本物の記憶には触らない)。

@@ -13,6 +13,7 @@
 import {
   onHello,
   sendCue,
+  type AvatarApproval,
   type AvatarCue,
   type CoreEmotion,
   type CueState,
@@ -35,6 +36,8 @@ export class AvatarDirector {
   private lastDetail: string | undefined;
   private bubbleTimer: number | undefined;
   private lastMood: AvatarCue | null = null;
+  // 待っている承認(ADR 0123)。アバター窓が開き直したら送り直す
+  private approvalView: AvatarApproval | null = null;
   private readonly unlisten: () => void;
 
   constructor() {
@@ -43,12 +46,23 @@ export class AvatarDirector {
       this.lastState = null;
       this.update();
       if (this.lastMood) sendCue(this.lastMood);
+      if (this.approvalView) sendCue({ kind: "approval", approval: this.approvalView });
     });
   }
 
   dispose(): void {
     this.unlisten();
     window.clearTimeout(this.bubbleTimer);
+  }
+
+  /**
+   * 承認のお願いを吹き出しに出す / 消す(ADR 0123)。声がオンならセリフはコアが読み上げる。
+   * 承認を待つ間はターンが止まっているので、「考え中」の「…」は解いておく
+   */
+  approval(view: AvatarApproval | null): void {
+    this.approvalView = view;
+    if (view) this.cancelWaiting();
+    sendCue({ kind: "approval", approval: view });
   }
 
   /** null なら正常。文字列はアバターの吹き出しに出す説明 */

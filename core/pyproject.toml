@@ -20,6 +20,12 @@ dependencies = [
     "ddgs>=9.0",
     # API キー(Tavily など)を OS の資格情報の保存先に置く(ADR 0119)
     "keyring>=25.0",
+    # ファイルの道具(ADR 0123)。消すときは OS のゴミ箱へ送る(完全には消さない)
+    "send2trash>=1.8",
+    # ファイルの道具で PDF の文字を読む。純 Python で配布が楽
+    "pypdf>=5.0",
+    # 道具 system.get_info(ADR 0123 PR5)。電池・CPU・メモリの使い方を OS に聞く
+    "psutil>=5.9",
 ]
 
 [project.optional-dependencies]

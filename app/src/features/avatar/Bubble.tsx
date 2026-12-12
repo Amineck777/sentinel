@@ -1,4 +1,5 @@
 // 頭の上の吹き出し。話している文・考え中の「…」・困ったときの説明・居眠りの「z」を出す。
+import type { AvatarApproval, ApprovalReply } from "./cueChannel";
 import type { BubbleView } from "./useAvatarBehavior";
 import { HIT_CLASS } from "./useClickThrough";
 
@@ -55,5 +56,45 @@ function SpeakerIcon() {
       <path d="M11 5 6 9H2v6h4l5 4V5z" stroke="currentColor" strokeWidth="2" />
       <path d="M15.5 8.5a5 5 0 0 1 0 7" stroke="currentColor" strokeWidth="2" />
     </svg>
+  );
+}
+
+/**
+ * 承認のお願いの吹き出し(ADR 0123)。ふつうの吹き出しより優先して出す。
+ * 「この会話の間は聞かなくていい」は書き込みの道具だけ(コアが allowSession で決める)
+ */
+export function ApprovalBubble({
+  approval,
+  onAnswer,
+}: {
+  approval: AvatarApproval;
+  onAnswer: (reply: ApprovalReply) => void;
+}) {
+  const answer = (decision: ApprovalReply["decision"], scope: ApprovalReply["scope"] = "once") =>
+    onAnswer({ approvalId: approval.approvalId, decision, scope });
+  return (
+    <div
+      className={`avatar-bubble avatar-bubble--approval ${HIT_CLASS}`}
+      role="alertdialog"
+      aria-label="承認の確認"
+    >
+      <p className="avatar-bubble__text">{approval.say}</p>
+      <div className="avatar-bubble__actions">
+        <button className="avatar-bubble__btn" onClick={() => answer("approve")}>
+          お願い
+        </button>
+        <button
+          className="avatar-bubble__btn avatar-bubble__btn--quiet"
+          onClick={() => answer("decline")}
+        >
+          やめて
+        </button>
+      </div>
+      {approval.allowSession && (
+        <button className="avatar-bubble__link" onClick={() => answer("approve", "session")}>
+          この会話の間は聞かなくていい
+        </button>
+      )}
+    </div>
   );
 }

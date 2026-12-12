@@ -165,6 +165,23 @@ class CoreConversation:
     def say(self, text: str) -> str:
         return self._runner.run(self._turn(text))
 
+    async def _route(self, text: str) -> dict[str, Any] | None:
+        """軸 F: 発言を履歴に入れ、振り分け役に道具を選ばせる(道具は実行しない)。"""
+        store = self._app.state.store
+        store.ensure_session(self._session, self._pack_id)
+        store.add_message(self._session, "user", text, character_id=self._pack_id)
+        step = self._app.state.tool_step
+        if not step.wants(text):  # 前ふるいで落ちたら、道具を使わない答えと同じ
+            return None
+        history = store.recent_history_rows(self._session, 4000)
+        choice = await step.choose(history, model=self._app.state.chat.active_model())
+        if choice is None:
+            return None
+        return {"tool": choice.spec.id, "args": choice.args, "missing": choice.missing}
+
+    def route(self, text: str) -> dict[str, Any] | None:
+        return self._runner.run(self._route(text))
+
     def given(self, user: str, assistant: str) -> None:
         # 固定の返事は、コアを通さずに会話の履歴へ直接入れる(次のターンの短期記憶に入る)
         store = self._app.state.store

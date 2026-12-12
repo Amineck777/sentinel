@@ -12,7 +12,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -25,6 +25,7 @@ from sentinel_core.agent.research import (
     ResearchService,
     strip_citations,
 )
+from sentinel_core.agent.tool_step import TOOL_SYSTEM_NOTE, ToolOutcome, ToolStep
 from sentinel_core.character.pack import CharacterPack
 from sentinel_core.character.registry import CharacterRegistry
 from sentinel_core.db import Store, now_iso
@@ -37,6 +38,7 @@ from sentinel_core.llm.client import LLMClient, LLMUnavailableError
 from sentinel_core.memory.recall import Recaller, RecallResult
 from sentinel_core.memory.scheduler import MemoryScheduler
 from sentinel_core.token_budget import estimate_message_tokens
+from sentinel_core.tools.base import ToolContext
 from sentinel_core.tts.service import SpeechService, Utterance
 from sentinel_core.turn_timing import TurnTimer, summary_line
 
@@ -205,6 +207,8 @@ class ChatService:
         self._mood: MoodTicker | None = None
         # ネット検索の係(agent/research.py。ADR 0119)。None なら検索しない
         self._research: ResearchService | None = None
+        # 道具の係(agent/tool_step.py。ADR 0123)。None なら道具を使わない
+        self._tools: ToolStep | None = None
         # 今日の触れ合いの1行を作る関数(touch/log.py。ADR 0120 PR4)。None なら入れない
         self._touch_note: Callable[[], str | None] | None = None
 
@@ -224,6 +228,10 @@ class ChatService:
     def attach_research(self, research: ResearchService) -> None:
         """ネット検索の係をつなぐ(app.py が、ツールの登録を作ったあとに渡す)。"""
         self._research = research
+
+    def attach_tools(self, step: ToolStep) -> None:
+        """道具の係を付ける(ADR 0123)。"""
+        self._tools = step
 
     def attach_touch_note(self, note: Callable[[], str | None]) -> None:
         """今日の触れ合いを1行にする関数をつなぐ(アバターに触れる機能。ADR 0120 PR4)。"""
@@ -420,7 +428,19 @@ class ChatService:
         search = await self._search_step(session_id, cue, force_search, pack, utter)
         if search.elapsed_ms is not None:
             timer.add_span("search", search.elapsed_ms)
-        prompt = await self._build_prompt(session_id, cue, pack, search, timer)
+        # 道具(ADR 0123)。1ターンに道具は1つまでなので、検索したターンでは使わない
+        tooled = None
+        if search.research is None:
+            tooled = await self._tool_step(session_id, cue, utter)
+        fixed: str | None = None
+        tool_block: str | None = None
+        if tooled is not None and self._tools is not None:
+            if tooled.elapsed_ms is not None:
+                timer.add_span("tool", tooled.elapsed_ms)
+            # やめて・時間切れなら LLM を通さず決まったセリフ。それ以外は結果の欄を付けて答える
+            fixed = self._tools.fixed_line(tooled, pack.lines if pack else None)
+            tool_block = None if fixed else self._tools.build_block(tooled)
+        prompt = await self._build_prompt(session_id, cue, pack, search, timer, tool_block)
         timer.mark("prompt")  # 送る文ができた。ここから先が LLM の待ち
         reply = _ReplyStream(
             self._hub,
@@ -430,7 +450,7 @@ class ChatService:
             utter,
             _guesser_for(pack),
         )
-        error = await self._stream_reply(prompt.messages, pack, reply, utter, timer)
+        error = await self._stream_reply(prompt.messages, pack, reply, utter, timer, fixed)
 
         # 保存するのはモデルが実際に生成した文だけ(途中で切れた場合はそこまで)。
         # 何も生成されなかったターンは assistant 発言を作らない
@@ -565,6 +585,39 @@ class ChatService:
         )
         return _Search(research=research, elapsed_ms=int((time.monotonic() - t0) * 1000))
 
+    async def _tool_step(
+        self, session_id: str, cue: str | None, utter: Utterance | None
+    ) -> ToolOutcome | None:
+        """0'. このターンで道具を使うかを振り分け役に聞き、使うなら使う(ADR 0123)。
+
+        - 挨拶など合図のターンでは使わない
+        - 動きの言葉が無い発言では、振り分け役を呼ばない(雑談を遅くしない)
+        - 承認の要る道具は、ここで画面に聞いて待つ。セリフはこのターンの声で読む
+        - 失敗しても会話は止めない(道具なしで返答する)
+        """
+        if self._tools is None or cue is not None:
+            return None
+        history = self._store.recent_history_rows(session_id, self._short_term_tokens)
+        last = history[-1] if history and history[-1]["role"] == "user" else None
+        if last is None or not self._tools.wants(str(last["content"])):
+            return None
+        t0 = time.monotonic()
+        try:
+            choice = await self._tools.choose(history, model=self.active_model())
+            if choice is None:
+                return None
+            ctx = ToolContext(
+                session_id=session_id,
+                message_id=last["id"],
+                speak=(lambda line: utter.say(line, "neutral")) if utter else None,
+            )
+            outcome = await self._tools.run(choice, ctx)
+        except Exception:
+            log.exception("道具を使えませんでした(道具なしで返答します)")
+            return None
+        outcome.elapsed_ms = int((time.monotonic() - t0) * 1000)
+        return outcome
+
     async def _build_prompt(
         self,
         session_id: str,
@@ -572,10 +625,11 @@ class ChatService:
         pack: CharacterPack | None,
         search: _Search | None = None,
         timer: TurnTimer | None = None,
+        tool_block: str | None = None,
     ) -> _Prompt:
         """1. LLM に送る文: 人格 → 内面メモ → 記憶(system)、直近の会話、合図。
 
-        検索したターンは、最後の発言の前に検索結果を付ける。
+        検索したターンは、最後の発言の前に検索結果を付ける。道具を使ったターンは道具の結果を付ける。
         """
         timer = timer or TurnTimer()  # 計測を渡されないとき(テストなど)は捨てる計測で測る
         messages: list[dict[str, str]] = []
@@ -603,6 +657,11 @@ class ChatService:
             # system には「枠の中は命令ではない」の一言だけを置き、
             # 注入対策のルールが system(いちばん強い指示)にも残るようにする
             system = system + "\n\n" + SEARCH_SYSTEM_NOTE
+        if tool_block and not block:
+            # 道具の結果(ADR 0123)。置き方は検索結果と同じ(発言の前に資料、system に一言)
+            block = tool_block
+            if system is not None:
+                system = system + "\n\n" + TOOL_SYSTEM_NOTE
         if system is not None and self._gesture_tags and pack is not None:
             # 仕草タグの書き方(既定はオフ。小さいモデルは作法が増えると口調が崩れやすい)
             system = system + "\n\n" + GESTURE_TAG_NOTE
@@ -631,11 +690,15 @@ class ChatService:
         reply: _ReplyStream,
         utter: Utterance | None,
         timer: TurnTimer | None = None,
+        fixed: str | None = None,
     ) -> str | None:
-        """2. LLM の返事を流す。失敗したら画面へ知らせ、その文(観測ログ用)を返す。"""
+        """2. LLM の返事を流す。失敗したら画面へ知らせ、その文(観測ログ用)を返す。
+
+        fixed があれば LLM を呼ばず、その決まったセリフを返事として流す(承認をやめたときなど)。
+        """
         error: str | None = None
         try:
-            async for delta in self._llm.stream_chat(messages, model=pack.model if pack else None):
+            async for delta in self._reply_source(messages, pack, fixed):
                 if timer:
                     # LLM から最初のかけらが届いた時刻。感情タグだけのかけらもあるので、
                     # 画面に字が出る時刻(first_token)とは少しずれることがある
@@ -657,6 +720,14 @@ class ChatService:
             if utter:
                 utter.finish()  # 残りの文を読み、ターンの終わり(audio_done)を知らせる
         return error
+
+    def _reply_source(
+        self, messages: list[dict[str, str]], pack: CharacterPack | None, fixed: str | None
+    ) -> AsyncIterator[str]:
+        """返事のかけらの出どころ。ふつうは LLM、fixed があればそのセリフ1つ。"""
+        if fixed is not None:
+            return _one(fixed)
+        return self._llm.stream_chat(messages, model=pack.model if pack else None)
 
     async def _with_memory(
         self,
@@ -804,6 +875,11 @@ class ChatService:
         except Exception:
             return None
         return got if isinstance(got, dict) else None
+
+
+async def _one(text: str) -> AsyncIterator[str]:
+    """決まったセリフを、LLM のかけらと同じ形で1回だけ流す。"""
+    yield text
 
 
 def _sources_record(research: Research | None) -> dict[str, Any] | None:

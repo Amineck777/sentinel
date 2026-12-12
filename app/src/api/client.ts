@@ -73,6 +73,7 @@ export type StreamEvent =
       tool_id: string;
       risk: string;
       summary: string;
+      say: string; // エヴァのセリフ(「マスター、〜。よろしいでしょうか?」)
       args: Record<string, unknown>;
       args_hash: string; // 許可するときにそのまま返す(中身のすり替えを防ぐ)
       session_id: string | null;
@@ -80,7 +81,9 @@ export type StreamEvent =
       allow_session: boolean; // 「この会話の間は聞かなくていい」を出すか
       allow_text: boolean; // チャットの「はい」で許可できるか
     }
-  | { type: "approval_resolved"; approval_id: string; decision: string };
+  | { type: "approval_resolved"; approval_id: string; decision: string }
+  // タイマーの時間が来た(ADR 0123 PR5)。決まったセリフ。声で読んだなら spoke=true
+  | { type: "timer_done"; timer_id: string; label: string; line: string; spoke: boolean };
 
 const isTauri = () => "__TAURI_INTERNALS__" in window;
 

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, CoreInfo, openStream, StreamEvent } from "../../api/client";
 import type { AvatarDirector } from "../avatar/avatarDirector";
-import { onTouch, type CoreEmotion } from "../avatar/cueChannel";
+import { onApprovalAnswer, onTouch, type CoreEmotion } from "../avatar/cueChannel";
+import { answerBody, type ApprovalAnswer, type ApprovalView } from "../approval/approval";
 import type { VoicePlayer } from "../voice/voicePlayer";
 import { Msg, Searching } from "./types";
 
@@ -27,9 +28,29 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
   const [msgs, setMsgs] = useState<Msg[]>([]);
   // ネット検索の最中か(ADR 0119)。null なら検索していない
   const [searching, setSearching] = useState<Searching | null>(null);
+  // 待っている承認(ADR 0123)。null なら無い。カードはチャット窓、吹き出しはアバター窓へ
+  const [approval, setApproval] = useState<ApprovalView | null>(null);
+  const approvalRef = useRef<ApprovalView | null>(null);
   const sessionRef = useRef<string | null>(null);
   // いまのターンの計測(送信した時刻と、最初の字・最初の声が届いた時刻)
   const clockRef = useRef<TurnClock | null>(null);
+
+  /** 承認のカードと吹き出しを出す / 消す */
+  const showApproval = useCallback(
+    (view: ApprovalView | null) => {
+      approvalRef.current = view;
+      setApproval(view);
+      director.approval(
+        view && {
+          approvalId: view.approval_id,
+          say: view.say,
+          risk: view.risk,
+          allowSession: view.allow_session,
+        },
+      );
+    },
+    [director],
+  );
 
   useEffect(() => {
     if (!core) return;
@@ -101,10 +122,19 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
           if (prev[i]?.role !== "assistant") return prev;
           return [...prev.slice(0, i), { ...prev[i], sources: set }];
         });
+      } else if (e.type === "approval_required") {
+        // 承認のお願い。どのセッションの道具でも出す(許可するのはマスター1人なので)
+        showApproval(e);
+      } else if (e.type === "approval_resolved") {
+        if (approvalRef.current?.approval_id === e.approval_id) showApproval(null);
       } else if (e.type === "touch_reply") {
         // 触れ合いの一言の差し替え。会話のログには出さず、アバターの吹き出しだけ(声なら lipsync 側)
         if (e.session_id && sessionRef.current && e.session_id !== sessionRef.current) return;
         director.touchReply(e.line, e.face, e.spoke);
+      } else if (e.type === "timer_done") {
+        // タイマーの知らせ。エヴァの発言としてチャットに残し、声で読まないときは吹き出しにも出す
+        setMsgs((prev) => [...prev, { role: "assistant", text: e.line }]);
+        director.touchReply(e.line, null, e.spoke);
       } else if (e.type === "notice") {
         setSearching(null);
         // 生成の失敗(LLM に繋がらない等)では message_done が来ないので、考え中を解く
@@ -117,7 +147,39 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
         setMsgs((prev) => [...prev, msg]);
       }
     });
-  }, [core, player, director]);
+  }, [core, player, director, showApproval]);
+
+  // つながったとき・つなぎ直したときに、待っている承認を取り直す(WS の知らせを取りこぼしても答えられる)
+  useEffect(() => {
+    if (!core) return;
+    void api<{ pending: ApprovalView | null }>(core, "/approvals")
+      .then((r) => showApproval(r.pending))
+      .catch(() => {});
+  }, [core, showApproval]);
+
+  /** 承認に答える(カードのボタン・アバター窓の吹き出しのボタン) */
+  const answerApproval = useCallback(
+    async (a: ApprovalAnswer) => {
+      const view = approvalRef.current;
+      if (!core || !view || view.approval_id !== a.approvalId) return;
+      try {
+        await api(core, `/approvals/${a.approvalId}`, {
+          method: "POST",
+          body: JSON.stringify(answerBody(view, a)),
+        });
+      } catch {
+        // もう閉じていた(時間切れ・別の承認)など。approval_resolved でカードは消える
+        setMsgs((prev) => [
+          ...prev,
+          { role: "system", text: "この承認はもう締め切られていました。" },
+        ]);
+        showApproval(null);
+      }
+    },
+    [core, showApproval],
+  );
+  // アバター窓の吹き出しのボタンから
+  useEffect(() => onApprovalAnswer((r) => void answerApproval(r)), [answerApproval]);
 
   // アバターに触れられた(アバター窓から)。コアにセリフと表情をもらい、アバターへ返す(ADR 0120)。
   // 表情と小さな動きはアバター窓がもう出しているので、失敗しても黙って何もしない
@@ -151,11 +213,13 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
     clockRef.current = { sentAt: performance.now() }; // ここから返事の時間を測る
     setMsgs((prev) => [...prev, { role: "user", text: content }]);
     try {
-      const r = await api<{ session_id: string }>(core, "/chat", {
+      const r = await api<{ session_id: string; approval?: string | null }>(core, "/chat", {
         method: "POST",
         body: JSON.stringify({ content, session_id: sessionRef.current, search }),
       });
-      sessionRef.current = r.session_id;
+      if (r.session_id) sessionRef.current = r.session_id;
+      // 「はい」「やめて」が承認への答えとして受け取られた。新しいターンは始まらない
+      if (r.approval) director.cancelWaiting();
     } catch (e) {
       director.cancelWaiting();
       throw e;
@@ -179,5 +243,5 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
     sessionRef.current = null;
   };
 
-  return { msgs, searching, send, greet, resetSession } as const;
+  return { msgs, searching, approval, answerApproval, send, greet, resetSession } as const;
 }

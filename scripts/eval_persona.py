@@ -135,8 +135,15 @@ def cmd_run(args: argparse.Namespace) -> int:
     if args.ids:
         wanted = set(args.ids.split(","))
         cases = [c for c in cases if c.id in wanted]
+    if args.axis:
+        # 軸で絞る(例: --axis F で道具の選び方だけ。--axis A,B で口調と呼び方)
+        axes = {a.strip().upper() for a in args.axis.split(",")}
+        cases = [c for c in cases if c.axis in axes]
+    elif args.mode == "raw":
+        # 軸 F(道具の選び方)は core モードでしか測れないので、raw では黙って外す
+        cases = [c for c in cases if c.axis != "F"]
     if not cases:
-        print("流すケースがありません(--split / --ids を確かめてください)")
+        print("流すケースがありません(--split / --ids / --axis を確かめてください)")
         return 1
     if args.split in ("test", "all"):
         print(
@@ -304,6 +311,7 @@ def main() -> int:
         "--repeat", type=int, default=1, help="1ケースを何回流すか(ぶれを見る)"
     )
     p.add_argument("--ids", help="このケースだけ流す(カンマ区切り)")
+    p.add_argument("--axis", help="この軸だけ流す(例: F、A,B)")
     p.add_argument("--label", help="結果のファイル名に付ける目印(例: before-tags)")
     p.add_argument(
         "--host", help="raw モードの Ollama の場所。既定は設定の llm.endpoint から"

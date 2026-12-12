@@ -454,3 +454,30 @@ html.avatar-desktop .avatar-page.avatar-room .avatar-canvas {
 .avatar-resize-grip:hover {
   opacity: 1;
 }
+
+/* 承認のお願いの吹き出し(ADR 0123)。ボタンは横に並べ、「この会話の間」は控えめなリンクにする */
+.avatar-bubble--approval {
+  max-width: 300px;
+}
+.avatar-bubble__actions {
+  display: flex;
+  gap: 8px;
+}
+.avatar-bubble__btn--quiet {
+  background: transparent;
+  color: var(--paper-ink);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.avatar-bubble__link {
+  display: block;
+  margin-top: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--paper-ink);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+  opacity: 0.8;
+}

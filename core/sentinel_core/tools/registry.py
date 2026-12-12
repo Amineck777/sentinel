@@ -99,6 +99,13 @@ class ToolRegistry:
         t0 = time.monotonic()
         status = "ok"
         approval_id: str | None = None
+        if not self.policy.enabled(spec):
+            # 歯車でオフにした道具。振り分け役には見せないが、別の道から呼ばれても動かさない
+            result = ToolResult(
+                ok=False, error="この道具は歯車でオフになっています", status="blocked"
+            )
+            self._record(spec, args, ctx, result, "blocked", started_at, t0)
+            return result
         level = self.policy.level(spec)
         granted = self.gate.session_granted(spec, ctx) if self.gate else False
         if needs_approval(spec, ctx, level, session_granted=granted):
@@ -115,6 +122,7 @@ class ToolRegistry:
                     status = _STATUS_BY_DECISION[decision]
         else:
             result, status = await self._execute(tool, args, ctx)
+        result.status = status
         if result.external:
             ctx.tainted = True
         self._record(spec, args, ctx, result, status, started_at, t0, approval_id)
