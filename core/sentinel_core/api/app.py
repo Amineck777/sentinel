@@ -45,7 +45,8 @@ from sentinel_core.memory.organizer import Organizer
 from sentinel_core.memory.recall import Recaller
 from sentinel_core.memory.scheduler import MemoryScheduler
 from sentinel_core.settings import Settings
-from sentinel_core.tools.approval import ApprovalGate, ApprovalPolicy
+from sentinel_core.tools.approval import ApprovalGate, ApprovalPolicy, PendingApproval
+from sentinel_core.tools.approval_lines import approval_line
 from sentinel_core.tools.setup import build_registry
 from sentinel_core.tools.web.config import SearchSettings
 from sentinel_core.tools.web.fetch import SafeFetcher
@@ -355,6 +356,7 @@ def _wire_tools(
         store,
         timeout_sec=float(settings.data["tools"]["approval_timeout_sec"]),
     )
+    app.state.approvals.attach_announcer(_approval_announcer(app))
     app.state.tools = build_registry(
         search_settings.provider_config(),
         store,
@@ -376,6 +378,25 @@ def _wire_tools(
         carry_turns=int(search_cfg["carry_turns"]),
     )
     app.state.chat.attach_research(app.state.research)
+
+
+def _approval_announcer(app: FastAPI) -> Callable[[PendingApproval], str | None]:
+    """承認を聞くセリフを、いまのキャラの lines から作って声に出す係(ADR 0123 PR2)。
+
+    声がオフなら読み上げず、セリフだけ返す(画面の吹き出しとカードに出る)。
+    """
+
+    def announce(p: PendingApproval) -> str | None:
+        registry: CharacterRegistry = app.state.characters
+        pack = registry.get(registry.active_id)
+        line = approval_line(pack.lines if pack else None, "ask_approval", p.summary)
+        utter = app.state.speech.begin(p.session_id or "approval")
+        if utter:
+            utter.say(line, "neutral")
+            utter.finish()
+        return line
+
+    return announce
 
 
 def _include_routers(app: FastAPI, token: str) -> None:

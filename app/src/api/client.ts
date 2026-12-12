@@ -73,6 +73,7 @@ export type StreamEvent =
       tool_id: string;
       risk: string;
       summary: string;
+      say: string; // エヴァのセリフ(「マスター、〜。よろしいでしょうか?」)
       args: Record<string, unknown>;
       args_hash: string; // 許可するときにそのまま返す(中身のすり替えを防ぐ)
       session_id: string | null;

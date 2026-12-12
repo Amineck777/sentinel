@@ -133,6 +133,8 @@ class PendingApproval:
     requested_at: str
     expires_at: str
     future: asyncio.Future[Decision] = field(repr=False)
+    # エヴァが言ったセリフ(Announce の結果)。無ければ説明の文
+    say: str = ""
 
     def event(self) -> dict[str, Any]:
         """WS の `approval_required`。引数はそのまま見せる(カードの「詳しく」)。"""
@@ -142,6 +144,7 @@ class PendingApproval:
             "tool_id": self.spec.id,
             "risk": str(self.spec.risk),
             "summary": self.summary,
+            "say": self.say or self.summary,
             "args": self.args,
             "args_hash": self.args_hash,
             "session_id": self.session_id,
@@ -154,6 +157,8 @@ class PendingApproval:
 
 
 Publish = Callable[[dict[str, Any]], Awaitable[None]]
+# 承認を聞くときに、エヴァが言うセリフを作って声に出す係(app.py が付ける)。言った文を返す
+Announce = Callable[["PendingApproval"], str | None]
 
 
 class ApprovalGate:
@@ -168,8 +173,13 @@ class ApprovalGate:
         self._log_store = log_store
         self.timeout_sec = timeout_sec
         self._pending: PendingApproval | None = None
+        self._announce: Announce | None = None
         # 「この会話の間は聞かなくていい」の許可。(会話 id, 道具 id) の組。プロセスが終われば消える
         self._session_grants: set[tuple[str, str]] = set()
+
+    def attach_announcer(self, fn: Announce) -> None:
+        """承認を聞くときのセリフ(声と吹き出し)の係を付ける(PR2)。"""
+        self._announce = fn
 
     # --- 会話中の許可 ---
 
@@ -217,6 +227,15 @@ class ApprovalGate:
             future=loop.create_future(),
         )
         self._pending = p
+        # エヴァのセリフ(「マスター、〜。よろしいでしょうか?」)。声に出すのは係の仕事。
+        # 画面は say を吹き出しに出す。係が無い・失敗したら説明の文だけで聞く
+        say: str | None = None
+        if self._announce is not None:
+            try:
+                say = self._announce(p)
+            except Exception:
+                log.exception("承認のセリフを出せませんでした")
+        p.say = say or p.summary
         await self._emit(p.event())
         try:
             decision = await asyncio.wait_for(asyncio.shield(p.future), self.timeout_sec)

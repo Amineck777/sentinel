@@ -4,6 +4,7 @@ import { useVoice } from "../voice/useVoice";
 import { VoicePlayer } from "../voice/voicePlayer";
 import { SettingsPanel } from "../settings/SettingsPanel";
 import { isTauri } from "../settings/shellSettings";
+import { ApprovalCard } from "../approval/ApprovalCard";
 import { Composer } from "./Composer";
 import { MessageLog } from "./MessageLog";
 import { StatusRail } from "./StatusRail";
@@ -17,7 +18,11 @@ export function ChatView() {
   const [player] = useState(() => new VoicePlayer());
   // アバターの状態を決めてアバター窓へ送る係(これも画面に1つだけ)
   const [director] = useState(() => new AvatarDirector());
-  const { msgs, searching, send, greet, resetSession } = useChat(core, player, director);
+  const { msgs, searching, approval, answerApproval, send, greet, resetSession } = useChat(
+    core,
+    player,
+    director,
+  );
   const voice = useVoice(core, active, player);
 
   useEffect(
@@ -95,6 +100,13 @@ export function ChatView() {
         searching={!!searching}
       />
       <MessageLog msgs={msgs} searching={searching} />
+      {approval && (
+        <ApprovalCard
+          key={approval.approval_id}
+          view={approval}
+          onAnswer={(a) => void answerApproval(a)}
+        />
+      )}
       <Composer
         disabled={!core}
         onSend={(content, search) => void send(content, search)}

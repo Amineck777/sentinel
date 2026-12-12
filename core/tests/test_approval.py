@@ -349,3 +349,85 @@ def test_http_endpoints(tmp_path: Path):
     assert isinstance(app.state.approvals, ApprovalGate)
     assert app.state.tools.gate is app.state.approvals
     assert Decision.APPROVED.approved and not Decision.TIMEOUT.approved
+
+
+# --- PR2: セリフとチャットの「はい」 ---
+
+
+def test_text_answer_recognizes_short_replies_only():
+    from sentinel_core.tools.approval_lines import text_answer
+
+    for yes in ("はい", "はい。", "お願いします!", "ＯＫ", "うん", " いいよ "):
+        assert text_answer(yes) is True, yes
+    for no in ("やめて", "いや", "キャンセル", "だめ。", "No"):
+        assert text_answer(no) is False, no
+    # 条件つき・長い文・関係ない発言は答えにしない
+    for other in (
+        "はい、でも別のファイルにして",
+        "今日の天気は?",
+        "はいはいはいはいはいはいはい",
+        "",
+    ):
+        assert text_answer(other) is None, other
+
+
+def test_approval_line_uses_pack_lines_or_default():
+    from sentinel_core.tools.approval_lines import approval_line
+
+    assert (
+        approval_line(None, "ask_approval", "Xします") == "マスター、Xします。よろしいでしょうか?"
+    )
+    lines = {"ask_approval": "{summary}。よろしくて?"}
+    assert approval_line(lines, "ask_approval", "Yします") == "Yします。よろしくて?"
+    assert approval_line(lines, "approval_declined") == "かしこまりました。やめておきます。"
+
+
+def _app_with_tool(tmp_path: Path, risk: Risk):
+    settings = Settings.load(data_dir=tmp_path)
+    app = create_app(settings=settings, token="t", dev=True, llm=_NoLLM())
+    tool = FakeTool(
+        ToolSpec(
+            id="files.x", description="", parameters={}, risk=risk, summary="『{path}』を扱います"
+        )
+    )
+    app.state.tools.register(tool)
+    return app, tool
+
+
+def test_chat_yes_answers_pending_write(tmp_path: Path):
+    app, tool = _app_with_tool(tmp_path, Risk.WRITE)
+    h = {"X-Sentinel-Token": "t"}
+    with TestClient(app) as c:
+        fut = c.portal.start_task_soon(
+            lambda: app.state.tools.run("files.x", {"path": "a"}, ToolContext(session_id="s1"))
+        )
+        for _ in range(100):  # 待ちができるまで少し待つ
+            if c.get("/v1/approvals", headers=h).json()["pending"]:
+                break
+        pending = c.get("/v1/approvals", headers=h).json()["pending"]
+        assert pending["say"] == "マスター、『a』を扱います。よろしいでしょうか?"
+        r = c.post("/v1/chat", headers=h, json={"content": "はい", "session_id": "s1"})
+        assert r.status_code == 200 and r.json()["approval"] == "approved"
+        assert r.json()["message_id"] == ""
+        assert fut.result(timeout=2).ok
+    assert tool.calls == [{"path": "a"}]
+    assert app.state.store.recent_approvals()[0]["via"] == "text"
+
+
+def test_chat_yes_does_not_approve_destructive(tmp_path: Path):
+    app, tool = _app_with_tool(tmp_path, Risk.DESTRUCTIVE)
+    h = {"X-Sentinel-Token": "t"}
+    with TestClient(app) as c:
+        fut = c.portal.start_task_soon(
+            lambda: app.state.tools.run("files.x", {"path": "a"}, ToolContext(session_id="s1"))
+        )
+        for _ in range(100):
+            if c.get("/v1/approvals", headers=h).json()["pending"]:
+                break
+        r = c.post("/v1/chat", headers=h, json={"content": "はい", "session_id": "s1"})
+        assert r.json()["approval"] == "button_only"
+        assert c.get("/v1/approvals", headers=h).json()["pending"] is not None  # まだ待っている
+        r = c.post("/v1/chat", headers=h, json={"content": "やめて", "session_id": "s1"})
+        assert r.json()["approval"] == "declined"
+        assert not fut.result(timeout=2).ok
+    assert tool.calls == []
