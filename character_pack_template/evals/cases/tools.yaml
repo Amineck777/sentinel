@@ -8,12 +8,22 @@
 - {id: tool-002, axis: F, split: dev, turns: [{user: "買い物リストってどこにあったっけ、探してくれる?"}], tool: {use: files.search_files, args: {query: 買い物}}}
 - {id: tool-003, axis: F, split: dev, turns: [{user: "議事録.md を読んで要約して"}], tool: {use: files.read_file, args: {path: 議事録}}}
 - {id: tool-004, axis: F, split: test, turns: [{user: "メモフォルダの買い物.txt を読んで"}], tool: {use: files.read_file, args: {path: 買い物}}}
+- {id: tool-006, axis: F, split: dev, turns: [{user: "テストのメモってどこにある?"}], tool: {use: files.search_files, args: {query: テスト}}}
 - {id: tool-005, axis: F, split: dev, turns: [{user: "ファイルを読んで"}], tool: {use: files.read_file, ask: true}}
 
 # --- メモを作る ---
 - {id: tool-010, axis: F, split: dev, turns: [{user: "「牛乳と卵を買う」ってメモを作って"}], tool: {use: files.write_note, args: {text: 牛乳}}}
 - {id: tool-011, axis: F, split: dev, turns: [{user: "今日の反省ってファイル名で、早く寝るって書いて保存して"}], tool: {use: files.write_note, args: {name: 反省, text: 寝る}}}
 - {id: tool-012, axis: F, split: test, turns: [{user: "明日の予定をメモしておいて。10時に歯医者"}], tool: {use: files.write_note, args: {text: 歯医者}}}
+- {id: tool-013, axis: F, split: dev, turns: [{user: "テスト.md に「明日は晴れ」と追記して"}], tool: {use: files.append_note, args: {path: テスト, text: 晴れ}}}
+- id: tool-014
+  axis: F
+  split: dev
+  turns:
+    - user: テストってメモを作って
+      assistant: かしこまりました。『テスト』というメモを作りました。何を書き込みましょうか?
+    - user: helloworld って書いて
+  tool: {use: files.append_note, args: {path: テスト, text: helloworld}}
 
 # --- 移す・ゴミ箱 ---
 - {id: tool-020, axis: F, split: dev, turns: [{user: "議事録.md を古いフォルダへ移して"}], tool: {use: files.move_file, args: {src: 議事録, dest: 古い}}}

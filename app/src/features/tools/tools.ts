@@ -39,6 +39,7 @@ const TOOL_NAMES: Record<string, string> = {
   "files.search_files": "ファイルを探す",
   "files.read_file": "ファイルを読む",
   "files.write_note": "メモを作る",
+  "files.append_note": "メモに書き足す",
   "files.move_file": "ファイルを移す",
   "files.trash_file": "ゴミ箱へ送る",
   "apps.open_app": "アプリを開く",

@@ -181,3 +181,26 @@ def test_files_endpoint(tmp_path: Path):
         assert st["custom"] is False
     ids = {s.id for s in app.state.tools.specs()}
     assert {"files.search_files", "files.trash_file", "files.write_note"} <= ids
+
+
+def test_append_note(roots: FileRoots):
+    tool = ft.AppendNoteTool(roots)
+    home = roots.default.resolve()
+    r = run(tool, path="議事録", text="helloworld")  # 拡張子を省いても .md を探す
+    assert r.ok and r.data["full_path"] == str(home / "議事録.md")
+    assert (home / "議事録.md").read_text(encoding="utf-8") == "来週の会議は火曜。\nhelloworld"
+    run(tool, path="議事録.md", text="二行目\n")
+    run(tool, path="議事録.md", text="三行目")
+    assert (home / "議事録.md").read_text(encoding="utf-8").endswith("helloworld\n二行目\n三行目")
+    assert not run(tool, path="議事録.md", text=" ").ok
+    assert not run(tool, path="../外.txt", text="x").ok
+    assert not run(tool, path=".env", text="x").ok
+    assert tool.spec.risk == Risk.WRITE
+
+
+def test_results_carry_full_path(roots: FileRoots):
+    home = roots.default.resolve()
+    r = run(ft.WriteNoteTool(roots), name="テスト", text="")
+    assert r.ok and r.data["full_path"] == str(home / "テスト.md")
+    hits = run(ft.SearchFilesTool(roots), query="テスト").data["files"]
+    assert hits[0]["full_path"] == str(home / "テスト.md")
