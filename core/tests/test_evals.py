@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -138,7 +139,7 @@ def _cases(tmp_path: Path, text: str) -> Path:
 
 def test_template_cases_are_valid() -> None:
     cases = load_cases(TEMPLATE / "evals" / "cases")
-    assert {c.axis for c in cases} == {"A", "B", "C", "D", "E"}
+    assert {c.axis for c in cases} == {"A", "B", "C", "D", "E", "F"}
     drift = next(c for c in cases if c.axis == "E")
     assert drift.check_all_turns  # 軸 E は途中の返事も見る
     load_rules(TEMPLATE)  # テンプレートの rules.yaml も読める
@@ -406,3 +407,73 @@ def test_compare_warns_when_core_axes_drop() -> None:
     new2 = _run({"a1": [True, True], "d1": [False, False], "d2": [True, False]}, axis, "after")
     text2 = render_compare(old, new2)
     assert "↓" in text2 and "どれかが下がりました" not in text2
+
+
+# --- 軸 F(道具の選び方。ADR 0123) ---
+
+
+class RouterLLM(RecordingLLM):
+    """振り分け役には決まった道具を答える偽の LLM。"""
+
+    def __init__(self, answer: dict[str, Any]) -> None:
+        super().__init__()
+        self.answer = answer
+        self.routed = 0
+
+    async def complete_json(self, messages: list[dict[str, str]], *, model: str | None = None):
+        if "振り分け役" in messages[0]["content"]:
+            self.routed += 1
+            return json.dumps(self.answer, ensure_ascii=False)
+        return "{}"
+
+
+def test_tool_case_parse_rules(tmp_path: Path) -> None:
+    ok = load_cases(
+        _cases(
+            tmp_path,
+            "- id: f1\n  axis: F\n  turns: [{user: 議事録を消して}]\n"
+            "  tool: {use: files.trash_file, args: {path: 議事録}}\n",
+        )
+    )
+    assert ok[0].tool is not None and ok[0].tool.args == {"path": "議事録"}
+    with pytest.raises(ValueError, match="use"):
+        load_cases(_cases(tmp_path, "- id: f2\n  axis: F\n  turns: [{user: x}]\n"))
+    with pytest.raises(ValueError, match="軸 F"):
+        load_cases(
+            _cases(tmp_path, "- id: a\n  axis: A\n  turns: [{user: x}]\n  tool: {use: none}\n")
+        )
+
+
+def test_check_tool() -> None:
+    from sentinel_core.evals.cases import ToolExpect
+    from sentinel_core.evals.runner import check_tool
+
+    want = ToolExpect(use="files.trash_file", args={"path": "議事録"})
+    hit = {"tool": "files.trash_file", "args": {"path": "議事録.md"}, "missing": []}
+    assert check_tool(hit, want) == []
+    assert check_tool(None, want)[0].kind == "tool"
+    assert check_tool({**hit, "args": {"path": "a.md"}}, want)[0].kind == "tool_args"
+    assert check_tool({**hit, "missing": ["path"]}, want)[0].kind == "tool_ask"
+    assert check_tool(None, ToolExpect(use="none")) == []
+
+
+def test_tool_case_core_mode_routes_without_running(tmp_path: Path) -> None:
+    from sentinel_core.evals.core_mode import core_factory
+
+    pack = _file_pack(tmp_path)
+    cases = load_cases(
+        _cases(
+            tmp_path,
+            "- id: f1\n  axis: F\n  turns: [{user: 議事録をゴミ箱へ移して}]\n"
+            "  tool: {use: files.trash_file, args: {path: 議事録}}\n"
+            "- id: f2\n  axis: F\n  turns: [{user: 今日はいい天気だね}]\n  tool: {use: none}\n",
+        )
+    )
+    llm = RouterLLM({"tool": "files.trash_file", "args": {"path": "議事録.md"}})
+    settings = Settings.load(data_dir=tmp_path / "real")
+    make = core_factory(settings.data, pack, "tester", llm=llm)  # type: ignore[arg-type]
+    result = run_cases(cases, make=make, rules=load_rules(pack))
+    assert [c.pass_count for c in result.cases] == [1, 1]
+    assert llm.routed == 1  # 天気の話は前ふるいで落ち、振り分け役を呼ばない
+    assert llm.sent == []  # 返事は作らない(道具も実行しない)
+    assert "F 道具の選び方" in render(result.to_dict())

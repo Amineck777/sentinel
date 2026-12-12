@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
@@ -19,7 +20,7 @@ from typing import Any, Protocol
 
 import httpx
 
-from sentinel_core.evals.cases import EvalCase
+from sentinel_core.evals.cases import EvalCase, ToolExpect
 from sentinel_core.evals.judge import JudgeFn
 from sentinel_core.evals.rules import Problem, StyleRules, check_expect, check_reply
 
@@ -52,6 +53,25 @@ ConversationFactory = Callable[[EvalCase], Conversation]
 
 class ReplyError(RuntimeError):
     """返事が作られなかった(LLM に届かない・途中で切れた など)。そのケースの回は落ちにする。"""
+
+
+def check_tool(choice: dict[str, Any] | None, expect: ToolExpect) -> list[Problem]:
+    """軸 F: 振り分け役の答え({"tool", "args", "missing"} か None)を期待と比べる。"""
+    used = (choice or {}).get("tool") or "none"
+    if used != expect.use:
+        return [Problem("tool", f"道具 {expect.use} のはずが {used}")]
+    if used == "none" or choice is None:
+        return []
+    out: list[Problem] = []
+    args = {k: str(v) for k, v in (choice.get("args") or {}).items()}
+    for name, want in expect.args.items():
+        if want.lower() not in args.get(name, "").lower():
+            out.append(Problem("tool_args", f"引数 {name} に「{want}」が無い: {args.get(name)!r}"))
+    asked = bool(choice.get("missing"))
+    if asked != expect.ask:
+        detail = "足りない引数を聞き返すはず" if expect.ask else "聞き返さずに使えるはず"
+        out.append(Problem("tool_ask", detail))
+    return out
 
 
 class OllamaRawChat:
@@ -179,6 +199,8 @@ def run_case(
     persona は審査役に見せる人格の文。
     """
     case_rules = rules.with_overrides(case.rules) if case.rules else rules
+    if case.tool is not None:
+        return _run_tool_case(case, case.tool, make)
     conv = make(case)
     turns: list[dict[str, Any]] = []
     transcript: list[dict[str, str]] = []  # 審査役に見せる会話(固定の返事も含めて全部)
@@ -209,6 +231,30 @@ def run_case(
         transcript.append({"user": case.turns[-1].user, "reply": final})
         verdict = judge(persona, transcript, case.judge)
     return Attempt(final, round(seconds, 2), _dicts(problems), turns, verdict)
+
+
+def _run_tool_case(case: EvalCase, expect: ToolExpect, make: ConversationFactory) -> Attempt:
+    """軸 F: 前の turn を入れてから、最後の発言で振り分け役だけを動かして採点する。"""
+    conv = make(case)
+    try:
+        route = getattr(conv, "route", None)
+        if route is None:
+            msg = "道具のケース(軸 F)は core モードだけで測れます"
+            return Attempt("", 0.0, [Problem("error", msg).to_dict()])
+        for turn in case.turns[:-1]:
+            if turn.assistant is not None:
+                conv.given(turn.user, turn.assistant)
+            else:
+                conv.say(turn.user)
+        t0 = time.perf_counter()
+        choice = route(case.turns[-1].user)
+        seconds = time.perf_counter() - t0
+    except ReplyError as e:
+        return Attempt("", 0.0, [Problem("error", str(e)).to_dict()])
+    finally:
+        conv.close()
+    shown = json.dumps(choice, ensure_ascii=False) if choice else "(道具を使わない)"
+    return Attempt(shown, round(seconds, 2), _dicts(check_tool(choice, expect)))
 
 
 def run_cases(
