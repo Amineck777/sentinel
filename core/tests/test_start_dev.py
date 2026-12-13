@@ -55,3 +55,10 @@ def test_ポートが開いているかを見る() -> None:
         port = s.getsockname()[1]
         assert sd.port_open(port)
     assert not sd.port_open(port)
+
+
+def test_OLLAMA_HOSTのポートを読む() -> None:
+    assert sd.ollama_port({}) == 11434
+    assert sd.ollama_port({"OLLAMA_HOST": "127.0.0.1:11500"}) == 11500
+    assert sd.ollama_port({"OLLAMA_HOST": "http://0.0.0.0:11600/"}) == 11600
+    assert sd.ollama_port({"OLLAMA_HOST": "0.0.0.0"}) == 11434

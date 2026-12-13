@@ -68,8 +68,9 @@ cd app; npm install; cd ..
 
 1. `git pull`(早送りできるときだけ。手元にコミットや衝突があれば止まって知らせる)
 2. `core/pyproject.toml`・`app/package.json`・`app/package-lock.json` が前回から変わっていれば `pip install` / `npm install`
-3. コアを別ウィンドウで起動(下の「ターミナル1」と同じ)し、準備ができるまで待つ
-4. デスクトップアプリ(`npm run tauri dev`)を起動。**アプリを閉じるとコアも止まる**
+3. Ollama が止まっていれば `ollama serve` を裏で起動する(もう動いていればそれを使う。見つからなければ警告だけで先へ進む)
+4. コアを別ウィンドウで起動(下の「ターミナル1」と同じ)し、準備ができるまで待つ
+5. デスクトップアプリ(`npm run tauri dev`)を起動。**アプリを閉じるとコアも止まる**。3 で自分が起動した Ollama も止める(もとから動いていたものは触らない)
 
 PowerShell から引数つきでも使える(1行ずつ):
 ```powershell
@@ -79,7 +80,8 @@ PowerShell から引数つきでも使える(1行ずつ):
 .\start-dev.bat --browser
 ```
 `--no-pull` は手元の変更のまま試すとき、`--browser` はデスクトップアプリの代わりにブラウザ版(http://localhost:5173)、
-`--no-install` は依存の確認を飛ばす。Ollama が動いていなければ警告だけ出す(先に Ollama を起動しておく)。
+`--no-install` は依存の確認を飛ばす、`--no-ollama` は Ollama を起動しない(Ollama なしの画面を確かめるとき)。
+Ollama は PATH か既定のインストール先(`%LOCALAPPDATA%\Programs\Ollama`)から探し、`OLLAMA_HOST` でポートを変えていればそれに合わせる。
 中身は `scripts/start_dev.py`。うまく動かないときは、下の手動の手順で切り分ける。
 
 **手動で起動する(切り分け用)**

@@ -18,7 +18,7 @@ start-dev.bat
   └ core\.venv の python で scripts\start_dev.py %*
         1. git pull --ff-only          (--no-pull で飛ばす)
         2. 依存の指紋を比べて、違えば pip / npm install   (--no-install で飛ばす)
-        3. Ollama(11434)が無ければ警告だけ
+        3. Ollama が止まっていれば ollama serve を裏で起動(--no-ollama で飛ばす)
         4. 5173 が使用中なら止める
         5. コア(8765)を起動して、開くまで最大60秒待つ
         6. この窓で npm run tauri dev(--browser なら npm run dev)
@@ -68,7 +68,10 @@ core\.venv\Scripts\python.exe -m pytest core\tests\test_start_dev.py
 - **`Port 5173 is already in use` で tauri dev が止まる**: 前の vite が残っていたのが原因。実行前に `port_open(5173)` で調べ、使用中なら先に案内して終わる
 - **止めてもコアが残る**: dev.py 経由だと孫プロセスに terminate が届かない。直接起動にして `proc.terminate()` が本体に効くようにした(10 秒待っても終わらなければ `kill`)
 - **npm が見つからない**: Windows の npm は実体が `npm.cmd`。`shutil.which("npm")` で実体名を引けば `shell=True` を使わずに済む
-- **Ollama が無くても止めない**: エヴァと話さないなら要らないので、警告だけにした
+- **Ollama が無くても止めない**: エヴァと話さないなら要らないので、見つからなければ警告だけにした
+- **Ollama は「自分で起動した分だけ」止める**(2026-12-13 追加): 止まっていれば `ollama serve` を窓なし(CREATE_NO_WINDOW)で起動し、終わりに止める。もとから動いていた Ollama(タスクトレイの常駐など)は触らない。`start_ollama` が「起動しなかった」ときは None を返し、`stop` は None を何もしないので、この区別が1か所で済む
+- コアが起動に失敗して `sys.exit` しても、コアの起動を `try` の中に置いたので `finally` で Ollama は止まる(`SystemExit` も例外なので finally は走る)
+- `OLLAMA_HOST`(例: `127.0.0.1:11500`)でポートを変えている場合は、その番号を見る(`ollama_port`)
 - **未確認**: Windows での別ウィンドウ表示、`tauri dev` 終了時にコアが確実に止まるか。クラウドでは `--no-pull --browser` で、入れ直し → コア準備完了 → vite 起動と、2回目に指紋一致で飛ばすところまで確認済み
 
 ## 確認問題
