@@ -135,6 +135,10 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
         // タイマーの知らせ。エヴァの発言としてチャットに残し、声で読まないときは吹き出しにも出す
         setMsgs((prev) => [...prev, { role: "assistant", text: e.line }]);
         director.touchReply(e.line, null, e.spoke);
+      } else if (e.type === "proactive") {
+        // エヴァから話しかけた(ADR 0124)。コアが会話に保存済みなので、チャットに足して吹き出しにも出す
+        setMsgs((prev) => [...prev, { role: "assistant", text: e.line }]);
+        director.touchReply(e.line, e.face, e.spoke);
       } else if (e.type === "notice") {
         setSearching(null);
         // 生成の失敗(LLM に繋がらない等)では message_done が来ないので、考え中を解く

@@ -26,6 +26,7 @@ from sentinel_core.api.http import (
     chat,
     memory,
     memory_window,
+    proactive,
     search,
     system,
     tools,
@@ -47,6 +48,8 @@ from sentinel_core.memory.longterm import LongTermStore
 from sentinel_core.memory.organizer import Organizer
 from sentinel_core.memory.recall import Recaller
 from sentinel_core.memory.scheduler import MemoryScheduler
+from sentinel_core.proactive.config import ProactiveConfig
+from sentinel_core.proactive.service import ProactiveService
 from sentinel_core.settings import Settings
 from sentinel_core.tools.approval import ApprovalGate, ApprovalPolicy, PendingApproval
 from sentinel_core.tools.approval_lines import approval_line
@@ -101,6 +104,7 @@ def create_app(
     _wire_memory(app, settings, embedder)
     _wire_affect(app, settings)
     _wire_tools(app, settings, search_provider, search_fetcher)
+    _wire_proactive(app, settings)
     _include_routers(app, token)
     return app
 
@@ -112,7 +116,9 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.memory.start()  # 少し待ってから、前回の記憶づくりの積み残しを処理する
         app.state.mood.start()  # 1分ごとに気分(脳波モード)を画面へ知らせる
+        app.state.proactive.start()  # 30秒ごとに、話しかけるきっかけがあるか見回る
         yield
+        await app.state.proactive.aclose()
         app.state.timers.cancel_all()  # 動いているタイマーは閉じるときに捨てる(覚えておかない)
         await app.state.mood.aclose()
         # 終了時: 残りの記憶づくりを時間を区切って試みる(間に合わなければ次の起動時に作る)
@@ -412,6 +418,21 @@ def _wire_tools(
     app.state.chat.attach_tools(app.state.tool_step)
 
 
+def _wire_proactive(app: FastAPI, settings: Settings) -> None:
+    """エヴァから話しかける係(ADR 0124)。会話・声・承認ゲートができてから作る。"""
+    app.state.proactive = ProactiveService(
+        app.state.store,
+        app.state.characters,
+        app.state.hub,
+        app.state.chat,
+        ProactiveConfig.from_dict(settings.data["proactive"]),
+        speech=app.state.speech,
+        approvals=app.state.approvals,
+    )
+    # マスターが話しかけたら、声かけへの返事か「静かにして」かを記録する
+    app.state.chat.attach_user_turn_listener(app.state.proactive.on_user_turn)
+
+
 def _approval_announcer(
     app: FastAPI,
 ) -> Callable[[PendingApproval, ToolContext], str | None]:
@@ -485,4 +506,5 @@ def _include_routers(app: FastAPI, token: str) -> None:
     app.include_router(approvals.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(tools.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(touch.router, prefix="/v1", dependencies=[Depends(guard)])
+    app.include_router(proactive.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(stream.router, prefix="/v1")  # WSはハンドラ内でトークン検証

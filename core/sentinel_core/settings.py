@@ -227,6 +227,21 @@ DEFAULTS: dict[str, Any] = {
         # 評価セットで口調が崩れないと確かめてからオンにする
         "ask_llm_for_tags": False,
     },
+    # エヴァから話しかける機能(ADR 0124)。意味は MAINTENANCE.md「声かけ」。
+    # 量・静かな時間帯・きっかけのオンオフは画面(歯車 → 声かけ)で変える。ここは調整値だけ
+    "proactive": {
+        "tick_seconds": 30,  # 見回りの間隔(秒)。0 で声かけの係を動かさない
+        "after_chat_quiet_min": 10,  # 会話のあと黙る分数
+        "away_min": 5,  # 操作がこれだけ無ければ「席を外している」
+        "welcome_back_min": 30,  # これ以上離れていたら「おかえり」
+        "long_work_min": 90,  # これだけ続けて作業したら休憩の声かけ
+        "day_end_lead_min": 30,  # 静かな時間帯に入るこの分数前から「そろそろお休みに」
+        "ignore_wait_min": 5,  # 声かけのあとこの分数返事がなければ「無視」とする
+        "backoff_max": 4,  # 無視が続いたとき、間隔を何倍まで延ばすか
+        "compose_timeout_s": 15,  # 言葉づくり(LLM)を待つ秒数。過ぎたら決まったセリフ
+        "max_chars": 80,  # 声かけ1回の長さの上限(文字)
+        "presence_stale_min": 3,  # シェルからの様子がこれだけ届かなければ「分からない」とみなす
+    },
     "app": {"language": "ja"},
 }
 

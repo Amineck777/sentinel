@@ -546,6 +546,28 @@ CREATE INDEX IF NOT EXISTS idx_approvals_requested ON approvals(requested_at);
 ALTER TABLE tool_calls ADD COLUMN approval_id TEXT
 """
 
+# 版23: 声かけの記録(ADR 0124。エヴァから話しかける機能)
+# - proactive_logs: 声かけ1回 = 1行。trigger はきっかけ(day_start / welcome_back など)、
+#   key は同じ声かけを二度しないための名前(day_start:2026-12-13 など)、
+#   source は言葉の出どころ(fixed = 決まったセリフ / llm = LLM の言葉づくり)、
+#   reaction はマスターの反応(pending / replied / ignored / snoozed。proactive/log.py)
+_V23 = """
+CREATE TABLE IF NOT EXISTS proactive_logs (
+  id TEXT PRIMARY KEY,
+  character_id TEXT,
+  trigger TEXT NOT NULL,
+  key TEXT NOT NULL,
+  line TEXT NOT NULL,
+  source TEXT NOT NULL,
+  session_id TEXT,
+  message_id TEXT,
+  created_at TEXT NOT NULL,
+  reaction TEXT NOT NULL DEFAULT 'pending',
+  reacted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_proactive_logs_char ON proactive_logs(character_id, created_at)
+"""
+
 MIGRATIONS: list[str] = [
     _V1,
     _V2,
@@ -569,6 +591,7 @@ MIGRATIONS: list[str] = [
     _V20,
     _V21,
     _V22,
+    _V23,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 
