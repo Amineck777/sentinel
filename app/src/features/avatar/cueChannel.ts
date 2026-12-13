@@ -44,7 +44,18 @@ export type AvatarCue =
    * 承認のお願い(ADR 0123)。吹き出しにボタンを出す。null なら消す(答えた・時間切れ)。
    * アバター窓はコアへの接続権限を持たないので、答えは sendApprovalAnswer でチャット窓へ返す
    */
-  | { kind: "approval"; approval: AvatarApproval | null };
+  | { kind: "approval"; approval: AvatarApproval | null }
+  /**
+   * エヴァからの声かけ(ADR 0124)。吹き出しに「返事する」「あとで」を出す。null なら消す
+   * (答えた・話しかけた・しばらくたった)。答えは sendProactiveAnswer でチャット窓へ返す
+   */
+  | { kind: "proactive"; proactive: AvatarProactive | null };
+
+/** アバター窓の吹き出しに出す声かけ。logId は「あとで」をどの声かけに付けるか(試しのときは null) */
+export type AvatarProactive = { logId: string | null; say: string };
+
+/** アバター窓 → チャット窓: 声かけへの答え(吹き出しのボタン) */
+export type ProactiveReply = { logId: string | null; action: "reply" | "later" };
 
 /** アバター窓の吹き出しに出す承認(コアの approval_required から、出すものだけ) */
 export type AvatarApproval = {
@@ -82,6 +93,7 @@ const CUE_EVENT = "avatar://cue";
 const HELLO_EVENT = "avatar://hello";
 const TOUCH_EVENT = "avatar://touch";
 const APPROVAL_EVENT = "avatar://approval";
+const PROACTIVE_EVENT = "avatar://proactive";
 const CHANNEL = "sentinel-avatar-cue";
 const isTauri = () => "__TAURI_INTERNALS__" in window;
 
@@ -89,7 +101,8 @@ type Wire =
   | { t: "cue"; cue: AvatarCue }
   | { t: "hello" }
   | { t: "touch"; touch: TouchReport }
-  | { t: "approval"; reply: ApprovalReply };
+  | { t: "approval"; reply: ApprovalReply }
+  | { t: "proactive"; answer: ProactiveReply };
 
 let channel: BroadcastChannel | null = null;
 const getChannel = () => (channel ??= new BroadcastChannel(CHANNEL));
@@ -163,4 +176,15 @@ export function sendApprovalAnswer(reply: ApprovalReply): void {
 export function onApprovalAnswer(cb: (reply: ApprovalReply) => void): () => void {
   if (isTauri()) return listenTauri<ApprovalReply>(APPROVAL_EVENT, cb);
   return listenChannel((w) => w.t === "approval" && cb(w.reply));
+}
+
+/** アバター窓 → チャット窓: 声かけへの答え(吹き出しの「返事する」「あとで」) */
+export function sendProactiveAnswer(answer: ProactiveReply): void {
+  if (isTauri()) emitTo("main", PROACTIVE_EVENT, answer);
+  else getChannel().postMessage({ t: "proactive", answer } satisfies Wire);
+}
+
+export function onProactiveAnswer(cb: (answer: ProactiveReply) => void): () => void {
+  if (isTauri()) return listenTauri<ProactiveReply>(PROACTIVE_EVENT, cb);
+  return listenChannel((w) => w.t === "proactive" && cb(w.answer));
 }

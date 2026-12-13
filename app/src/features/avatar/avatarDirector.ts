@@ -14,6 +14,7 @@ import {
   onHello,
   sendCue,
   type AvatarApproval,
+  type AvatarProactive,
   type AvatarCue,
   type CoreEmotion,
   type CueState,
@@ -22,6 +23,9 @@ import {
 import { stripCitations } from "../search/sources";
 
 type BaseState = CueState;
+
+/** 声かけの吹き出し(ボタンつき)を出しておく長さ */
+export const PROACTIVE_BUBBLE_MS = 120_000;
 
 export class AvatarDirector {
   private connectionError: string | null = null;
@@ -38,6 +42,9 @@ export class AvatarDirector {
   private lastMood: AvatarCue | null = null;
   // 待っている承認(ADR 0123)。アバター窓が開き直したら送り直す
   private approvalView: AvatarApproval | null = null;
+  // エヴァからの声かけ(ADR 0124)。ボタンつきの吹き出しを、答えるかしばらくたつまで出す
+  private proactiveView: AvatarProactive | null = null;
+  private proactiveTimer: number | undefined;
   private readonly unlisten: () => void;
 
   constructor() {
@@ -47,12 +54,27 @@ export class AvatarDirector {
       this.update();
       if (this.lastMood) sendCue(this.lastMood);
       if (this.approvalView) sendCue({ kind: "approval", approval: this.approvalView });
+      if (this.proactiveView) sendCue({ kind: "proactive", proactive: this.proactiveView });
     });
   }
 
   dispose(): void {
     this.unlisten();
     window.clearTimeout(this.bubbleTimer);
+    window.clearTimeout(this.proactiveTimer);
+  }
+
+  /**
+   * エヴァからの声かけを、「返事する」「あとで」つきの吹き出しに出す / 消す(ADR 0124)。
+   * 答えなくても PROACTIVE_BUBBLE_MS たてば消える(コアは5分返事が無ければ「無視」と数える)
+   */
+  proactive(view: AvatarProactive | null): void {
+    window.clearTimeout(this.proactiveTimer);
+    this.proactiveView = view;
+    sendCue({ kind: "proactive", proactive: view });
+    if (view) {
+      this.proactiveTimer = window.setTimeout(() => this.proactive(null), PROACTIVE_BUBBLE_MS);
+    }
   }
 
   /**
@@ -84,6 +106,7 @@ export class AvatarDirector {
 
   /** マスターが送信した(挨拶の開始も同じ扱い。nod は送信のときだけ) */
   startTurn(withNod: boolean): void {
+    if (this.proactiveView) this.proactive(null); // 話しかけた = 声かけへの返事。ボタンはもう要らない
     if (withNod) sendCue({ kind: "nod" });
     this.waiting = true;
     this.streaming = false;

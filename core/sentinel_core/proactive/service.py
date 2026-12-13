@@ -1,7 +1,8 @@
 """見回りの係(ADR 0124)。きっかけ探し・黙る決まり・記録をつないで、話すと決めたら届ける。
 
-30秒ごと(tick_seconds)に Python の計算だけで見回り、LLM は呼ばない。PR1 の言葉は決まったセリフ
-だけで、PR3 で「LLM で1〜2文 → 間に合わなければ決まったセリフ」に変える。
+30秒ごと(tick_seconds)に Python の計算だけで見回り、LLM は呼ばない。話すと決めたときだけ
+言葉づくり(composer.py)で LLM に1〜2文を頼み、間に合わない・崩れたら決まったセリフにする(PR3)。
+言葉を作っている間にマスターが話しかけたら、声かけはやめる(会話を優先する)。
 
 届け方: エヴァの発言として今の会話に保存し(次のターンの履歴に入る)、声がオンなら読み上げ、
 画面へは WS の proactive で送る(チャットに残し、アバターの吹き出しにも出す)。
@@ -23,6 +24,7 @@ from sentinel_core.db import Store
 from sentinel_core.emotion.engine.base import from_iso, to_iso
 from sentinel_core.events import EventHub
 from sentinel_core.proactive import gate, triggers
+from sentinel_core.proactive.composer import Composed, QuickLine, compose
 from sentinel_core.proactive.config import ProactiveConfig, ProactiveSettings
 from sentinel_core.proactive.lines import proactive_line
 from sentinel_core.proactive.log import ProactiveLog
@@ -92,6 +94,7 @@ class ProactiveService:
         *,
         speech: SpeechService | None = None,
         approvals: _Approvals | None = None,
+        quick_line: QuickLine | None = None,
         clock: Callable[[], datetime] = local_now,
     ) -> None:
         self._store = store
@@ -101,6 +104,10 @@ class ProactiveService:
         self._cfg = cfg
         self._speech = speech
         self._approvals = approvals
+        self._quick_line = (
+            quick_line  # 言葉づくり(ChatService.quick_line)。None なら決まったセリフだけ
+        )
+        self._user_turns = 0  # マスターが話しかけた回数(言葉づくりの間に話しかけられたかを見る)
         self._clock = clock
         self.settings = ProactiveSettings(store)
         self.log = ProactiveLog(store.path)
@@ -138,6 +145,7 @@ class ProactiveService:
     def on_user_turn(self, content: str) -> None:
         """マスターが話しかけた(ChatService.start_turn から)。返事か「黙って」かを記録する。"""
         now = self._clock()
+        self._user_turns += 1
         self._presence.note_chat(now)
         cid = self._characters.active_id
         if cid is None:
@@ -243,29 +251,58 @@ class ProactiveService:
         self._last_reason = verdict.reason
         if verdict.candidate is None:
             return None
-        return await self.deliver(verdict.candidate)
+        turns = self._user_turns
+        words = await self._compose(verdict.candidate)
+        # 言葉を作っている間に話しかけられた・返事を作り始めたら、声かけはやめる(会話を優先)
+        if turns != self._user_turns or self._chat.is_generating():
+            self._last_reason = "interrupted"
+            return None
+        return await self.deliver(verdict.candidate, words)
+
+    async def _compose(self, cand: triggers.Candidate) -> Composed:
+        pack = self._characters.active_pack()
+        fixed = proactive_line(pack.lines if pack else None, cand.line_key, cand.summary)
+        return await compose(
+            cand,
+            fixed,
+            self._quick_line,
+            now=self._clock(),
+            quiet_start=self.settings.to_json()["quiet_start"],
+            max_chars=self._cfg.max_chars,
+            timeout=self._cfg.compose_timeout_s,
+        )
 
     async def deliver(
-        self, cand: triggers.Candidate, *, record: bool = True
+        self,
+        cand: triggers.Candidate,
+        words: Composed | None = None,
+        *,
+        record: bool = True,
     ) -> dict[str, Any] | None:
-        """声かけを1回届ける。record=False は「声かけを試す」(記録も回数も残さない)。"""
+        """声かけを1回届ける。words が無ければ決まったセリフ。record=False は「声かけを試す」。"""
         pack = self._characters.active_pack()
         cid = self._characters.active_id
         if pack is None or cid is None:
             return None
         now = self._clock()
-        line = proactive_line(pack.lines, cand.line_key, cand.summary)
+        if words is None:
+            words = Composed(
+                proactive_line(pack.lines, cand.line_key, cand.summary), "neutral", "fixed"
+            )
+        line = words.line
         sid = self._chat.current_session()
         mid = self._store.add_message(sid, "assistant", line, character_id=cid)
         spoke = False
         if self._speech is not None:
             utter = self._speech.begin(sid)
             if utter:
-                utter.say(line, "neutral")
+                utter.say(line, words.face)
                 utter.finish()
                 spoke = True
         log_id = (
-            self.log.add(cid, cand, line, source="fixed", now=now, session_id=sid, message_id=mid)
+            self.log.add(
+                cid, cand, line, source=words.source, now=now, session_id=sid, message_id=mid
+            )
             if record
             else None
         )
@@ -274,13 +311,14 @@ class ProactiveService:
             "log_id": log_id,
             "trigger": cand.trigger,
             "line": line,
-            "face": "neutral",
+            "face": words.face,
+            "source": words.source,
             "spoke": spoke,
             "session_id": sid,
             "message_id": mid,
         }
         await self._hub.publish(event)
-        log.info("声かけ: %s「%s」", cand.trigger, line)
+        log.info("声かけ: %s(%s)「%s」", cand.trigger, words.source, line)
         return event
 
     async def try_now(self, trigger: str) -> dict[str, Any] | None:
@@ -289,16 +327,24 @@ class ProactiveService:
             "day_start": triggers.Candidate("day_start", "try", "proactive_day_start"),
             "day_end": triggers.Candidate("day_end", "try", "proactive_day_end"),
             "welcome_back": triggers.Candidate(
-                "welcome_back", "try", "proactive_welcome_back_long", summary="2時間"
+                "welcome_back",
+                "try",
+                "proactive_welcome_back_long",
+                summary="2時間",
+                info={"away_min": 120},
             ),
             "long_work": triggers.Candidate(
-                "long_work", "try", "proactive_long_work", summary="1時間半"
+                "long_work",
+                "try",
+                "proactive_long_work",
+                summary="1時間半",
+                info={"worked_min": 90},
             ),
         }
         cand = samples.get(trigger)
         if cand is None:
             raise ValueError(f"試せるきっかけは {' / '.join(samples)} です: {trigger!r}")
-        return await self.deliver(cand, record=False)
+        return await self.deliver(cand, await self._compose(cand), record=False)
 
     def status(self) -> dict[str, Any]:
         """画面の「声かけの様子」(GET /v1/proactive)。"""

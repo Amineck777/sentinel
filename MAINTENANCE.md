@@ -809,6 +809,12 @@ headless Chromium(ソフトウェア描画)での目安は、計算 0.6ms・描�
 `POST /v1/presence` へ送る(PR2)。送るのは「最後の操作からの秒数・前の窓が全画面か・アバター窓が見えているか」だけ。
 全画面の判定は「前の窓がそのモニターをまるごと覆っている」こと。ボーダーレスの窓のゲームも全画面に入る。
 
+言葉づくり(PR3。`proactive/composer.py`): 話すと決めたときだけ、触れ合いの一言と同じ `ChatService.quick_line` で
+1〜2文を作る。`compose_timeout_s` 秒で返らない・`max_chars` 字を超える・「マスター」2回・太字や箇条書き・合図の繰り返し、
+のどれかなら決まったセリフにする。どちらを使ったかは `proactive_logs.source`(llm / fixed)に残るので、
+fixed ばかりなら `GET /v1/proactive` の recent で確かめ、合図の文(`proactive_cue`)か調整値を見直す。
+吹き出しには「返事する」(チャットを開く)と「あとで」(しばらく黙る)が出て、2分で消える(`PROACTIVE_BUBBLE_MS`)。
+
 量の段階(`proactive/config.py` の `VOLUMES`): 控えめ 120分・1日3回 / ふつう 60分・6回 / 多め 30分・12回 / 切る。
 決まったセリフは `proactive/lines.py`。キャラ Pack の `character.yaml` の `lines:` に同じ鍵(`proactive_day_start` など)で書けば上書きできる。
 

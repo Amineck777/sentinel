@@ -157,4 +157,26 @@ describe("AvatarDirector", () => {
     d.startTurn(false);
     expect(d.busy).toBe(true);
   });
+
+  it("声かけの吹き出しは、話しかけたら・しばらくたったら消える(ADR 0124)", async () => {
+    const { PROACTIVE_BUBBLE_MS } = await import("./avatarDirector");
+    const d = new AvatarDirector();
+    const shown = () => sent.filter((c) => c.kind === "proactive").at(-1);
+    d.proactive({ logId: "p1", say: "おかえりなさいませ" });
+    expect(shown()).toEqual({
+      kind: "proactive",
+      proactive: { logId: "p1", say: "おかえりなさいませ" },
+    });
+    d.startTurn(true); // マスターが話しかけた
+    expect(shown()).toEqual({ kind: "proactive", proactive: null });
+    d.proactive({ logId: "p2", say: "少し休みませんか" });
+    helloHandler?.(); // アバター窓を開き直したら送り直す
+    expect(shown()).toEqual({
+      kind: "proactive",
+      proactive: { logId: "p2", say: "少し休みませんか" },
+    });
+    vi.advanceTimersByTime(PROACTIVE_BUBBLE_MS);
+    expect(shown()).toEqual({ kind: "proactive", proactive: null });
+    d.dispose();
+  });
 });

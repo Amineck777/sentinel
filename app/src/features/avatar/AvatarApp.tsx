@@ -35,13 +35,16 @@ import {
   type ModelInfo,
   type MotionLoadResult,
 } from "./avatarStage";
-import { ApprovalBubble, Bubble } from "./Bubble";
+import { ApprovalBubble, Bubble, ProactiveBubble } from "./Bubble";
 import { ContextMenu, type MenuAction } from "./ContextMenu";
 import {
   onCue,
   sendApprovalAnswer,
+  sendProactiveAnswer,
   sendCue,
   type AvatarApproval,
+  type AvatarProactive,
+  type ProactiveReply,
   type CueState,
 } from "./cueChannel";
 import { useAvatarBehavior } from "./useAvatarBehavior";
@@ -192,6 +195,9 @@ export function AvatarApp() {
   // 待っている承認(ADR 0123)。チャット窓から届き、答えたり時間切れになったら null が届く
   const [approval, setApproval] = useState<AvatarApproval | null>(null);
   useEffect(() => onCue((cue) => cue.kind === "approval" && setApproval(cue.approval)), []);
+  // エヴァからの声かけ(ADR 0124)。答える・話しかける・しばらくたつと null が届く
+  const [proactive, setProactive] = useState<AvatarProactive | null>(null);
+  useEffect(() => onCue((cue) => cue.kind === "proactive" && setProactive(cue.proactive)), []);
 
   const [renderStats, setRenderStats] = useState<AvatarStage["stats"] | null>(null);
   useEffect(() => {
@@ -430,6 +436,13 @@ export function AvatarApp() {
     void import("@tauri-apps/api/core").then(({ invoke }) => invoke("show_chat"));
   };
 
+  // 声かけへの答え。「返事する」はチャットを開いて入力欄へ(答えはチャット窓が受け取る)
+  const answerProactive = (answer: ProactiveReply) => {
+    setProactive(null);
+    if (answer.action === "reply") openChat();
+    sendProactiveAnswer(answer);
+  };
+
   // 右クリックメニュー(ContextMenu.tsx)。開いている位置を持ち、null なら閉じている
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -535,6 +548,8 @@ export function AvatarApp() {
       {status.kind === "ready" &&
         (approval ? (
           <ApprovalBubble approval={approval} onAnswer={sendApprovalAnswer} />
+        ) : proactive ? (
+          <ProactiveBubble proactive={proactive} onAnswer={answerProactive} />
         ) : (
           <Bubble view={behavior.bubble} onOpenChat={IN_TAURI ? openChat : undefined} />
         ))}

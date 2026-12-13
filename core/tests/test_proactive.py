@@ -258,8 +258,16 @@ def test_small_helpers() -> None:
 
 
 class QuietLLM:
+    """reply をそのまま返す LLM。届いた合図(最後の user の発言)を覚える。"""
+
+    def __init__(self, reply: str = "マスター、マスター、少し休みましょう。") -> None:
+        # 既定は口調の検査に落ちる文(「マスター」2回)。決まったセリフに替わることを確かめる
+        self.reply = reply
+        self.cues: list[str] = []
+
     async def stream_chat(self, messages, *, model=None) -> AsyncIterator[str]:
-        yield "はい、マスター。"
+        self.cues.append(messages[-1]["content"])
+        yield self.reply
 
     async def is_reachable(self) -> bool:
         return True
@@ -273,7 +281,9 @@ class Clock:
         return self.t
 
 
-def _client(tmp_path: Path, clock: Clock, active: str = "eva") -> TestClient:
+def _client(
+    tmp_path: Path, clock: Clock, active: str = "eva", llm: QuietLLM | None = None
+) -> TestClient:
     pack = tmp_path / "characters" / "eva"
     (pack / "persona").mkdir(parents=True)
     (pack / "character.yaml").write_text(
@@ -286,7 +296,7 @@ def _client(tmp_path: Path, clock: Clock, active: str = "eva") -> TestClient:
         f"character:\n  active: {active}\nproactive:\n  tick_seconds: 0\n", encoding="utf-8"
     )
     settings = Settings.load(data_dir=tmp_path)
-    app = create_app(settings=settings, token=TOKEN, dev=True, llm=QuietLLM())
+    app = create_app(settings=settings, token=TOKEN, dev=True, llm=llm or QuietLLM())
     app.state.proactive._clock = clock  # 時計を差し替える(見回りは tick() を直接呼ぶ)
     client = TestClient(app)
     # 時間帯で結果が変わらないよう、静かな時間帯を無しにする
@@ -318,7 +328,8 @@ def test_service_long_work_speaks_and_records(tmp_path: Path) -> None:
         with c.websocket_connect(f"/v1/stream?token={TOKEN}") as ws:
             event = _tick(c)
             assert event is not None and event["trigger"] == "long_work"
-            assert event["line"] == "2時間もお仕事ですね"  # Pack の lines で上書きできる
+            # LLM の文が口調の検査に落ちたので、決まったセリフ(Pack の lines で上書き)になる
+            assert event["line"] == "2時間もお仕事ですね" and event["source"] == "fixed"
             got = ws.receive_json()
             while got["type"] != "proactive":
                 got = ws.receive_json()
@@ -365,7 +376,7 @@ def test_try_and_settings_api(tmp_path: Path) -> None:
     clock = Clock(local_now())
     with _client(tmp_path, clock) as c:
         r = c.post("/v1/proactive/try", headers=H, json={"trigger": "welcome_back"})
-        assert r.status_code == 200 and "2時間" in r.json()["line"]
+        assert r.status_code == 200 and "2時間" in r.json()["line"]  # 決まったセリフ
         assert c.get("/v1/proactive", headers=H).json()["today_count"] == 0  # 試しは数えない
         assert c.post("/v1/proactive/try", headers=H, json={"trigger": "x"}).status_code == 422
         assert (
@@ -381,3 +392,50 @@ def test_no_character_means_no_talk(tmp_path: Path) -> None:
         c.post("/v1/presence", headers=H, json={"idle_seconds": 0})
         assert _tick(c) is None
         assert c.get("/v1/proactive", headers=H).json()["reason"] == "no_character"
+
+
+# --- 言葉づくり(PR3) ---
+
+
+def test_check_line() -> None:
+    from sentinel_core.proactive.composer import check_line
+
+    assert check_line("「おかえりなさいませ、マスター。」", 80) == "おかえりなさいませ、マスター。"
+    assert check_line("", 80) is None
+    assert check_line("あ" * 81, 80) is None
+    assert check_line("マスター、マスター。", 80) is None
+    assert check_line("**休憩**しましょう", 80) is None
+    assert check_line("- 休憩\n- 水分", 80) is None
+    assert check_line("きっかけ: 朝です", 80) is None  # 合図を繰り返した
+
+
+def test_llm_words_are_used(tmp_path: Path) -> None:
+    clock = Clock(local_now())
+    llm = QuietLLM("おはようございます、マスター。今日も良い日になりますように。")
+    with _client(tmp_path, clock, llm=llm) as c:
+        c.post("/v1/presence", headers=H, json={"idle_seconds": 0})
+        event = _tick(c)
+        assert event is not None and event["trigger"] == "day_start"
+        assert event["source"] == "llm" and event["line"].startswith("おはようございます")
+        assert "朝の挨拶" in llm.cues[-1] and "マスターの発言ではありません" in llm.cues[-1]
+        assert c.app.state.proactive.log.recent("eva", 1)[0]["source"] == "llm"
+        # 合図は会話の履歴に残さない(声かけの言葉だけが残る)
+        hist = c.app.state.store.history(event["session_id"])
+        assert all("括弧" not in m["content"] for m in hist)
+
+
+def test_talking_while_composing_cancels(tmp_path: Path) -> None:
+    clock = Clock(local_now())
+    llm = QuietLLM("おはようございます、マスター。")
+    with _client(tmp_path, clock, llm=llm) as c:
+        svc = c.app.state.proactive
+        c.post("/v1/presence", headers=H, json={"idle_seconds": 0})
+        real = svc._quick_line
+
+        async def slow(cue: str, timeout: float):  # 言葉を作っている間に話しかけられる
+            svc.on_user_turn("ねえ")
+            return await real(cue, timeout)
+
+        svc._quick_line = slow
+        assert _tick(c) is None
+        assert c.get("/v1/proactive", headers=H).json()["reason"] == "interrupted"

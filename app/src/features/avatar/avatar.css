@@ -455,8 +455,9 @@ html.avatar-desktop .avatar-page.avatar-room .avatar-canvas {
   opacity: 1;
 }
 
-/* 承認のお願いの吹き出し(ADR 0123)。ボタンは横に並べ、「この会話の間」は控えめなリンクにする */
-.avatar-bubble--approval {
+/* 承認のお願い(ADR 0123)と声かけ(ADR 0124)の吹き出し。ボタンは横に並べ、「この会話の間」は控えめなリンクにする */
+.avatar-bubble--approval,
+.avatar-bubble--proactive {
   max-width: 300px;
 }
 .avatar-bubble__actions {
