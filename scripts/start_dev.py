@@ -3,8 +3,10 @@
 リポジトリ直下の start-dev.bat から呼ばれる(直接でも動く)。やること:
   1. git pull(--no-pull で飛ばす)
   2. 依存の定義が前回から変わっていれば pip install / npm install
-  3. コアを別ウィンドウで起動(scripts/dev.py と同じ。固定 8765 / dev-token)し、ポートが開くまで待つ
-  4. この窓で npm run tauri dev。アプリを閉じたらコアも止める
+  3. Ollama が止まっていれば ollama serve を裏で起動(--no-ollama で飛ばす)
+     自分で起動した分だけ最後に止める
+  4. コアを別ウィンドウで起動(scripts/dev.py と同じ。固定 8765 / dev-token)し、ポートが開くまで待つ
+  5. この窓で npm run tauri dev。アプリを閉じたらコア(と自分で起動した Ollama)も止める
 
 使い方:
     core\\.venv\\Scripts\\python.exe scripts\\start_dev.py            # 全部
@@ -30,7 +32,8 @@ APP_DIR = ROOT / "app"
 
 CORE_PORT = 8765  # scripts/dev.py(sentinel_core --dev)の固定ポート
 VITE_PORT = 5173
-OLLAMA_PORT = 11434
+OLLAMA_PORT = 11434  # Ollama の既定。OLLAMA_HOST で変えていればそちら(ollama_port)
+OLLAMA_WAIT_SECONDS = 30.0
 CORE_WAIT_SECONDS = 60.0
 
 # 依存の定義ファイルと、前回入れたときの指紋を置く場所。
@@ -70,6 +73,60 @@ def port_open(port: int, host: str = "127.0.0.1") -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(0.3)
         return s.connect_ex((host, port)) == 0
+
+
+def ollama_port(env: dict[str, str] | None = None) -> int:
+    """OLLAMA_HOST(例: 127.0.0.1:11500 / http://0.0.0.0:11434)にポートがあればそれ、無ければ既定。"""
+    host = (env if env is not None else dict(os.environ)).get("OLLAMA_HOST", "").strip()
+    tail = host.rstrip("/").rsplit(":", 1)
+    if len(tail) == 2 and tail[1].isdigit():
+        return int(tail[1])
+    return OLLAMA_PORT
+
+
+def find_ollama() -> str | None:
+    """ollama の実行ファイル。PATH に無ければ Windows の既定のインストール先も見る。"""
+    found = shutil.which("ollama")
+    if found:
+        return found
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        exe = Path(local) / "Programs" / "Ollama" / "ollama.exe"
+        if exe.exists():
+            return str(exe)
+    return None
+
+
+def start_ollama() -> subprocess.Popen[bytes] | None:
+    """Ollama が止まっていれば ollama serve を裏で起動する。もう動いていれば何もしない(None)。"""
+    port = ollama_port()
+    if port_open(port):
+        say(f"Ollama はもう動いています({port})。それを使います")
+        return None
+    exe = find_ollama()
+    if exe is None:
+        say("Ollama が見つかりません。エヴァと話すなら Ollama を入れてください(画面は動きます)")
+        return None
+    # 窓は出さない(ログは要らない。困ったら手で ollama serve して見る)
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    say("Ollama が止まっているので、裏で起動します(ollama serve)")
+    proc: subprocess.Popen[bytes] = subprocess.Popen(
+        [exe, "serve"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=flags,
+    )
+    deadline = time.monotonic() + OLLAMA_WAIT_SECONDS
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            say("Ollama がすぐ止まりました。手で ollama serve を実行してエラーを見てください")
+            return None
+        if port_open(port):
+            say("Ollama の準備ができました")
+            return proc
+        time.sleep(0.5)
+    say(f"{OLLAMA_WAIT_SECONDS:.0f} 秒待っても Ollama が開きません。先に進みます")
+    return proc
 
 
 def npm() -> str:
@@ -138,10 +195,10 @@ def start_core() -> subprocess.Popen[bytes] | None:
     return proc
 
 
-def stop(proc: subprocess.Popen[bytes] | None) -> None:
+def stop(proc: subprocess.Popen[bytes] | None, name: str) -> None:
     if proc is None or proc.poll() is not None:
         return
-    say("コアを止めます")
+    say(f"{name}を止めます")
     proc.terminate()
     try:
         proc.wait(timeout=10)
@@ -153,6 +210,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="SENTINEL をまとめて開発起動する")
     ap.add_argument("--no-pull", action="store_true", help="git pull をしない")
     ap.add_argument("--no-install", action="store_true", help="依存の確認・入れ直しをしない")
+    ap.add_argument("--no-ollama", action="store_true", help="止まっていても Ollama を起動しない")
     ap.add_argument("--browser", action="store_true", help="Tauri でなく npm run dev(ブラウザ)")
     args = ap.parse_args()
 
@@ -160,16 +218,17 @@ def main() -> None:
         git_pull()
     if not args.no_install:
         install_deps()
-    if not port_open(OLLAMA_PORT):
-        say("Ollama が見つかりません(11434)。エヴァと話すなら先に Ollama を起動してください")
     if port_open(VITE_PORT):
         sys.exit(
             f"{VITE_PORT} 番がもう使われています。"
             "別の npm run dev / tauri dev を止めてから実行してください"
         )
 
-    core = start_core()
+    ollama = None if args.no_ollama else start_ollama()
+    core: subprocess.Popen[bytes] | None = None
     try:
+        # コアが起動に失敗して止まっても(sys.exit)、finally で自分が起動した Ollama は止める
+        core = start_core()
         script = "dev" if args.browser else "tauri"
         cmd = [npm(), "run", script] + ([] if args.browser else ["dev"])
         if args.browser:
@@ -179,7 +238,9 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
-        stop(core)
+        stop(core, "コア")
+        # 自分で起動した Ollama だけ止める(もとから動いていたものは触らない)
+        stop(ollama, "Ollama")
 
 
 if __name__ == "__main__":
