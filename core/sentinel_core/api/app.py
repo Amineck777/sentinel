@@ -430,6 +430,9 @@ def _wire_proactive(app: FastAPI, settings: Settings) -> None:
         approvals=app.state.approvals,
         # 言葉づくり(PR3)。触れ合いの一言と同じく、人格と今の気持ちを添えた短い一言を作る
         quick_line=lambda cue, timeout: app.state.chat.quick_line(cue, timeout=timeout),
+        # 記憶と気持ちのきっかけ(PR4)。予定・約束の事実と、今の気持ち
+        plans=app.state.longterm.plan_facts,
+        affect=app.state.affect,
     )
     # マスターが話しかけたら、声かけへの返事か「静かにして」かを記録する
     app.state.chat.attach_user_turn_listener(app.state.proactive.on_user_turn)

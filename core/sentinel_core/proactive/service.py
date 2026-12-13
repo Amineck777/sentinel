@@ -73,6 +73,18 @@ class _Approvals(Protocol):
     def pending(self) -> Any: ...
 
 
+class _Affect(Protocol):
+    def snapshot(self, character_id: str | None, name: str | None = None) -> Any: ...
+
+    def feel(
+        self, character_id: str, kind: str, strength: float, *, reason: str = "", source: str = ...
+    ) -> Any: ...
+
+
+# 声かけが無視されたときに起こす、ごく弱いさみしさ(論点⑦。言葉では責めない)
+IGNORED_LONELINESS = 0.1
+
+
 def snooze_word(content: str, *, replying: bool) -> bool:
     """「静かにして」「あとで」など、しばらく黙ってほしいという言葉か。"""
     text = unicodedata.normalize("NFKC", content).strip()
@@ -95,6 +107,8 @@ class ProactiveService:
         speech: SpeechService | None = None,
         approvals: _Approvals | None = None,
         quick_line: QuickLine | None = None,
+        plans: Callable[[str, str], list[dict[str, Any]]] | None = None,
+        affect: _Affect | None = None,
         clock: Callable[[], datetime] = local_now,
     ) -> None:
         self._store = store
@@ -107,6 +121,8 @@ class ProactiveService:
         self._quick_line = (
             quick_line  # 言葉づくり(ChatService.quick_line)。None なら決まったセリフだけ
         )
+        self._plans = plans  # 記憶にある予定・約束を読む(LongTermStore.plan_facts)。PR4
+        self._affect = affect  # 疑似感情。今の気持ちを読み、無視されたらさみしさを少し起こす。PR4
         self._user_turns = 0  # マスターが話しかけた回数(言葉づくりの間に話しかけられたかを見る)
         self._clock = clock
         self.settings = ProactiveSettings(store)
@@ -204,6 +220,8 @@ class ProactiveService:
         last_user = self._store.last_message_at(cid, role="user")
         presence = self._presence.view(now)
         ctx = triggers.TriggerContext(
+            plans=tuple(self._read_plans(now)),
+            feelings=self._read_feelings(cid),
             now=now,
             presence=presence,
             quiet=quiet,
@@ -241,8 +259,20 @@ class ProactiveService:
     async def tick(self) -> dict[str, Any] | None:
         """見回り1回。話したらその知らせ(proactive イベントの中身)を返す。"""
         now = self._clock()
-        self.log.sweep_ignored(now, self._cfg.ignore_wait_min)
+        ignored = self.log.sweep_ignored(now, self._cfg.ignore_wait_min)
         cid = self._characters.active_id
+        if ignored and cid and self._affect is not None:
+            # 返事がなかった。さみしさをごく弱く起こすだけで、言葉では責めない(論点⑦)
+            try:
+                self._affect.feel(
+                    cid,
+                    "loneliness",
+                    IGNORED_LONELINESS,
+                    reason="声をかけたが、返事がなかった",
+                    source="proactive",
+                )
+            except Exception:
+                log.exception("無視されたときの気持ちを記録できませんでした")
         if cid is None or self._characters.active_pack() is None:
             self._last_reason = "no_character"  # 汎用モードでは話しかけない
             return None
@@ -258,6 +288,29 @@ class ProactiveService:
             self._last_reason = "interrupted"
             return None
         return await self.deliver(verdict.candidate, words)
+
+    def _read_plans(self, now: datetime) -> list[dict[str, Any]]:
+        if self._plans is None:
+            return []
+        try:
+            return self._plans(*triggers.plan_window(now))
+        except Exception:  # 記憶が読めなくても、ほかのきっかけは続ける
+            log.exception("予定の記憶を読めませんでした")
+            return []
+
+    def _read_feelings(self, cid: str) -> dict[str, float]:
+        """今の気持ちの種類 → 強さ(触れ合いの係と同じ読み方)。疑似感情がオフなら空。"""
+        if self._affect is None:
+            return {}
+        try:
+            snap = self._affect.snapshot(cid)
+        except Exception:
+            log.exception("今の気持ちを読めませんでした")
+            return {}
+        out: dict[str, float] = {}
+        for f in (snap or {}).get("feelings", []):
+            out[f["kind"]] = max(out.get(f["kind"], 0.0), float(f["intensity"]))
+        return out
 
     async def _compose(self, cand: triggers.Candidate) -> Composed:
         pack = self._characters.active_pack()

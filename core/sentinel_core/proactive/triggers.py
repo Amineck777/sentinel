@@ -1,7 +1,7 @@
 """きっかけ探し(ADR 0124)。「なぜ今話すのか」の候補を作る。計算だけで DB にも LLM にも触らない。
 
-PR1 では時計と様子だけで決まる4つ(一日のはじめ・終わり、戻ってきた、長く作業している)を作る。
-予定・話の続き・気持ち(PR4)、リマインダー(PR5)は、同じ Candidate の形で足していく。
+時計と様子で決まる4つ(一日のはじめ・終わり、戻ってきた、長く作業している。PR1)と、
+記憶と気持ちで決まる3つ(予定・約束、話の続き、エヴァの気持ち。PR4)を作る。リマインダーは PR5。
 
 どの候補も key を持つ。key は「同じ声かけを二度しない」ための名前で、声かけの記録(log.py)に残る。
 例: day_start:2026-12-13 は、その日のはじめの挨拶を1回だけにする。
@@ -35,6 +35,21 @@ KIND_OF: dict[str, str] = {"day_start": "day", "day_end": "day"}
 RETURN_FRESH_MIN = 10
 # これ以上離れていたら「〇時間ぶりですね」と長さも言う
 LONG_AWAY_MIN = 120
+# 明日の予定を「お忘れなく」と言うのは、この時刻から(朝に明日の話をしても忘れてしまうため)
+PLAN_EVE_HOUR = 18
+# 気持ちのきっかけ: この強さ以上の気持ちがあり、最後に話してからこの時間たっていたら
+FEELING_MIN = 0.4
+FEELING_GAP_HOURS = 3
+# 話しかけたくなる気持ちと、LLM に渡す「なぜ今話すのか」
+FEELING_REASONS: dict[str, str] = {
+    "loneliness": (
+        "しばらくマスターとお話ししていなくて、少しさみしく思っています。"
+        "ただし、さみしさを理由にマスターを責めたり、引き止めたりはしないでください"
+    ),
+    "curiosity": (
+        "マスターと話してみたいことがあって、気になっています。自分の関心を1つ話題にしてよいです"
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -63,6 +78,10 @@ class TriggerContext:
     last_talk_at: datetime | None  # このキャラと最後に話した時刻(どちらの発言でも)
     last_user_at: datetime | None  # マスターが最後に話しかけた時刻
     cfg: ProactiveConfig
+    # 記憶にある予定・約束(期限が昨日〜明日のもの。{id, category, content, expires_at})
+    plans: tuple[dict[str, Any], ...] = ()
+    # 今の気持ち(種類 → 強さ。疑似感情がオフなら空)
+    feelings: dict[str, float] = field(default_factory=dict)
 
 
 def minute_of_day(t: datetime) -> int:
@@ -103,7 +122,17 @@ def present(ctx: TriggerContext) -> bool:
 def find(ctx: TriggerContext) -> list[Candidate]:
     """今あるきっかけを全部挙げる(選ぶのは gate.py)。静かな時間帯かどうかは gate が見る。"""
     found = [c for c in (_day_start(ctx), _day_end(ctx), _welcome_back(ctx), _long_work(ctx)) if c]
+    found += _plans(ctx) + _follow_ups(ctx)
+    feeling = _feeling(ctx)
+    if feeling:
+        found.append(feeling)
     return [c for c in found if c.key not in ctx.used_keys]
+
+
+def plan_window(now: datetime) -> tuple[str, str]:
+    """記憶から読む予定の期限の範囲(昨日〜明日、YYYY-MM-DD)。"""
+    today = now.astimezone().date()
+    return str(today - timedelta(days=1)), str(today + timedelta(days=1))
 
 
 def _date(ctx: TriggerContext) -> str:
@@ -170,4 +199,74 @@ def _long_work(ctx: TriggerContext) -> Candidate | None:
         "proactive_long_work",
         summary=describe_minutes(worked),
         info={"worked_min": round(worked)},
+    )
+
+
+def _plans(ctx: TriggerContext) -> list[Candidate]:
+    """記憶にある今日の予定は朝から、明日の予定は夕方から「お忘れなく」(1件につきそれぞれ1回)。"""
+    if not present(ctx):
+        return []
+    local = ctx.now.astimezone()
+    today, tomorrow = str(local.date()), str(local.date() + timedelta(days=1))
+    out: list[Candidate] = []
+    for p in ctx.plans:
+        day = str(p.get("expires_at") or "")[:10]
+        if day == today:
+            when, stage = "今日", "day"
+        elif day == tomorrow and local.hour >= PLAN_EVE_HOUR:
+            when, stage = "明日", "eve"
+        else:
+            continue
+        out.append(
+            Candidate(
+                "plan",
+                f"plan:{p['id']}:{stage}",
+                "proactive_plan",
+                summary=when,
+                info={
+                    "reason": f"記憶にあるマスターの{when}の予定です: {p['content']}。"
+                    "さりげなく念押ししてください"
+                },
+            )
+        )
+    return out
+
+
+def _follow_ups(ctx: TriggerContext) -> list[Candidate]:
+    """昨日が期限だった予定・約束(面接・発表など)の結果を、今日1回だけ聞く。"""
+    if not present(ctx):
+        return []
+    yesterday = str(ctx.now.astimezone().date() - timedelta(days=1))
+    return [
+        Candidate(
+            "follow_up",
+            f"follow_up:{p['id']}",
+            "proactive_follow_up",
+            info={
+                "reason": f"昨日はマスターの予定の日でした: {p['content']}。その後どうだったか、"
+                "やさしく聞いてください"
+            },
+        )
+        for p in ctx.plans
+        if str(p.get("expires_at") or "")[:10] == yesterday
+    ]
+
+
+def _feeling(ctx: TriggerContext) -> Candidate | None:
+    """さみしさ・好奇心が強く、しばらく話していなければ「少しお話ししても」(1日の回数は量で決まる)。"""
+    if not present(ctx):
+        return None
+    if ctx.last_talk_at is not None and ctx.now - ctx.last_talk_at < timedelta(
+        hours=FEELING_GAP_HOURS
+    ):
+        return None
+    strong = [(v, k) for k, v in ctx.feelings.items() if k in FEELING_REASONS and v >= FEELING_MIN]
+    if not strong:
+        return None
+    _, kind = max(strong)
+    return Candidate(
+        "feeling",
+        f"feeling:{_date(ctx)}:{kind}",
+        "proactive_feeling",
+        info={"reason": FEELING_REASONS[kind], "feeling": kind},
     )

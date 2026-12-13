@@ -815,6 +815,11 @@ headless Chromium(ソフトウェア描画)での目安は、計算 0.6ms・描�
 fixed ばかりなら `GET /v1/proactive` の recent で確かめ、合図の文(`proactive_cue`)か調整値を見直す。
 吹き出しには「返事する」(チャットを開く)と「あとで」(しばらく黙る)が出て、2分で消える(`PROACTIVE_BUBBLE_MS`)。
 
+記憶と気持ちのきっかけ(PR4。`proactive/triggers.py`): 記憶の予定・約束(category plan / promise)の期限が
+今日なら朝から「お忘れなく」、明日なら 18 時(`PLAN_EVE_HOUR`)から、昨日だったものは今日「いかがでしたか」。
+期限の無い予定は拾えない(記憶づくりが日付を付けたものだけ)。気持ちは、さみしさ・好奇心が 0.4(`FEELING_MIN`)以上で、
+最後に話してから 3 時間(`FEELING_GAP_HOURS`)たったとき。声かけが無視されると、さみしさを 0.1(`IGNORED_LONELINESS`)だけ起こす。
+
 量の段階(`proactive/config.py` の `VOLUMES`): 控えめ 120分・1日3回 / ふつう 60分・6回 / 多め 30分・12回 / 切る。
 決まったセリフは `proactive/lines.py`。キャラ Pack の `character.yaml` の `lines:` に同じ鍵(`proactive_day_start` など)で書けば上書きできる。
 

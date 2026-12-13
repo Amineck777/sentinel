@@ -13,8 +13,8 @@ DEFAULT_LINES: dict[str, str] = {
     "proactive_welcome_back": "おかえりなさいませ、マスター。",
     "proactive_welcome_back_long": "おかえりなさいませ。{summary}ぶりですね。",
     "proactive_long_work": "{summary}続けてお仕事ですね。少し目を休めませんか。",
-    "proactive_plan": "マスター、{summary}のこと、お忘れなく。",
-    "proactive_follow_up": "マスター、{summary}は、その後いかがでしたか。",
+    "proactive_plan": "マスター、{summary}のご予定、お忘れなく。",
+    "proactive_follow_up": "マスター、昨日のご予定は、いかがでしたか。",
     "proactive_feeling": "少しだけ、お話ししてもよろしいでしょうか。",
     "proactive_reminder": "マスター、{summary}のお時間です。",
 }

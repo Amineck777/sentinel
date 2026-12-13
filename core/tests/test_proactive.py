@@ -439,3 +439,102 @@ def test_talking_while_composing_cancels(tmp_path: Path) -> None:
         svc._quick_line = slow
         assert _tick(c) is None
         assert c.get("/v1/proactive", headers=H).json()["reason"] == "interrupted"
+
+
+# --- 記憶と気持ちのきっかけ(PR4) ---
+
+PLAN_TODAY = {"id": "f1", "category": "plan", "content": "歯医者に行く", "expires_at": "2026-12-13"}
+PLAN_TOMORROW = {"id": "f2", "category": "plan", "content": "面接", "expires_at": "2026-12-14"}
+PLAN_YESTERDAY = {"id": "f3", "category": "promise", "content": "発表", "expires_at": "2026-12-12"}
+
+
+def test_plan_and_follow_up_triggers() -> None:
+    plans = (PLAN_TODAY, PLAN_TOMORROW, PLAN_YESTERDAY)
+    morning = {c.key: c for c in triggers.find(ctx(at(9), plans=plans))}
+    assert morning["plan:f1:day"].summary == "今日"
+    assert "歯医者" in morning["plan:f1:day"].info["reason"]
+    assert "plan:f2:eve" not in morning  # 明日の予定は夕方から
+    assert "follow_up:f3" in morning
+    evening = {c.key for c in triggers.find(ctx(at(19), plans=plans))}
+    assert "plan:f2:eve" in evening
+    # 一度言ったら(今日の記録にあれば)言わない
+    used = frozenset({"plan:f1:day", "follow_up:f3"})
+    assert not {"plan:f1:day", "follow_up:f3"} & {
+        c.key for c in triggers.find(ctx(at(10), plans=plans, used_keys=used))
+    }
+    assert triggers.plan_window(at(9)) == ("2026-12-12", "2026-12-14")
+
+
+def test_feeling_trigger() -> None:
+    lonely = {"loneliness": 0.6, "joy": 0.9}
+    got = [c for c in triggers.find(ctx(at(15), feelings=lonely)) if c.trigger == "feeling"]
+    assert got and got[0].info["feeling"] == "loneliness"
+    assert "責め" in got[0].info["reason"]  # 責めないようにと LLM に伝える
+    # 最近話したばかり・気持ちが弱いときは言わない
+    assert "feeling" not in names(ctx(at(15), feelings=lonely, last_talk_at=at(14)))
+    assert "feeling" not in names(ctx(at(15), feelings={"loneliness": 0.2}))
+
+
+class FakeAffect:
+    def __init__(self) -> None:
+        self.felt: list[tuple[str, float, str]] = []
+
+    def snapshot(self, character_id, name=None):
+        return {"feelings": [{"kind": "curiosity", "intensity": 0.7}]}
+
+    def feel(self, character_id, kind, strength, *, reason="", source="manual"):
+        self.felt.append((kind, strength, source))
+        return {}
+
+
+def test_service_plans_feelings_and_ignored_loneliness(tmp_path: Path) -> None:
+    clock = Clock(local_now())
+    with _client(tmp_path, clock) as c:
+        svc = c.app.state.proactive
+        today = clock.t.date()
+        svc._plans = lambda a, b: [
+            {"id": "f9", "category": "plan", "content": "歯医者", "expires_at": str(today)}
+        ]
+        affect = FakeAffect()
+        svc._affect = affect
+        c.post("/v1/presence", headers=H, json={"idle_seconds": 0})
+        event = _tick(c)
+        assert event is not None and event["trigger"] == "plan"  # 予定は朝の挨拶より先
+        assert event["line"] == "マスター、今日のご予定、お忘れなく。"
+        # 返事がないまま5分たつと「無視」になり、さみしさをごく弱く起こす
+        clock.t += timedelta(minutes=6)
+        c.post("/v1/presence", headers=H, json={"idle_seconds": 0})
+        _tick(c)
+        assert ("loneliness", 0.1, "proactive") in affect.felt
+        assert svc._read_feelings("eva") == {"curiosity": 0.7}
+
+
+def test_plan_facts_reads_only_plans_in_range(tmp_path: Path) -> None:
+    import sqlite3
+
+    clock = Clock(local_now())
+    with _client(tmp_path, clock) as c:
+        db = c.app.state.store.path
+        with sqlite3.connect(db) as con:
+            for fid, cat, day, status in [
+                ("a", "plan", "2026-12-13", "active"),
+                ("b", "promise", "2026-12-14", "active"),
+                ("c", "plan", "2026-12-20", "active"),
+                ("d", "preference", "2026-12-13", "active"),
+                ("e", "plan", "2026-12-13", "forgotten"),
+            ]:
+                con.execute(
+                    "INSERT INTO facts(id,category,content,expires_at,status,created_at,updated_at)"
+                    " VALUES(?,?,?,?,?,?,?)",
+                    (
+                        fid,
+                        cat,
+                        f"内容{fid}",
+                        day,
+                        status,
+                        "2026-12-01T00:00:00Z",
+                        "2026-12-01T00:00:00Z",
+                    ),
+                )
+        got = c.app.state.longterm.plan_facts("2026-12-12", "2026-12-14")
+        assert [r["id"] for r in got] == ["a", "b"]

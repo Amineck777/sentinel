@@ -28,6 +28,22 @@ class ReadingMixin(StoreBase):
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def plan_facts(self, first_day: str, last_day: str) -> list[dict[str, Any]]:
+        """期限(expires_at = その日)が first_day〜last_day の、マスターの予定・約束。
+
+        エヴァから話しかける機能(ADR 0124)が「お忘れなく」「いかがでしたか」に使う。
+
+        日付は YYYY-MM-DD。忘れた・しまった記憶は入れない。
+        """
+        with self._tx() as c:
+            rows = c.execute(
+                "SELECT id, category, content, expires_at FROM facts WHERE status='active' "
+                "AND subject='master' AND category IN ('plan','promise') AND archived_at IS NULL "
+                "AND substr(expires_at,1,10) BETWEEN ? AND ? ORDER BY expires_at, importance DESC",
+                (first_day, last_day),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     def known_entity_names(self, limit: int = 40) -> list[str]:
         """記憶づくりに見せる「すでに知っているもの」の名前(よく出る順)。忘れたものは見せない。"""
         kinds = ",".join(f"'{k}'" for k in graph.ENTITY_KINDS)
