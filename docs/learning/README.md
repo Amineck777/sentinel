@@ -57,6 +57,7 @@
 | 47 | [人格の更新「内面は自立」を評価セットで確かめる](47-persona-independent-update.md) | 変更前に test の基準を取る、数の指示より位置の指示(「マスター」は最初の文だけ)、意見が出ない原因は層をまたぐ(人格の文 + 内面メモの stage_words)、1文の追加が別の軸を壊す(Gemma を作り手と取り違え)、引用を指示に入れない、dev 88→99%・test 91→100%、前の版は .bak | 42 |
 | 48 | [エヴァの道具と承認ゲート](48-tool-calling-and-approval.md) | 振り分け役(JSON)で道具を選ぶ、承認の要否はコードが決める(床・taint)、許可は引数のハッシュに結ぶ、「はい」は書き込みだけ・消すはボタン、結果の枠と注入対策 |
 | 49 | [ベースモデルを公平に比べる](49-comparing-base-models.md) | 土台だけ替えた別名(FROM だけ・TEMPLATE を外す・LoRA は止める)、Pack の写しの llm.model だけ書き換える(--set が効かない理由)、モデルごとに全部外して測る・温は3通の中央値、size と size_vram の差が RAM 側、MoE が帯域で遅くなる見込み(実機は未測定) | 41, 42 |
+| 50 | [エヴァから話しかける](50-proactive-talk.md) | いつ話すかはコード(きっかけ → 黙る決まり)・言葉だけ LLM(15秒で決まったセリフへ)、dedupe key で二度言わない、無視で間隔を2倍(最大4倍)・2回続けたらその日は黙る、様子は3つだけ(窓の名前は読まない)、リマインダーは DB・日付計算はコード | 48, 27 |
 
 ## ノートの書き方(自分用ルール)
 
@@ -177,3 +178,10 @@ Claude Code では `/learn-note` で下書きを作れます(`.claude/skills/lea
 | size_vram | `ollama ps` の GPU に載った量。`size` との差が RAM 側。`bench_chat.py` の `placement` |
 | BAR_* | 採用の目安の定数(仮の線)。`scripts/bench_chat.py`。MAINTENANCE.md の表と揃えて直す |
 | ベースモデル(土台) | Modelfile の FROM が指す元のモデル。LoRA は土台ごとに作り直し。ノート 49 |
+| きっかけ(trigger) | エヴァが話しかける理由。day_start・welcome_back・reminder など。`proactive/triggers.py`。ノート 50 |
+| 黙る決まり(gate) | きっかけがあっても黙る条件の並び(静かな時間帯・全画面・会話の直後・間隔・1日の上限など)。理由を返す。`proactive/gate.py` |
+| 指数バックオフ | 失敗・無視が続くたびに間隔を 2倍ずつ延ばし、上限で止めること。声かけでは最大 4倍(`backoff_max`) |
+| dedupe key | 「同じことを二度しない」ための名前(例 `day_start:2026-12-13`)。`proactive_logs.key` に残し、今日の分にあれば候補から外す |
+| presence(様子) | マスターが PC の前にいそうかの情報。操作の有無・全画面・アバター窓が見えているかの3つだけ。`proactive/presence.py` |
+| GetLastInputInfo | Windows の API。最後にキーボード・マウスを触った時刻が分かる。`presence.rs` |
+| スヌーズ(snooze) | 「あとで」「静かにして」で、しばらく声かけを止めること。kv に期限を保存 |
