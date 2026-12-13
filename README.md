@@ -64,6 +64,26 @@ cd core; py -3.13 -m venv .venv; .\.venv\Scripts\Activate.ps1; pip install -e ".
 cd app; npm install; cd ..
 ```
 
+**いつもの起動(ワンクリック):** リポジトリ直下の **`start-dev.bat` をダブルクリック**する。次をまとめてやる。
+
+1. `git pull`(早送りできるときだけ。手元にコミットや衝突があれば止まって知らせる)
+2. `core/pyproject.toml`・`app/package.json`・`app/package-lock.json` が前回から変わっていれば `pip install` / `npm install`
+3. コアを別ウィンドウで起動(下の「ターミナル1」と同じ)し、準備ができるまで待つ
+4. デスクトップアプリ(`npm run tauri dev`)を起動。**アプリを閉じるとコアも止まる**
+
+PowerShell から引数つきでも使える(1行ずつ):
+```powershell
+.\start-dev.bat --no-pull
+```
+```powershell
+.\start-dev.bat --browser
+```
+`--no-pull` は手元の変更のまま試すとき、`--browser` はデスクトップアプリの代わりにブラウザ版(http://localhost:5173)、
+`--no-install` は依存の確認を飛ばす。Ollama が動いていなければ警告だけ出す(先に Ollama を起動しておく)。
+中身は `scripts/start_dev.py`。うまく動かないときは、下の手動の手順で切り分ける。
+
+**手動で起動する(切り分け用)**
+
 **チャット(ブラウザ):** ターミナルを2つ使う。
 ```powershell
 # ターミナル1: コア(127.0.0.1:8765)
@@ -150,6 +170,6 @@ app/                      Tauri 2 + React UI
   src/features/settings/  設定画面(右上の歯車)
   src-tauri/              トレイ / ホットキー / 窓の管理 / sidecar 管理 / シェル設定
 character_pack_template/  Pack の雛形(characters/ へコピーして使う)
-scripts/                  dev 起動・sidecar ビルド・Pack の導入・VOICEVOX CORE の導入・感情のシミュレーター・設計の健康診断
+scripts/                  dev 起動(start_dev.py はワンクリック起動)・sidecar ビルド・Pack の導入・VOICEVOX CORE の導入・感情のシミュレーター・設計の健康診断
 docs/                     実装方針・仕様書(spec/)・ADR(adr/)・学習ノート(learning/)・健康診断(health/)
 ```
