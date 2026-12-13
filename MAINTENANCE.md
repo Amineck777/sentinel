@@ -805,6 +805,10 @@ headless Chromium(ソフトウェア描画)での目安は、計算 0.6ms・描�
 | `max_chars` | 80 | 声かけ1回の長さの上限(文字) | |
 | `presence_stale_min` | 3 | シェルからの様子がこれだけ届かなければ「分からない」 | |
 
+マスターの様子は、チャット窓が 30 秒ごとにシェルの `get_presence`(`app/src-tauri/src/presence.rs`)を呼び、コアの
+`POST /v1/presence` へ送る(PR2)。送るのは「最後の操作からの秒数・前の窓が全画面か・アバター窓が見えているか」だけ。
+全画面の判定は「前の窓がそのモニターをまるごと覆っている」こと。ボーダーレスの窓のゲームも全画面に入る。
+
 量の段階(`proactive/config.py` の `VOLUMES`): 控えめ 120分・1日3回 / ふつう 60分・6回 / 多め 30分・12回 / 切る。
 決まったセリフは `proactive/lines.py`。キャラ Pack の `character.yaml` の `lines:` に同じ鍵(`proactive_day_start` など)で書けば上書きできる。
 

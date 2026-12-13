@@ -9,6 +9,7 @@ mod layout;
 mod links;
 mod motions;
 mod outfit;
+mod presence;
 mod room;
 mod settings;
 mod sidecar;
@@ -167,6 +168,7 @@ fn main() {
             open_memory,
             avatar_menu,
             links::open_external,
+            presence::get_presence,
         ])
         .setup(|app| {
             // --- sidecar起動(リリースビルドのみ。devは make core-dev に接続) ---
