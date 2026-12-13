@@ -1,7 +1,7 @@
 """きっかけ探し(ADR 0124)。「なぜ今話すのか」の候補を作る。計算だけで DB にも LLM にも触らない。
 
 時計と様子で決まる4つ(一日のはじめ・終わり、戻ってきた、長く作業している。PR1)と、
-記憶と気持ちで決まる3つ(予定・約束、話の続き、エヴァの気持ち。PR4)を作る。リマインダーは PR5。
+記憶と気持ちで決まる3つ(予定・約束、話の続き、エヴァの気持ち。PR4)と、リマインダー(PR5)を作る。
 
 どの候補も key を持つ。key は「同じ声かけを二度しない」ための名前で、声かけの記録(log.py)に残る。
 例: day_start:2026-12-13 は、その日のはじめの挨拶を1回だけにする。
@@ -33,6 +33,8 @@ PRIORITY: dict[str, int] = {
 KIND_OF: dict[str, str] = {"day_start": "day", "day_end": "day"}
 # 戻ってきた知らせを「今のこと」として扱う分数(これより古い戻りでは「おかえり」と言わない)
 RETURN_FRESH_MIN = 10
+# リマインダーの時刻からこれだけ過ぎていたら「お時間を過ぎておりました」(コアを閉じていたとき)
+REMINDER_LATE_MIN = 10
 # これ以上離れていたら「〇時間ぶりですね」と長さも言う
 LONG_AWAY_MIN = 120
 # 明日の予定を「お忘れなく」と言うのは、この時刻から(朝に明日の話をしても忘れてしまうため)
@@ -82,6 +84,8 @@ class TriggerContext:
     plans: tuple[dict[str, Any], ...] = ()
     # 今の気持ち(種類 → 強さ。疑似感情がオフなら空)
     feelings: dict[str, float] = field(default_factory=dict)
+    # 時刻を過ぎたリマインダー({id, due_at(datetime), label})
+    reminders: tuple[dict[str, Any], ...] = ()
 
 
 def minute_of_day(t: datetime) -> int:
@@ -122,7 +126,7 @@ def present(ctx: TriggerContext) -> bool:
 def find(ctx: TriggerContext) -> list[Candidate]:
     """今あるきっかけを全部挙げる(選ぶのは gate.py)。静かな時間帯かどうかは gate が見る。"""
     found = [c for c in (_day_start(ctx), _day_end(ctx), _welcome_back(ctx), _long_work(ctx)) if c]
-    found += _plans(ctx) + _follow_ups(ctx)
+    found += _reminders(ctx) + _plans(ctx) + _follow_ups(ctx)
     feeling = _feeling(ctx)
     if feeling:
         found.append(feeling)
@@ -270,3 +274,36 @@ def _feeling(ctx: TriggerContext) -> Candidate | None:
         "proactive_feeling",
         info={"reason": FEELING_REASONS[kind], "feeling": kind},
     )
+
+
+def _reminders(ctx: TriggerContext) -> list[Candidate]:
+    """時刻を過ぎたリマインダー。
+
+    PC の前にいなくても、静かな時間帯でも知らせる(マスターに頼まれたことなので)。
+    """
+    out: list[Candidate] = []
+    for r in ctx.reminders:
+        late = (ctx.now - r["due_at"]).total_seconds() / 60 >= REMINDER_LATE_MIN
+        label = str(r.get("label") or "")
+        out.append(
+            Candidate(
+                "reminder",
+                f"reminder:{r['id']}",
+                "proactive_reminder_late" if late else "proactive_reminder",
+                summary=label or "お約束",
+                info={
+                    "reminder_id": r["id"],
+                    "reason": (
+                        f"マスターに頼まれていた{f'「{label}」の' if label else ''}お知らせの時刻"
+                        f"({r['due_at'].astimezone():%H:%M})"
+                        + (
+                            "を、コアが止まっていたため過ぎてしまいました。お詫びしつつ"
+                            if late
+                            else "です。"
+                        )
+                        + "はっきり知らせてください"
+                    ),
+                },
+            )
+        )
+    return out

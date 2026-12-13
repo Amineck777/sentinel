@@ -568,6 +568,22 @@ CREATE TABLE IF NOT EXISTS proactive_logs (
 CREATE INDEX IF NOT EXISTS idx_proactive_logs_char ON proactive_logs(character_id, created_at)
 """
 
+# 版24: リマインダー(ADR 0124 PR5。「明日7時に起こして」)。タイマーと違い、コアを閉じても残る
+# - status: pending(待っている)/ done(知らせた)/ cancelled(取り消した)
+_V24 = """
+CREATE TABLE IF NOT EXISTS reminders (
+  id TEXT PRIMARY KEY,
+  character_id TEXT,
+  due_at TEXT NOT NULL,
+  label TEXT NOT NULL DEFAULT '',
+  session_id TEXT,
+  created_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders(status, due_at)
+"""
+
 MIGRATIONS: list[str] = [
     _V1,
     _V2,
@@ -592,6 +608,7 @@ MIGRATIONS: list[str] = [
     _V21,
     _V22,
     _V23,
+    _V24,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 

@@ -13,6 +13,8 @@ tauri-plugin-global-shortcut = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-dialog = "2"
+# アバター窓を隠しているときのリマインダー・予定の知らせ(ADR 0124 PR5)
+tauri-plugin-notification = "2"
 
 # マスターの様子(最後の操作からの秒数・前の窓が全画面か。src/presence.rs)を Windows から読む
 [target.'cfg(windows)'.dependencies]

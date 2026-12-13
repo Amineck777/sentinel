@@ -785,8 +785,8 @@ headless Chromium(ソフトウェア描画)での目安は、計算 0.6ms・描�
 設計: Claude Doc「エヴァから話しかける機能 設計書 v0.1」。いつ話すかはコードの決まりで決め、LLM は言葉を作るときだけ使う。
 2026-12-13 に悠斗が決定: 論点はすべて推奨案、**静かな時間帯は 0:00〜8:00**。
 
-毎日触る値(量・静かな時間帯・全画面で黙る・きっかけごとのオンオフ・「あとで」の長さ)は歯車 → 声かけ(PR5 で画面を付ける。
-それまでは `PATCH /v1/proactive/settings`)。なぜ今黙っているかは `GET /v1/proactive` の `reason` で見る
+毎日触る値(量・静かな時間帯・全画面で黙る・きっかけごとのオンオフ・「あとで」の長さ)は歯車 → 声かけ。
+同じ画面に、待っているリマインダーの一覧(消せる)と「声かけを試す」がある。なぜ今黙っているかは `GET /v1/proactive` の `reason` で見る
 (off / quiet_hours / after_chat / snoozed / fullscreen / away / hidden / interval / daily_max / muted / busy / no_trigger)。
 
 ### 調整値(config.yaml の `proactive:`。正は `core/sentinel_core/settings.py`)
@@ -819,6 +819,12 @@ fixed ばかりなら `GET /v1/proactive` の recent で確かめ、合図の文
 今日なら朝から「お忘れなく」、明日なら 18 時(`PLAN_EVE_HOUR`)から、昨日だったものは今日「いかがでしたか」。
 期限の無い予定は拾えない(記憶づくりが日付を付けたものだけ)。気持ちは、さみしさ・好奇心が 0.4(`FEELING_MIN`)以上で、
 最後に話してから 3 時間(`FEELING_GAP_HOURS`)たったとき。声かけが無視されると、さみしさを 0.1(`IGNORED_LONELINESS`)だけ起こす。
+
+リマインダー(PR5。`proactive/reminders.py`、DB 版24 `reminders`): 振り分け役が「明日7時に起こして」「15時に教えて」から
+道具 `system.set_reminder` を選ぶ。日は 今日 / 明日 / 明後日 だけ受け取り、省けば「過ぎていれば明日」。コアを閉じていても残り、
+閉じていた間に過ぎたものは次の起動で「お時間を過ぎておりました」と知らせる(10分以上遅れたとき。`REMINDER_LATE_MIN`)。
+リマインダーは静かな時間帯・会話の直後・全画面でも鳴る。アバター窓を隠しているときは、リマインダーと予定だけ Windows の通知でも出す
+(`tauri-plugin-notification`。初回は Windows が通知の許可を聞くことがある)。
 
 量の段階(`proactive/config.py` の `VOLUMES`): 控えめ 120分・1日3回 / ふつう 60分・6回 / 多め 30分・12回 / 切る。
 決まったセリフは `proactive/lines.py`。キャラ Pack の `character.yaml` の `lines:` に同じ鍵(`proactive_day_start` など)で書けば上書きできる。

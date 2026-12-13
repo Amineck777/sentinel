@@ -10,6 +10,8 @@ import {
 import { answerBody, type ApprovalAnswer, type ApprovalView } from "../approval/approval";
 import type { VoicePlayer } from "../voice/voicePlayer";
 import { Msg, Searching } from "./types";
+import { notifyOs } from "../proactive/proactive";
+import { isTauri } from "../settings/shellSettings";
 
 /**
  * 返事の時間を画面側でも測る(開発版だけ。「返事が遅い」の原因の計測)。
@@ -146,6 +148,7 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
         setMsgs((prev) => [...prev, { role: "assistant", text: e.line }]);
         director.touchReply(null, e.face, e.spoke);
         director.proactive({ logId: e.log_id, say: e.line });
+        if (e.notify && isTauri()) void notifyOs(e.character_name, e.line).catch(() => {});
       } else if (e.type === "notice") {
         setSearching(null);
         // 生成の失敗(LLM に繋がらない等)では message_done が来ないので、考え中を解く

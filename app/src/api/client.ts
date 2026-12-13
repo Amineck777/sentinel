@@ -94,6 +94,9 @@ export type StreamEvent =
       spoke: boolean;
       session_id: string;
       message_id: string;
+      // アバター窓を隠しているときのリマインダー・予定。Windows の通知でも出す
+      notify: boolean;
+      character_name: string;
     };
 
 const isTauri = () => "__TAURI_INTERNALS__" in window;

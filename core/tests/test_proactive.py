@@ -538,3 +538,74 @@ def test_plan_facts_reads_only_plans_in_range(tmp_path: Path) -> None:
                 )
         got = c.app.state.longterm.plan_facts("2026-12-12", "2026-12-14")
         assert [r["id"] for r in got] == ["a", "b"]
+
+
+# --- リマインダー(PR5) ---
+
+
+def test_due_time() -> None:
+    from sentinel_core.proactive.reminders import due_time
+
+    now = at(22, 0)
+    assert due_time("7:00", None, now) == at(7, 0, day=14)  # 過ぎていれば明日
+    assert due_time("23時30分", None, now) == at(23, 30)
+    assert due_time("7:30", "明後日", now) == at(7, 30, day=15)
+    for bad, day in (("25:00", None), ("あさ", None), ("21:00", "今日"), ("7:00", "来週")):
+        with pytest.raises(ValueError):
+            due_time(bad, day, now)
+
+
+def test_reminder_tool_and_firing(tmp_path: Path) -> None:
+    from sentinel_core.agent.tool_step import _ACTION_WORDS
+    from sentinel_core.tools.base import ToolContext
+
+    assert _ACTION_WORDS.search("15時に教えて") and _ACTION_WORDS.search("明日7時に起こして")
+    clock = Clock(local_now())
+    with _client(tmp_path, clock) as c:
+        svc = c.app.state.proactive
+        tool = c.app.state.tools.get("system.set_reminder")
+        tool._clock = clock
+        due = clock.t + timedelta(minutes=30)
+        r = c.portal.call(tool.run, {"time": f"{due:%H:%M}", "label": "会議"}, ToolContext())
+        assert r.ok and "会議" in r.data["text"]
+        listed = c.get("/v1/proactive/reminders", headers=H).json()["reminders"]
+        assert [x["label"] for x in listed] == ["会議"]
+        # 会話の直後でも、静かな時間帯でも、時刻が来たら鳴る
+        svc.settings.update({"quiet_start": "00:00", "quiet_end": "23:59"})
+        clock.t = due + timedelta(minutes=1)
+        sid = c.app.state.chat.current_session()
+        c.app.state.store.add_message(sid, "user", "いま話した", character_id="eva")
+        event = _tick(c)
+        assert event is not None and event["trigger"] == "reminder"
+        assert event["line"] == "マスター、会議のお時間です。"
+        assert c.get("/v1/proactive/reminders", headers=H).json()["reminders"] == []
+        assert _tick(c) is None  # 二度は鳴らない
+
+
+def test_late_reminder_and_cancel(tmp_path: Path) -> None:
+    clock = Clock(local_now())
+    with _client(tmp_path, clock) as c:
+        svc = c.app.state.proactive
+        svc.reminders.add("eva", clock.t - timedelta(hours=1), "")  # コアを閉じていた間に過ぎた
+        keep = svc.reminders.add("eva", clock.t + timedelta(hours=3), "散歩")
+        event = _tick(c)
+        assert event is not None and event["line"].startswith("マスター、お約束のお時間を過ぎて")
+        assert c.delete(f"/v1/proactive/reminders/{keep['id']}", headers=H).status_code == 200
+        assert c.delete(f"/v1/proactive/reminders/{keep['id']}", headers=H).status_code == 404
+        assert svc.reminders.pending("eva") == []
+
+
+def test_hidden_avatar_notifies_only_reminders_and_plans(tmp_path: Path) -> None:
+    clock = Clock(local_now())
+    with _client(tmp_path, clock) as c:
+        svc = c.app.state.proactive
+        c.post("/v1/presence", headers=H, json={"idle_seconds": 0, "avatar_visible": False})
+        svc.reminders.add("eva", clock.t - timedelta(minutes=1), "お茶")
+        event = _tick(c)
+        assert event is not None and event["trigger"] == "reminder" and event["notify"] is True
+        # 隠しているとき、長く作業していても休憩の声かけは出さない
+        for _ in range(50):
+            clock.t += timedelta(minutes=2)
+            c.post("/v1/presence", headers=H, json={"idle_seconds": 1, "avatar_visible": False})
+        assert _tick(c) is None
+        assert c.get("/v1/proactive", headers=H).json()["reason"] == "hidden"

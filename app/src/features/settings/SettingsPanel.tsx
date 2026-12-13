@@ -6,6 +6,7 @@ import "./settings.css";
 import type { Health } from "../chat/types";
 import { SearchSection } from "../search/SearchSection";
 import { ToolsSection } from "../tools/ToolsSection";
+import { ProactiveSection } from "../proactive/ProactiveSection";
 import { VoiceSection } from "../voice/VoiceSection";
 import type { Voice } from "../voice/useVoice";
 import { AffectResetSection } from "./AffectResetSection";
@@ -269,6 +270,8 @@ export function SettingsPanel(props: {
         <SearchSection />
 
         <ToolsSection />
+
+        <ProactiveSection />
 
         <AffectResetSection characterName={characterName} />
 

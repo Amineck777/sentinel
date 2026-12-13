@@ -29,6 +29,7 @@ from sentinel_core.proactive.config import ProactiveConfig, ProactiveSettings
 from sentinel_core.proactive.lines import proactive_line
 from sentinel_core.proactive.log import ProactiveLog
 from sentinel_core.proactive.presence import PresenceReport, PresenceTracker
+from sentinel_core.proactive.reminders import ReminderStore
 from sentinel_core.tts.service import SpeechService
 
 log = logging.getLogger("sentinel.proactive")
@@ -127,6 +128,7 @@ class ProactiveService:
         self._clock = clock
         self.settings = ProactiveSettings(store)
         self.log = ProactiveLog(store.path)
+        self.reminders = ReminderStore(store.path)  # リマインダー(PR5)
         self._presence = PresenceTracker(cfg.away_min, cfg.presence_stale_min)
         self._task: asyncio.Task[None] | None = None
         self._last_reason = "starting"  # 最後の見回りで黙った理由(画面の様子に出す)
@@ -221,6 +223,9 @@ class ProactiveService:
         presence = self._presence.view(now)
         ctx = triggers.TriggerContext(
             plans=tuple(self._read_plans(now)),
+            reminders=tuple(
+                r | {"due_at": from_iso(r["due_at"])} for r in self.reminders.due(cid, now)
+            ),
             feelings=self._read_feelings(cid),
             now=now,
             presence=presence,
@@ -352,6 +357,9 @@ class ProactiveService:
                 utter.say(line, words.face)
                 utter.finish()
                 spoke = True
+        rid = cand.info.get("reminder_id")
+        if record and rid:
+            self.reminders.finish(str(rid), "done", now)  # 知らせたリマインダーは二度鳴らさない
         log_id = (
             self.log.add(
                 cid, cand, line, source=words.source, now=now, session_id=sid, message_id=mid
@@ -369,10 +377,17 @@ class ProactiveService:
             "spoke": spoke,
             "session_id": sid,
             "message_id": mid,
+            # アバター窓を隠しているときは、リマインダーと予定だけ Windows の通知でも出す(論点⑤)
+            "notify": cand.trigger in gate.WHEN_HIDDEN and self._hidden(),
+            "character_name": pack.display_name,  # 通知の題名
         }
         await self._hub.publish(event)
         log.info("声かけ: %s(%s)「%s」", cand.trigger, words.source, line)
         return event
+
+    def _hidden(self) -> bool:
+        p = self._presence.view(self._clock())
+        return p.known and not p.avatar_visible
 
     async def try_now(self, trigger: str) -> dict[str, Any] | None:
         """歯車の「声かけを試す」。決まりを通さず、そのきっかけのセリフを今すぐ1回言う。"""
@@ -385,6 +400,13 @@ class ProactiveService:
                 "proactive_welcome_back_long",
                 summary="2時間",
                 info={"away_min": 120},
+            ),
+            "reminder": triggers.Candidate(
+                "reminder",
+                "try",
+                "proactive_reminder",
+                summary="会議",
+                info={"reason": "会議の時刻です"},
             ),
             "long_work": triggers.Candidate(
                 "long_work",

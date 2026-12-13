@@ -49,6 +49,7 @@ from sentinel_core.memory.organizer import Organizer
 from sentinel_core.memory.recall import Recaller
 from sentinel_core.memory.scheduler import MemoryScheduler
 from sentinel_core.proactive.config import ProactiveConfig
+from sentinel_core.proactive.reminders import SetReminderTool
 from sentinel_core.proactive.service import ProactiveService
 from sentinel_core.settings import Settings
 from sentinel_core.tools.approval import ApprovalGate, ApprovalPolicy, PendingApproval
@@ -433,6 +434,11 @@ def _wire_proactive(app: FastAPI, settings: Settings) -> None:
         # 記憶と気持ちのきっかけ(PR4)。予定・約束の事実と、今の気持ち
         plans=app.state.longterm.plan_facts,
         affect=app.state.affect,
+    )
+    # リマインダーの道具(PR5)。振り分け役が「明日7時に起こして」から選ぶ
+    registry: CharacterRegistry = app.state.characters
+    app.state.tools.register(
+        SetReminderTool(app.state.proactive.reminders, lambda: registry.active_id)
     )
     # マスターが話しかけたら、声かけへの返事か「静かにして」かを記録する
     app.state.chat.attach_user_turn_listener(app.state.proactive.on_user_turn)

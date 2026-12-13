@@ -17,6 +17,10 @@ DEFAULT_LINES: dict[str, str] = {
     "proactive_follow_up": "マスター、昨日のご予定は、いかがでしたか。",
     "proactive_feeling": "少しだけ、お話ししてもよろしいでしょうか。",
     "proactive_reminder": "マスター、{summary}のお時間です。",
+    # コアを閉じていた間に時刻が過ぎたリマインダー(次に起動したときに知らせる)
+    "proactive_reminder_late": (
+        "マスター、{summary}のお時間を過ぎておりました。お知らせが遅れて申し訳ございません。"
+    ),
 }
 
 

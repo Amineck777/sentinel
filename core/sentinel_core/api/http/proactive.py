@@ -7,6 +7,8 @@
                                  log_id があればその声かけに付ける
 - POST  /v1/proactive/resume     「あとで」を取り消す
 - POST  /v1/proactive/try        「声かけを試す」(決まりを通さず、今すぐ1回言う。記録しない)
+- GET   /v1/proactive/reminders        待っているリマインダー(PR5。歯車の一覧)
+- DELETE /v1/proactive/reminders/{id}  リマインダーを取り消す
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ from pydantic import BaseModel, Field
 
 from sentinel_core.emotion.engine.base import to_iso
 from sentinel_core.proactive.presence import PresenceReport
-from sentinel_core.proactive.service import ProactiveService
+from sentinel_core.proactive.service import ProactiveService, local_now
 
 router = APIRouter()
 
@@ -90,3 +92,16 @@ async def post_try(request: Request, body: TryIn) -> dict[str, Any]:
     if event is None:
         raise HTTPException(status_code=409, detail="キャラを選んでいないので話しかけられません")
     return event
+
+
+@router.get("/proactive/reminders")
+async def get_reminders(request: Request) -> dict[str, Any]:
+    service = _service(request)
+    return {"reminders": service.reminders.pending(request.app.state.characters.active_id)}
+
+
+@router.delete("/proactive/reminders/{reminder_id}")
+async def delete_reminder(request: Request, reminder_id: str) -> dict[str, bool]:
+    if not _service(request).reminders.finish(reminder_id, "cancelled", local_now()):
+        raise HTTPException(status_code=404, detail="そのリマインダーはもうありません")
+    return {"ok": True}
