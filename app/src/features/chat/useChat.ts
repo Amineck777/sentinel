@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, CoreInfo, openStream, StreamEvent } from "../../api/client";
 import type { AvatarDirector } from "../avatar/avatarDirector";
-import { onApprovalAnswer, onTouch, type CoreEmotion } from "../avatar/cueChannel";
+import {
+  onApprovalAnswer,
+  onProactiveAnswer,
+  onTouch,
+  type CoreEmotion,
+} from "../avatar/cueChannel";
 import { answerBody, type ApprovalAnswer, type ApprovalView } from "../approval/approval";
 import type { VoicePlayer } from "../voice/voicePlayer";
 import { Msg, Searching } from "./types";
+import { notifyOs } from "../proactive/proactive";
+import { isTauri } from "../settings/shellSettings";
 
 /**
  * 返事の時間を画面側でも測る(開発版だけ。「返事が遅い」の原因の計測)。
@@ -135,6 +142,13 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
         // タイマーの知らせ。エヴァの発言としてチャットに残し、声で読まないときは吹き出しにも出す
         setMsgs((prev) => [...prev, { role: "assistant", text: e.line }]);
         director.touchReply(e.line, null, e.spoke);
+      } else if (e.type === "proactive") {
+        // エヴァから話しかけた(ADR 0124)。コアが会話に保存済みなので、チャットに足し、
+        // アバターには表情と「返事する」「あとで」つきの吹き出しを出す
+        setMsgs((prev) => [...prev, { role: "assistant", text: e.line }]);
+        director.touchReply(null, e.face, e.spoke);
+        director.proactive({ logId: e.log_id, say: e.line });
+        if (e.notify && isTauri()) void notifyOs(e.character_name, e.line).catch(() => {});
       } else if (e.type === "notice") {
         setSearching(null);
         // 生成の失敗(LLM に繋がらない等)では message_done が来ないので、考え中を解く
@@ -180,6 +194,27 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
   );
   // アバター窓の吹き出しのボタンから
   useEffect(() => onApprovalAnswer((r) => void answerApproval(r)), [answerApproval]);
+
+  // 声かけの吹き出しのボタン(ADR 0124)。「あとで」はコアに伝えて、しばらく話しかけないようにする。
+  // 「返事する」はアバター窓がチャットを開くので、ここでは吹き出しを消すだけ
+  useEffect(() => {
+    if (!core) return;
+    return onProactiveAnswer((a) => {
+      director.proactive(null);
+      if (a.action !== "later") return;
+      void api(core, "/proactive/snooze", {
+        method: "POST",
+        body: JSON.stringify({ log_id: a.logId }),
+      })
+        .then(() =>
+          setMsgs((prev) => [
+            ...prev,
+            { role: "system", text: "しばらく話しかけないようにします。" },
+          ]),
+        )
+        .catch(() => {});
+    });
+  }, [core, director]);
 
   // アバターに触れられた(アバター窓から)。コアにセリフと表情をもらい、アバターへ返す(ADR 0120)。
   // 表情と小さな動きはアバター窓がもう出しているので、失敗しても黙って何もしない

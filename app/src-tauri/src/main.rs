@@ -9,6 +9,7 @@ mod layout;
 mod links;
 mod motions;
 mod outfit;
+mod presence;
 mod room;
 mod settings;
 mod sidecar;
@@ -146,6 +147,8 @@ fn main() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
+        // リマインダー・予定を Windows の通知で出す(アバター窓を隠しているとき。ADR 0124)
+        .plugin(tauri_plugin_notification::init())
         .manage(sidecar::CoreState::default())
         .manage(settings::SettingsState::default())
         .manage(HotkeyState::default())
@@ -167,6 +170,7 @@ fn main() {
             open_memory,
             avatar_menu,
             links::open_external,
+            presence::get_presence,
         ])
         .setup(|app| {
             // --- sidecar起動(リリースビルドのみ。devは make core-dev に接続) ---

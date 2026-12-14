@@ -1,5 +1,5 @@
 // 頭の上の吹き出し。話している文・考え中の「…」・困ったときの説明・居眠りの「z」を出す。
-import type { AvatarApproval, ApprovalReply } from "./cueChannel";
+import type { AvatarApproval, ApprovalReply, AvatarProactive, ProactiveReply } from "./cueChannel";
 import type { BubbleView } from "./useAvatarBehavior";
 import { HIT_CLASS } from "./useClickThrough";
 
@@ -95,6 +95,40 @@ export function ApprovalBubble({
           この会話の間は聞かなくていい
         </button>
       )}
+    </div>
+  );
+}
+
+/**
+ * エヴァからの声かけの吹き出し(ADR 0124)。「返事する」でチャットを開き、
+ * 「あとで」でしばらく(歯車の「あとで」の長さ。既定2時間)話しかけないようにする
+ */
+export function ProactiveBubble({
+  proactive,
+  onAnswer,
+}: {
+  proactive: AvatarProactive;
+  onAnswer: (answer: ProactiveReply) => void;
+}) {
+  const answer = (action: ProactiveReply["action"]) => onAnswer({ logId: proactive.logId, action });
+  return (
+    <div
+      className={`avatar-bubble avatar-bubble--proactive ${HIT_CLASS}`}
+      role="status"
+      aria-label="エヴァからの声かけ"
+    >
+      <p className="avatar-bubble__text">{proactive.say}</p>
+      <div className="avatar-bubble__actions">
+        <button className="avatar-bubble__btn" onClick={() => answer("reply")}>
+          返事する
+        </button>
+        <button
+          className="avatar-bubble__btn avatar-bubble__btn--quiet"
+          onClick={() => answer("later")}
+        >
+          あとで
+        </button>
+      </div>
     </div>
   );
 }

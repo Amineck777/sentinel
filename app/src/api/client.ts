@@ -83,7 +83,21 @@ export type StreamEvent =
     }
   | { type: "approval_resolved"; approval_id: string; decision: string }
   // タイマーの時間が来た(ADR 0123 PR5)。決まったセリフ。声で読んだなら spoke=true
-  | { type: "timer_done"; timer_id: string; label: string; line: string; spoke: boolean };
+  | { type: "timer_done"; timer_id: string; label: string; line: string; spoke: boolean }
+  // エヴァから話しかけた(ADR 0124)。log_id は「あとで」ボタン(PR3)で使う。試しのときは null
+  | {
+      type: "proactive";
+      log_id: string | null;
+      trigger: string;
+      line: string;
+      face: CoreEmotion;
+      spoke: boolean;
+      session_id: string;
+      message_id: string;
+      // アバター窓を隠しているときのリマインダー・予定。Windows の通知でも出す
+      notify: boolean;
+      character_name: string;
+    };
 
 const isTauri = () => "__TAURI_INTERNALS__" in window;
 

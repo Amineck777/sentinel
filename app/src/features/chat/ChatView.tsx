@@ -10,6 +10,7 @@ import { MessageLog } from "./MessageLog";
 import { StatusRail } from "./StatusRail";
 import { useChat } from "./useChat";
 import { useCore } from "./useCore";
+import { usePresence } from "./usePresence";
 
 /** チャット画面。状態は useCore(接続・キャラ)と useChat(会話)に分離。 */
 export function ChatView() {
@@ -24,6 +25,8 @@ export function ChatView() {
     director,
   );
   const voice = useVoice(core, active, player);
+  // マスターの様子(操作の有無・全画面)を30秒ごとにコアへ。エヴァから話しかけるきっかけに使う
+  usePresence(core);
 
   useEffect(
     () => player.onActivity((playing) => director.audioActivity(playing)),

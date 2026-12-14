@@ -119,6 +119,19 @@ class Store:
             ).fetchone()
         return (False, None) if row is None else (True, row["character_id"])
 
+    def last_message_at(self, character_id: str | None, role: str | None = None) -> datetime | None:
+        """そのキャラとの最後の発言の時刻(role を渡せばその話し手だけ)。声かけ(ADR 0124)が使う。"""
+        sql = "SELECT MAX(created_at) AS t FROM messages WHERE character_id IS ?"
+        params: list[Any] = [character_id]
+        if role is not None:
+            sql += " AND role=?"
+            params.append(role)
+        with closing(self._connect()) as c:
+            row = c.execute(sql, params).fetchone()
+        if row is None or row["t"] is None:
+            return None
+        return datetime.strptime(row["t"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+
     def resumable_session(self, character_id: str | None, within_hours: float) -> str | None:
         """そのキャラの最新セッションが within_hours 時間以内に話したものなら、その ID。
 

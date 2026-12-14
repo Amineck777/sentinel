@@ -214,6 +214,8 @@ class ChatService:
         self._tool_followup: set[str] = set()
         # 今日の触れ合いの1行を作る関数(touch/log.py。ADR 0120 PR4)。None なら入れない
         self._touch_note: Callable[[], str | None] | None = None
+        # マスターが話しかけたことを知らせる先(声かけの係。ADR 0124)。返事か「黙って」かを記録する
+        self._on_user_turn: Callable[[str], None] | None = None
 
     def attach_memory(self, scheduler: MemoryScheduler, recaller: Recaller | None = None) -> None:
         """記憶づくりの予約係をつなぐ(予約係もこのクラスの「生成中か」を参照するので、後から渡す)。"""
@@ -239,6 +241,14 @@ class ChatService:
     def attach_touch_note(self, note: Callable[[], str | None]) -> None:
         """今日の触れ合いを1行にする関数をつなぐ(アバターに触れる機能。ADR 0120 PR4)。"""
         self._touch_note = note
+
+    def attach_user_turn_listener(self, fn: Callable[[str], None]) -> None:
+        """マスターが話しかけるたびに呼ぶ関数をつなぐ(声かけの係。ADR 0124)。"""
+        self._on_user_turn = fn
+
+    def current_session(self) -> str:
+        """今のキャラと話している会話(無ければ新しく作る)。声かけ(ADR 0124)をこの会話に残す。"""
+        return self._resolve_session(None)
 
     def _with_touch(self, system: str | None, persona: str | None) -> str | None:
         """今日の触れ合いの1行を、人格の文のすぐ後ろに差し込む。
@@ -293,6 +303,11 @@ class ChatService:
             self._affect.on_turn(self._characters.active_id, content, mid)
         if self._mood:
             self._mood.kick()  # 話しかけられた:うとうとしていたら起きる
+        if self._on_user_turn:
+            try:
+                self._on_user_turn(content)  # 声かけへの返事・「静かにして」を記録する
+            except Exception:  # 記録の失敗で会話を止めない
+                log.exception("声かけの係への知らせに失敗しました")
         self._spawn(self._generate(sid, force_search=search))
         return sid, mid
 
