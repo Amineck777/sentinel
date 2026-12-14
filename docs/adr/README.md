@@ -28,6 +28,7 @@
 | [0122](0122-avatar-stage-light-camera-background.md) | アバターの舞台:照明・カメラ・背景を「軽い既定値と上限つき」で足す。背景は透明モードと部屋モードの切り替え | Accepted |
 | [0123](0123-tool-calling-and-approval-gate.md) | 道具と承認ゲート:道具は「振り分け役」が選び、書き換える前の許可は LLM の外で決めて待つ | Accepted |
 | [0124](0124-proactive-talk.md) | エヴァから話しかける:いつ話すかはコードの決まりで決め、LLM は言葉を作るときだけ使う | Accepted |
+| [0125](0125-voice-input-stt.md) | 音声入力:聞き取りは CPU の sherpa-onnx で行い、マイクは聞いている間だけ開く | Accepted |
 
 Proposed はロードマップで決めた方針で、作者の確認後に Accepted に変える。
 0102〜0104 はまだ着手していない(作るときに中身を確かめて Accepted にする)。

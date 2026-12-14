@@ -829,6 +829,51 @@ fixed ばかりなら `GET /v1/proactive` の recent で確かめ、合図の文
 量の段階(`proactive/config.py` の `VOLUMES`): 控えめ 120分・1日3回 / ふつう 60分・6回 / 多め 30分・12回 / 切る。
 決まったセリフは `proactive/lines.py`。キャラ Pack の `character.yaml` の `lines:` に同じ鍵(`proactive_day_start` など)で書けば上書きできる。
 
+## 声で話す(ADR 0125。音声入力。PR1 = 土台と計測、PR2〜 で聞く流れ・キー・画面)
+
+設計: Claude Doc「音声入力(STT)設計書 v0.1」。2026-12-14 に悠斗が決定: 推奨8点すべて、「ずっと聞く」は将来の拡張。
+進め方: **PR ごとにマージ → Windows 実機テスト → 次の PR**。
+
+### 入れ方とモデルの比べ方(PR1)
+
+1. `core\.venv\Scripts\python.exe scripts\setup_stt.py --all`
+   (sherpa-onnx・numpy・sounddevice を pip で入れ、silero_vad と3つのモデルを {APP_DATA}\sentinel\stt\ へ。約 1.6GB。
+   最後に各モデルが見本の日本語を聞き取って表示する)
+2. `core\.venv\Scripts\python.exe scripts\bench_stt.py record`(12文を読み上げて録音。Enter で開始・停止)
+3. アプリと Ollama を起動したまま `core\.venv\Scripts\python.exe scripts\bench_stt.py run --detail`
+4. 表の結果で config の `stt.model` を決める。目安は **CER 10% 以下・1文の平均 1.0秒以下**
+- 録音は {APP_DATA}\sentinel\stt\bench\ に残る(自分の声なので git にもネットにも出さない)。言い間違えたら同じ場所の refs.tsv を直す
+- `GET /v1/stt` で入っているか・読み込み済みか、`POST /v1/stt/transcribe`(本文に WAV)で1つ聞き取らせられる
+- Qwen3-ASR 1.7B は sherpa-onnx 公式の GitHub 配布が無い。Hugging Face などの sherpa-onnx 用 int8 版を
+  `stt\models\sherpa-onnx-qwen3-asr-1.7B-int8\` に置く(中身は conv_frontend.onnx・encoder.int8.onnx・decoder.int8.onnx・tokenizer\)
+
+クラウドの CPU 4つでの参考(2026-12-14、見本の5秒の文): qwen3-asr-0.6b 1.1秒・RAM +1.4GB、whisper-turbo 1.5秒・+1.9GB、
+sense-voice 0.1秒・+0.4GB(正確さは落ちる)。i5-14400F ではもっと速い見込み。
+
+### 調整値(config.yaml の `stt:`。正は `core/sentinel_core/settings.py`)
+
+| 値 | 初期値 | 意味 | こう感じたら |
+|---|---|---|---|
+| `model` | qwen3-asr-0.6b | 使うモデル(`stt/models.py`) | 計測の結果で決める |
+| `device` | cpu | cpu / cuda | PC を買い替えて VRAM に余裕ができたら cuda |
+| `threads` | 4 | 聞き取りに使う CPU の数 | 聞き取りが遅い → 6。ゲームなどが重くなる → 2 |
+| `vad_threshold` | 0.5 | 「話している」とみなす確からしさ | 雑音で聞き始める → 0.6〜0.7。小声が切れる → 0.4 |
+| `end_silence_ms` | 600 | これだけ黙ったら話し終わり | 息つぎで切れる → 800。終わってから送るまで遅い → 450 |
+| `max_seconds` | 30 | 1回に聞く長さの上限 | 長く話したい → 60 |
+| `keep_loaded_minutes` | 10 | 使わなければモデルを外す分数 | 毎回の読み込み(数秒)が気になる → 60 |
+| `replace` | {} | よく聞き間違える言葉の直し方 `{"エバ": "エヴァ"}` | 名前などが毎回違う字になる → 足す(「例えば」を壊すような短すぎる言葉は避ける) |
+| `hotwords` | [] | 出てきやすい言葉(Qwen3-ASR へヒント) | 固有名詞を外す → 足す |
+| `drop_phrases` | [] | これだけの聞き取りは送らない | 黙っているのに決まった文が送られる → 足す |
+
+捨てる決まり(`stt/textfix.py`): 空・記号だけ・「えー」「あのー」などだけ・Whisper 系の決まった幻聴(「ご視聴ありがとうございました」など)だけ。
+「うん」「はい」は返事なので捨てない。
+
+### 条件がそろったら見直す
+
+- sherpa-onnx を上げたら `setup_stt.py` の「試しに聞き取る」で3モデルとも日本語が出るか確かめる
+  (SenseVoice の 2025-09-09 版は日本語を広東語と見分けたので 2024-07-17 版を使っている。Whisper は1秒あたりのトークン上限を 25 に上げている)
+- 配布版(sidecar)への同梱は未確認
+
 ## アバター・素材
 
 - テストモデル(ぱぺこ)は再配布・商用不可。**モデルや素材は git に入れない**(CI で .vrm などを止めている)

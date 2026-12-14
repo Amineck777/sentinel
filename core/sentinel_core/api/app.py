@@ -28,6 +28,7 @@ from sentinel_core.api.http import (
     memory_window,
     proactive,
     search,
+    stt,
     system,
     tools,
     touch,
@@ -52,6 +53,8 @@ from sentinel_core.proactive.config import ProactiveConfig
 from sentinel_core.proactive.reminders import SetReminderTool
 from sentinel_core.proactive.service import ProactiveService
 from sentinel_core.settings import Settings
+from sentinel_core.stt.base import STTEngine
+from sentinel_core.stt.factory import make_stt_engine
 from sentinel_core.tools.approval import ApprovalGate, ApprovalPolicy, PendingApproval
 from sentinel_core.tools.approval_lines import approval_line
 from sentinel_core.tools.apps import AppList
@@ -93,6 +96,7 @@ def create_app(
     embedder: Embedder | None = None,
     search_provider: SearchProvider | None = None,
     search_fetcher: SafeFetcher | None = None,
+    stt: STTEngine | None = None,
 ) -> FastAPI:
     """依存をすべて組み立てた FastAPI を返す。
 
@@ -106,6 +110,8 @@ def create_app(
     _wire_affect(app, settings)
     _wire_tools(app, settings, search_provider, search_fetcher)
     _wire_proactive(app, settings)
+    # 音声入力(ADR 0125)。テストは偽のエンジンを渡す。モデルの読み込みは最初に聞き取るとき
+    app.state.stt = stt or make_stt_engine(settings.data["stt"], settings.data_dir)
     _include_routers(app, token)
     return app
 
@@ -127,6 +133,8 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
             flush_timeout=float(settings.data["memory"]["extract_on_exit_timeout_sec"])
         )
         await app.state.speech.aclose()
+        if app.state.stt is not None:
+            await app.state.stt.unload()
         await app.state.search_tool.provider.aclose()
         await app.state.search_fetcher.aclose()
         emb_close = getattr(app.state.embedder, "aclose", None)  # テスト用の偽物は持たなくてよい
@@ -510,6 +518,7 @@ def _include_routers(app: FastAPI, token: str) -> None:
     app.include_router(chat.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(characters.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(voice.router, prefix="/v1", dependencies=[Depends(guard)])
+    app.include_router(stt.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(memory.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(memory_window.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(affect.router, prefix="/v1", dependencies=[Depends(guard)])
