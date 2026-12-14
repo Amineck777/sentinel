@@ -59,6 +59,7 @@
 | 49 | [ベースモデルを公平に比べる](49-comparing-base-models.md) | 土台だけ替えた別名(FROM だけ・TEMPLATE を外す・LoRA は止める)、Pack の写しの llm.model だけ書き換える(--set が効かない理由)、モデルごとに全部外して測る・温は3通の中央値、size と size_vram の差が RAM 側、MoE が帯域で遅くなる見込み(実機は未測定) | 41, 42 |
 | 50 | [ワンクリック開発起動](50-one-click-dev-start.md) | start-dev.bat は薄い入口・中身は Python、依存は中身の指紋(sha256)で入れ直し判定、git pull --ff-only、コアは dev.py を通さず直接起動、5173 の衝突 | 29 |
 | 51 | [エヴァから話しかける](51-proactive-talk.md) | いつ話すかはコード(きっかけ → 黙る決まり)・言葉だけ LLM(15秒で決まったセリフへ)、dedupe key で二度言わない、無視で間隔を2倍(最大4倍)・2回続けたらその日は黙る、様子は3つだけ(窓の名前は読まない)、リマインダーは DB・日付計算はコード | 48, 27 |
+| 52 | [音声入力 PR1:土台と計測](52-voice-input-stt-base.md) | STT の差し込み口+factory、sherpa-onnx、CPU にした理由(VRAM 8GB は LLM が使う)、音声は PCM のバイト列(numpy に頼らない)、Silero VAD、聞き取りの整え方(言い直し辞書・つなぎ言葉・幻聴・長音を残す)、CER と RTF、自分の声で測る bench_stt.py、SenseVoice の版・Whisper の token 上限 | 06, 21, 51 |
 
 ## ノートの書き方(自分用ルール)
 
@@ -186,3 +187,12 @@ Claude Code では `/learn-note` で下書きを作れます(`.claude/skills/lea
 | presence(様子) | マスターが PC の前にいそうかの情報。操作の有無・全画面・アバター窓が見えているかの3つだけ。`proactive/presence.py` |
 | GetLastInputInfo | Windows の API。最後にキーボード・マウスを触った時刻が分かる。`presence.rs` |
 | スヌーズ(snooze) | 「あとで」「静かにして」で、しばらく声かけを止めること。kv に期限を保存 |
+| STT | Speech To Text。声から文字を作る。TTS の逆。`core/sentinel_core/stt/`。ノート 52 |
+| VAD | Voice Activity Detection。音の中の人が話している部分を見つける。Silero VAD は 0.6MB の小さなモデル。`stt/vad.py` |
+| CER | Character Error Rate(文字誤り率)。(置換+抜け+余分)÷ 正解の文字数。0 が完璧。日本語は文字で数える。`stt/cer.py` |
+| RTF | Real Time Factor。処理時間 ÷ 音声の長さ。0.25 なら 5 秒の声を約 1.2 秒で処理。小さいほど速い |
+| sherpa-onnx | 音声認識・VAD などを同じ書き方で動かせるライブラリ。pip だけで Windows に入る。`stt/sherpa_engine.py` |
+| ONNX Runtime | ONNX 形式のモデルを動かす計算エンジン。sherpa-onnx の中で使われる。CPU でも動く |
+| hotwords | 出てきやすい言葉(エヴァなど)をエンジンへ渡すヒント。Qwen3-ASR で効く。言い直し辞書の直し先から作る |
+| 言い直し辞書 | 聞き間違えやすい言葉を正しい言葉へ置き換える config の `stt.replace`。`stt/textfix.py` |
+| 幻聴(STT) | 無音や雑音のとき Whisper 系が出す決まり文句(「ご視聴ありがとうございました」)。これだけなら捨てる |
