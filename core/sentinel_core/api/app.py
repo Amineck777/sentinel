@@ -53,8 +53,13 @@ from sentinel_core.proactive.config import ProactiveConfig
 from sentinel_core.proactive.reminders import SetReminderTool
 from sentinel_core.proactive.service import ProactiveService
 from sentinel_core.settings import Settings
-from sentinel_core.stt.base import STTEngine
+from sentinel_core.stt.base import Audio, STTEngine
+from sentinel_core.stt.detector import SileroDetector, SpeechDetector
 from sentinel_core.stt.factory import make_stt_engine
+from sentinel_core.stt.listener import VoiceListener
+from sentinel_core.stt.mic import MicSource, SoundDeviceMic
+from sentinel_core.stt.models import stt_dir, vad_path
+from sentinel_core.stt.sherpa_engine import sherpa_available
 from sentinel_core.tools.approval import ApprovalGate, ApprovalPolicy, PendingApproval
 from sentinel_core.tools.approval_lines import approval_line
 from sentinel_core.tools.apps import AppList
@@ -97,6 +102,8 @@ def create_app(
     search_provider: SearchProvider | None = None,
     search_fetcher: SafeFetcher | None = None,
     stt: STTEngine | None = None,
+    stt_mic: Callable[[], MicSource] | None = None,
+    stt_detector: Callable[[], SpeechDetector | None] | None = None,
 ) -> FastAPI:
     """依存をすべて組み立てた FastAPI を返す。
 
@@ -110,8 +117,7 @@ def create_app(
     _wire_affect(app, settings)
     _wire_tools(app, settings, search_provider, search_fetcher)
     _wire_proactive(app, settings)
-    # 音声入力(ADR 0125)。テストは偽のエンジンを渡す。モデルの読み込みは最初に聞き取るとき
-    app.state.stt = stt or make_stt_engine(settings.data["stt"], settings.data_dir)
+    _wire_stt(app, settings, stt, stt_mic, stt_detector)
     _include_routers(app, token)
     return app
 
@@ -133,8 +139,7 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
             flush_timeout=float(settings.data["memory"]["extract_on_exit_timeout_sec"])
         )
         await app.state.speech.aclose()
-        if app.state.stt is not None:
-            await app.state.stt.unload()
+        await app.state.listener.aclose()  # マイクを閉じ、音声認識のモデルを外す
         await app.state.search_tool.provider.aclose()
         await app.state.search_fetcher.aclose()
         emb_close = getattr(app.state.embedder, "aclose", None)  # テスト用の偽物は持たなくてよい
@@ -425,6 +430,67 @@ def _wire_tools(
         result_chars=int(tools_cfg["result_chars"]),
     )
     app.state.chat.attach_tools(app.state.tool_step)
+
+
+def _wire_stt(
+    app: FastAPI,
+    settings: Settings,
+    stt: STTEngine | None,
+    stt_mic: Callable[[], MicSource] | None,
+    stt_detector: Callable[[], SpeechDetector | None] | None,
+) -> None:
+    """音声入力(ADR 0125)。マイクで聞いて文字にし、チャットへ送る係を組み立てる。
+
+    テストは偽のエンジン・マイク・話し声の見分け役を渡す。本物の VAD とモデルの読み込みは、
+    最初に聞くとき(起動を遅くしないため)。sherpa-onnx が無い PC では VAD 無しで動く。
+    """
+    cfg = settings.data["stt"]
+    app.state.stt = stt or make_stt_engine(cfg, settings.data_dir)
+    base = stt_dir(settings.data_dir, cfg.get("dir"))
+    vad_file = vad_path(base)
+
+    def make_detector() -> SpeechDetector | None:
+        if stt_detector is not None:
+            return stt_detector()
+        if not (sherpa_available() and vad_file.exists()):
+            return None  # 見分け役なし: トグルは自動で終わらない(もう一度押して終える)
+        return SileroDetector(
+            vad_file,
+            threshold=float(cfg["vad_threshold"]),
+            end_silence_ms=int(cfg["end_silence_ms"]),
+        )
+
+    trimmer_box: list[Callable[[Audio], Audio]] = []
+
+    def trim(audio: Audio) -> Audio:
+        # 前後の無音を落とす VAD は、最初に使うときに作って使い回す
+        if not trimmer_box:
+            from sentinel_core.stt.vad import SileroVad
+
+            trimmer_box.append(
+                SileroVad(
+                    vad_file,
+                    threshold=float(cfg["vad_threshold"]),
+                    end_silence_ms=int(cfg["end_silence_ms"]),
+                ).speech_only
+            )
+        return trimmer_box[0](audio)
+
+    use_trim = stt_detector is None and sherpa_available() and vad_file.exists()
+    chat: ChatService = app.state.chat
+
+    def start_chat(text: str, info: dict[str, Any]) -> None:
+        chat.start_turn(content=text, input_info=info)
+
+    app.state.listener = VoiceListener(
+        engine=app.state.stt,
+        hub=app.state.hub,
+        start_chat=start_chat,
+        mic_factory=stt_mic or (lambda: SoundDeviceMic(cfg.get("mic_device"))),
+        detector_factory=make_detector,
+        trimmer=trim if use_trim else None,
+        cfg=cfg,
+    )
 
 
 def _wire_proactive(app: FastAPI, settings: Settings) -> None:

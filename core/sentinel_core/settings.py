@@ -254,6 +254,9 @@ DEFAULTS: dict[str, Any] = {
         "vad_threshold": 0.5,  # 「話している」とみなす確からしさ(0〜1)。雑音を拾うなら上げる
         "end_silence_ms": 600,  # これだけ黙ったら話し終わり
         "max_seconds": 30,  # 1回に聞く長さの上限
+        # 聞き始めてから話さないまま、これだけ過ぎたら取りやめる(押し間違い用)。0 で取りやめない
+        "no_speech_timeout_s": 8,
+        "mic_device": None,  # マイクの番号か名前。None なら Windows の既定のマイク
         "keep_loaded_minutes": 10,  # これだけ使わなければモデルを外して RAM を返す
         # よく聞き間違える言葉の直し方 {"間違い": "正しい言葉"}。直し先はヒントとしてもエンジンへ
         "replace": {},

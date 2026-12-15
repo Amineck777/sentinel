@@ -216,6 +216,8 @@ class ChatService:
         self._touch_note: Callable[[], str | None] | None = None
         # マスターが話しかけたことを知らせる先(声かけの係。ADR 0124)。返事か「黙って」かを記録する
         self._on_user_turn: Callable[[str], None] | None = None
+        # 声で話しかけたターンの計測(セッションごと。次の返事づくりで観測ログへ移す)
+        self._input_info: dict[str, dict[str, Any]] = {}
 
     def attach_memory(self, scheduler: MemoryScheduler, recaller: Recaller | None = None) -> None:
         """記憶づくりの予約係をつなぐ(予約係もこのクラスの「生成中か」を参照するので、後から渡す)。"""
@@ -286,10 +288,13 @@ class ChatService:
         session_id: str | None = None,
         character_id: str | None = None,
         search: bool = False,
+        input_info: dict[str, Any] | None = None,
     ) -> tuple[str, str]:
         """ユーザー発話を保存し、生成をバックグラウンドで開始する。
 
         search は画面の検索ボタン(このターンは必ず検索する。検索がオフなら検索しない)。
+        input_info は声で話しかけたときの計測(stt/listener.py。聞き取りの時間など)。
+        観測ログ(turn_logs.timings)に入れて、「声で話してから返事まで」を後で見られるようにする。
         """
         if character_id is not None:
             self._characters.activate(character_id)
@@ -308,6 +313,8 @@ class ChatService:
                 self._on_user_turn(content)  # 声かけへの返事・「静かにして」を記録する
             except Exception:  # 記録の失敗で会話を止めない
                 log.exception("声かけの係への知らせに失敗しました")
+        if input_info:
+            self._input_info[sid] = input_info
         self._spawn(self._generate(sid, force_search=search))
         return sid, mid
 
@@ -431,6 +438,12 @@ class ChatService:
         started_at = now_iso()
         # 段階ごとの時間(「返事が遅い」の原因を数字で見るため。turn_timing.py)
         timer = TurnTimer()
+        voice = self._input_info.pop(session_id, None)
+        if voice:
+            # 声で話しかけたターン: 聞き取りの時間も「返事までの待ち」に入るので記録する
+            timer.add_span("stt", int(voice.get("stt_ms") or 0))
+            timer.info["input"] = "voice"
+            timer.info["stt"] = {k: v for k, v in voice.items() if k not in ("input", "stt_ms")}
         model = self.active_model()
         # モデルが読み込み済みか・GPU に載り切っているかを、送る前に見ておく。
         # 読み込みから始まるターンは LLM の待ちが数秒のびるので、遅い原因の見分けに使う
