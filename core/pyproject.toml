@@ -36,6 +36,10 @@ dev = [
     "types-PyYAML",
 ]
 
+# 音声入力(ADR 0125)。scripts/setup_stt.py が入れる。無くてもコアは動く(音声入力が使えないだけ)
+# sherpa-onnx は Qwen3-ASR に 1.12.34 から対応。sounddevice はマイクの録音(PortAudio)
+stt = ["sherpa-onnx>=1.12.34", "numpy>=1.26", "sounddevice>=0.4.6"]
+
 # 評価セットの審査を Claude で行うときだけ使う(既定は手元の Ollama。MAINTENANCE.md「評価セット」)
 judge = ["anthropic>=2.18"]
 
@@ -82,4 +86,10 @@ ignore_missing_imports = true
 # sqlite_vec は型情報(py.typed)を持たない
 [[tool.mypy.overrides]]
 module = ["sqlite_vec", "sqlite_vec.*"]
+ignore_missing_imports = true
+
+# sherpa_onnx・sounddevice・numpy は任意(音声入力 ADR 0125。pip install -e "core[stt]")。
+# CI には無いので型を探さない
+[[tool.mypy.overrides]]
+module = ["sherpa_onnx", "sherpa_onnx.*", "sounddevice", "numpy", "numpy.*"]
 ignore_missing_imports = true

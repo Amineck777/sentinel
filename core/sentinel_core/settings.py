@@ -242,6 +242,24 @@ DEFAULTS: dict[str, Any] = {
         "max_chars": 80,  # 声かけ1回の長さの上限(文字)
         "presence_stale_min": 3,  # シェルからの様子がこれだけ届かなければ「分からない」とみなす
     },
+    # 音声入力(ADR 0125)。意味は MAINTENANCE.md「声で話す」。
+    # 使う/使わない・キー・聞き方は画面(歯車 → 声で話す。PR4 から)。ここは調整値だけ
+    "stt": {
+        "engine": "sherpa_onnx",  # sherpa_onnx / none(意味は stt/factory.py)
+        "model": "qwen3-asr-0.6b",  # stt/models.py の MODELS の名前。計測(bench_stt.py)で決める
+        "dir": None,  # モデルの置き場所。None なら {APP_DATA}/sentinel/stt
+        "device": "cpu",  # cpu / cuda。VRAM は会話の LLM に残すので CPU が既定
+        "threads": 4,  # 聞き取りに使う CPU の数
+        "language": "ja",  # SenseVoice・Whisper に渡す言語(Qwen3-ASR は自動で見分ける)
+        "vad_threshold": 0.5,  # 「話している」とみなす確からしさ(0〜1)。雑音を拾うなら上げる
+        "end_silence_ms": 600,  # これだけ黙ったら話し終わり
+        "max_seconds": 30,  # 1回に聞く長さの上限
+        "keep_loaded_minutes": 10,  # これだけ使わなければモデルを外して RAM を返す
+        # よく聞き間違える言葉の直し方 {"間違い": "正しい言葉"}。直し先はヒントとしてもエンジンへ
+        "replace": {},
+        "hotwords": [],  # 出てきやすい言葉(名前など)。対応するエンジン(Qwen3-ASR)へヒントで渡す
+        "drop_phrases": [],  # これだけの聞き取りは送らない(stt/textfix.py の決まり文句に足す)
+    },
     "app": {"language": "ja"},
 }
 
