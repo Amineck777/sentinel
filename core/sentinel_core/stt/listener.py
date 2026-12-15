@@ -30,6 +30,7 @@ from sentinel_core.stt.audio import normalize_gain
 from sentinel_core.stt.base import Audio, STTEngine, STTUnavailableError
 from sentinel_core.stt.detector import SpeechDetector
 from sentinel_core.stt.mic import RATE, MicSource
+from sentinel_core.stt.prefs import VoicePrefs
 from sentinel_core.stt.textfix import clean_transcript
 
 log = logging.getLogger("sentinel.stt")
@@ -39,8 +40,9 @@ State = Literal["idle", "listening", "transcribing"]
 
 LEVEL_EVERY_S = 0.1  # 音量の知らせを流す間隔(画面の音量バー用)
 
-# 聞き取った文をチャットへ送る関数。info は観測ログに入れる計測(stt_ms など)
-ChatStarter = Callable[[str, dict[str, Any]], None]
+# 聞き取った文をチャットへ送る関数。info は観測ログに入れる計測(stt_ms など)、
+# session_id は画面が今使っている会話(None ならコアが決める)。送った会話の ID を返す
+ChatStarter = Callable[[str, dict[str, Any], str | None], str]
 
 
 class VoiceListener:
@@ -55,10 +57,16 @@ class VoiceListener:
         trimmer: Callable[[Audio], Audio] | None,
         cfg: dict[str, Any],
         on_start: Callable[[], None] | None = None,
+        prefs: VoicePrefs | None = None,
     ) -> None:
         self._engine = engine
         # 聞き始めたときに呼ぶ(エヴァの読み上げの残りを捨てる。話をさえぎったら黙る)
         self._on_start = on_start
+        # 歯車の「声で話す」(オン・オフ、送る前に確かめる)。テストでは無し = 初期値
+        self._prefs = prefs
+        # この回の聞き取りをチャットへ送るか(マイクテストでは送らない)と、送り先の会話
+        self._send = True
+        self._session_id: str | None = None
         self._hub = hub
         self._start_chat = start_chat
         self._mic_factory = mic_factory
@@ -82,17 +90,27 @@ class VoiceListener:
     def status(self) -> dict[str, Any]:
         return {"state": self.state, "mode": self.mode if self.state != "idle" else None}
 
-    async def start(self, mode: Mode = "toggle") -> dict[str, Any]:
-        """聞き始める。もう聞いている・文字にしている最中なら何もしない。"""
+    async def start(
+        self, mode: Mode = "toggle", send: bool = True, session_id: str | None = None
+    ) -> dict[str, Any]:
+        """聞き始める。もう聞いている・文字にしている最中なら何もしない。
+
+        send=False はマイクテスト(聞き取った文を画面に出すだけで、チャットへは送らない)。
+        session_id は画面が今使っている会話。声の返事を同じ会話に続けるため。
+        """
         if self._engine is None:
             raise STTUnavailableError("音声入力はオフです(config の stt.engine)")
         if self.state != "idle":
             return self.status()
+        if send and self._prefs is not None and not self._prefs.enabled():
+            raise STTUnavailableError("声で話すはオフです(歯車 → 声で話す)")
         if not self._engine.is_installed():
             raise STTUnavailableError(
                 "音声認識のモデルがありません。scripts/setup_stt.py を実行してください。"
             )
         self.mode = mode
+        self._send = send
+        self._session_id = session_id
         self._pcm = bytearray()
         self._heard_speech = False
         self._peak = 0.0
@@ -102,7 +120,7 @@ class VoiceListener:
             self._detector.reset()
         mic = self._mic_factory()
         mic.open(self._on_chunk)  # 開けなければ STTUnavailableError(画面にそのまま出す)
-        if self._on_start is not None:
+        if send and self._on_start is not None:  # マイクテストではエヴァの声を止めない
             try:
                 self._on_start()
             except Exception:  # 読み上げを止められなくても聞くのは続ける
@@ -114,7 +132,7 @@ class VoiceListener:
             # 話している間にモデルを読み込んでおく(数秒かかるので、話し終わってから読むと待たせる)。
             # 空の音を渡すと読み込みだけして返る。失敗は聞き取りのときにまた出るので、ここは記録だけ
             self._spawn(self._warm_up())
-        await self._publish({"state": "listening", "mode": mode})
+        await self._publish({"state": "listening", "mode": mode, "test": not send})
         return self.status()
 
     async def set_mode(self, mode: Mode) -> dict[str, Any]:
@@ -236,10 +254,22 @@ class VoiceListener:
                 self._cfg.get("drop_phrases") or [],
             )
             if text is None:
-                await self._publish({"state": "empty", "raw_text": result.text})
+                await self._publish(
+                    {"state": "empty", "raw_text": result.text, "test": not self._send}
+                )
+            elif not self._send or (self._prefs is not None and self._prefs.confirm()):
+                # マイクテスト・「送る前に確かめる」: 画面に文を渡すだけ(入力欄に入れるのは画面)
+                await self._publish(
+                    {
+                        "state": "text",
+                        "text": text,
+                        "sent": False,
+                        "test": not self._send,
+                        "stt_ms": result.elapsed_ms,
+                    }
+                )
             else:
-                await self._publish({"state": "text", "text": text})
-                self._start_chat(
+                sid = self._start_chat(
                     text,
                     {
                         "input": "voice",
@@ -248,6 +278,18 @@ class VoiceListener:
                         "heard_s": heard_s,
                         "end": reason,
                     },
+                    self._session_id,
+                )
+                # 画面はこの知らせで「マスターの発言」をチャットに足し、会話の ID をそろえる
+                await self._publish(
+                    {
+                        "state": "text",
+                        "text": text,
+                        "sent": True,
+                        "test": False,
+                        "session_id": sid,
+                        "stt_ms": result.elapsed_ms,
+                    }
                 )
         except STTUnavailableError as e:
             await self._publish({"state": "error", "message": str(e)})

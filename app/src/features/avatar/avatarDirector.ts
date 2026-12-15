@@ -2,8 +2,9 @@
  * アバターの「演出係」。チャット窓の中で会話の出来事を受け取り、アバターの状態を決めて
  * アバター窓へ送る(cueChannel)。状態の決め方は優先度の高い順に:
  *
- *   error(コアや LLM に繋がらない) > speaking(声を鳴らしている・声なしで返事を見せている)
- *   > thinking(送ってから最初の返事が来るまで) > listening(マスターが入力中) > idle
+ *   error(コアや LLM に繋がらない) > listening(マイクで聞いている。ADR 0125)
+ *   > speaking(声を鳴らしている・声なしで返事を見せている)
+ *   > thinking(送ってから最初の返事が来るまで・声を文字にしている) > listening(マスターが入力中) > idle
  *
  * 居眠り(sleeping)は「操作が無い時間」をアバター窓が数えて自分で決める。
  * 疑似感情の気分(うとうと・高揚・待機中の顔)は、コアの mood イベントをそのまま渡す(ADR 0118)。
@@ -21,6 +22,7 @@ import {
   type MoodState,
 } from "./cueChannel";
 import { stripCitations } from "../search/sources";
+import { MIC_IDLE, nextMic, type MicView, type SttEvent } from "../voice/voiceInput";
 
 type BaseState = CueState;
 
@@ -45,6 +47,8 @@ export class AvatarDirector {
   // エヴァからの声かけ(ADR 0124)。ボタンつきの吹き出しを、答えるかしばらくたつまで出す
   private proactiveView: AvatarProactive | null = null;
   private proactiveTimer: number | undefined;
+  // マイクの様子(声で話す。ADR 0125)
+  private micView: MicView = MIC_IDLE;
   private readonly unlisten: () => void;
 
   constructor() {
@@ -55,6 +59,7 @@ export class AvatarDirector {
       if (this.lastMood) sendCue(this.lastMood);
       if (this.approvalView) sendCue({ kind: "approval", approval: this.approvalView });
       if (this.proactiveView) sendCue({ kind: "proactive", proactive: this.proactiveView });
+      if (this.micView.state !== "idle") this.sendMic();
     });
   }
 
@@ -85,6 +90,23 @@ export class AvatarDirector {
     this.approvalView = view;
     if (view) this.cancelWaiting();
     sendCue({ kind: "approval", approval: view });
+  }
+
+  /**
+   * 声で話す(ADR 0125)の知らせ。聞いている間は「聞いている」姿勢とマイクの印、
+   * 文字にしている間は「考え中」にする。マイクテストの知らせはここへ来ない(useChat が除く)
+   */
+  mic(e: SttEvent): void {
+    const before = this.micView;
+    this.micView = nextMic(before, e);
+    if (this.micView === before) return;
+    if (this.micView.state === "listening" && this.proactiveView) this.proactive(null);
+    this.sendMic();
+    this.update();
+  }
+
+  private sendMic(): void {
+    sendCue({ kind: "mic", state: this.micView.state, level: this.micView.level });
   }
 
   /** null なら正常。文字列はアバターの吹き出しに出す説明 */
@@ -213,8 +235,9 @@ export class AvatarDirector {
 
   private current(): { state: BaseState; detail?: string } {
     if (this.connectionError) return { state: "error", detail: this.connectionError };
+    if (this.micView.state === "listening") return { state: "listening" };
     if (this.audioPlaying || this.streaming) return { state: "speaking" };
-    if (this.waiting) return { state: "thinking" };
+    if (this.waiting || this.micView.state === "transcribing") return { state: "thinking" };
     if (this.typing) return { state: "listening" };
     return { state: "idle" };
   }

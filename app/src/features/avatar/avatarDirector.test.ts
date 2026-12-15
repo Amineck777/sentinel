@@ -179,4 +179,25 @@ describe("AvatarDirector", () => {
     expect(shown()).toEqual({ kind: "proactive", proactive: null });
     d.dispose();
   });
+
+  it("マイクで聞いている間は listening、文字にしている間は thinking。マイクの印と音量を送る(ADR 0125)", () => {
+    const d = new AvatarDirector();
+    d.audioActivity(true); // エヴァが話している途中に話しかけた
+    d.mic({ state: "listening", mode: "hold" });
+    expect(lastState()).toBe("listening");
+    d.mic({ state: "level", level: 0.6 });
+    const mics = sent.filter((c) => c.kind === "mic");
+    expect(mics.at(-1)).toEqual({ kind: "mic", state: "listening", level: 0.6 });
+    d.audioActivity(false);
+    d.mic({ state: "transcribing" });
+    expect(lastState()).toBe("thinking");
+    d.mic({ state: "idle" });
+    expect(lastState()).toBe("idle");
+    expect(sent.filter((c) => c.kind === "mic").at(-1)).toEqual({
+      kind: "mic",
+      state: "idle",
+      level: 0,
+    });
+    d.dispose();
+  });
 });

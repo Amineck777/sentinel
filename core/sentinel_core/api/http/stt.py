@@ -2,6 +2,7 @@
 
 - PR1: 計測とマイクテストの土台として「WAV を送ると文字が返る」
 - PR2: マイクを開いて聞く流れ(/stt/listen・stop・cancel)。結果は WS の {"type": "stt"} で届く
+- PR4: 歯車「声で話す」の値(/stt/settings)、マイクテスト(listen の send=false)
 """
 
 from __future__ import annotations
@@ -33,9 +34,18 @@ async def get_stt(request: Request) -> dict[str, Any]:
     """エンジン・モデル・入っているか・読み込み済みか。"""
     engine = _engine(request)
     listening = request.app.state.listener.status()
+    prefs = request.app.state.voice_prefs.to_json()
     if engine is None:
-        return {"engine": None, "model": None, "installed": False, "loaded": False, **listening}
+        return {
+            "engine": None,
+            "model": None,
+            "installed": False,
+            "loaded": False,
+            "settings": prefs,
+            **listening,
+        }
     return {
+        "settings": prefs,  # 歯車の値(enabled / confirm / mic_device)
         "engine": engine.name,
         "model": engine.model,
         "installed": engine.is_installed(),
@@ -82,6 +92,14 @@ async def transcribe(request: Request) -> dict[str, Any]:
 class ListenIn(BaseModel):
     # toggle = 押して話し、黙ったら自動で終わる / hold = 押している間だけ(離したら stop)
     mode: Literal["toggle", "hold"] = "toggle"
+    # false = マイクテスト(聞き取った文を画面に返すだけで、チャットへは送らない)
+    send: bool = True
+    # 画面が今使っている会話。声の返事を同じ会話に続ける(無ければコアが決める)
+    session_id: str | None = None
+
+
+class ModeIn(BaseModel):
+    mode: Literal["toggle", "hold"]
 
 
 @router.post("/stt/listen")
@@ -89,13 +107,13 @@ async def listen_start(body: ListenIn, request: Request) -> dict[str, Any]:
     """聞き始める。結果(聞き取った文・送ったか)は WS の {"type": "stt"} で届く。"""
     listener: VoiceListener = request.app.state.listener
     try:
-        return await listener.start(body.mode)
+        return await listener.start(body.mode, send=body.send, session_id=body.session_id)
     except STTUnavailableError as e:
         raise HTTPException(status_code=503, detail=str(e)) from e
 
 
 @router.post("/stt/listen/mode")
-async def listen_mode(body: ListenIn, request: Request) -> dict[str, Any]:
+async def listen_mode(body: ModeIn, request: Request) -> dict[str, Any]:
     """聞いている途中で聞き方を変える(キーを短く押して離したら hold → toggle)。"""
     listener: VoiceListener = request.app.state.listener
     return await listener.set_mode(body.mode)
@@ -121,3 +139,24 @@ async def listen_cancel(request: Request) -> dict[str, Any]:
 async def devices() -> dict[str, Any]:
     """入力に使えるマイクの一覧(config の stt.mic_device に番号か名前を書く)。"""
     return {"devices": list_input_devices()}
+
+
+# ---------- 歯車「声で話す」(PR4) ----------
+
+
+@router.get("/stt/settings")
+async def get_settings(request: Request) -> dict[str, Any]:
+    result: dict[str, Any] = request.app.state.voice_prefs.to_json()
+    return result
+
+
+@router.patch("/stt/settings")
+async def patch_settings(body: dict[str, Any], request: Request) -> dict[str, Any]:
+    """歯車で変えた値を保存する(enabled / confirm / mic_device)。次に聞くときから効く。"""
+    prefs = request.app.state.voice_prefs
+    try:
+        prefs.update(body)
+    except (ValueError, TypeError) as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    result: dict[str, Any] = prefs.to_json()
+    return result

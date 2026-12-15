@@ -70,17 +70,53 @@ export class VoiceKeyController {
   }
 }
 
+/**
+ * コアへ POST する。聞き始め(/stt/listen)には、画面が今使っている会話の ID を添える
+ * (声の返事を、入力欄から送ったときと同じ会話に続けるため。ADR 0125 PR4)
+ */
+export function postListen(core: CoreInfo, sessionId: () => string | null) {
+  return (path: string, body?: unknown) =>
+    api<ListenStatus>(core, path, {
+      method: "POST",
+      body:
+        body === undefined
+          ? undefined
+          : JSON.stringify(
+              path === "/stt/listen" ? { ...(body as object), session_id: sessionId() } : body,
+            ),
+    });
+}
+
+/**
+ * マイクボタン(入力欄・アバターのメニュー)を押した: 待機中なら聞き始め(黙ったら送る)、
+ * 聞いている途中なら聞き終えて送る。文字にしている最中は何もしない
+ */
+export async function pressMicButton(
+  core: CoreInfo,
+  micState: "idle" | "listening" | "transcribing",
+  sessionId: () => string | null,
+  stopVoice: () => void,
+): Promise<void> {
+  const post = postListen(core, sessionId);
+  if (micState === "listening") {
+    await post("/stt/listen/stop");
+  } else if (micState === "idle") {
+    stopVoice();
+    await post("/stt/listen", { mode: "toggle" });
+  }
+}
+
 /** シェルのキーをコアへつなぐ。Tauri の外(ブラウザ開発)では何もしない。 */
-export function useVoiceKey(core: CoreInfo | null, stopVoice: () => void): string | null {
+export function useVoiceKey(
+  core: CoreInfo | null,
+  stopVoice: () => void,
+  sessionId: () => string | null,
+): string | null {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (!core || !isTauri()) return;
     const ctl = new VoiceKeyController({
-      post: (path, body) =>
-        api<ListenStatus>(core, path, {
-          method: "POST",
-          body: body === undefined ? undefined : JSON.stringify(body),
-        }),
+      post: postListen(core, sessionId),
       stopVoice,
       now: () => performance.now(),
     });
@@ -104,6 +140,6 @@ export function useVoiceKey(core: CoreInfo | null, stopVoice: () => void): strin
       cancelled = true;
       unlisten?.();
     };
-  }, [core, stopVoice]);
+  }, [core, stopVoice, sessionId]);
   return error;
 }

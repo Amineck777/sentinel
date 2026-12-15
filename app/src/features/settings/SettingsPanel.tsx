@@ -8,6 +8,7 @@ import { SearchSection } from "../search/SearchSection";
 import { ToolsSection } from "../tools/ToolsSection";
 import { ProactiveSection } from "../proactive/ProactiveSection";
 import { VoiceSection } from "../voice/VoiceSection";
+import { VoiceInputSection } from "../voice/VoiceInputSection";
 import type { Voice } from "../voice/useVoice";
 import { AffectResetSection } from "./AffectResetSection";
 import { OutfitSection } from "./OutfitSection";
@@ -266,6 +267,8 @@ export function SettingsPanel(props: {
         </section>
 
         <VoiceSection voice={voice} characterName={characterName} />
+
+        <VoiceInputSection />
 
         <SearchSection />
 
