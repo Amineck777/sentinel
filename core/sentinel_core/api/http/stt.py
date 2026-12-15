@@ -94,6 +94,13 @@ async def listen_start(body: ListenIn, request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=503, detail=str(e)) from e
 
 
+@router.post("/stt/listen/mode")
+async def listen_mode(body: ListenIn, request: Request) -> dict[str, Any]:
+    """聞いている途中で聞き方を変える(キーを短く押して離したら hold → toggle)。"""
+    listener: VoiceListener = request.app.state.listener
+    return await listener.set_mode(body.mode)
+
+
 @router.post("/stt/listen/stop")
 async def listen_stop(request: Request) -> dict[str, Any]:
     """聞くのを終えて文字にする(長押しのキーを離したとき)。文字にし終わるまで待って返す。"""

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AvatarDirector } from "../avatar/avatarDirector";
 import { useVoice } from "../voice/useVoice";
+import { useVoiceKey } from "../voice/voiceKey";
 import { VoicePlayer } from "../voice/voicePlayer";
 import { SettingsPanel } from "../settings/SettingsPanel";
 import { isTauri } from "../settings/shellSettings";
@@ -27,6 +28,9 @@ export function ChatView() {
   const voice = useVoice(core, active, player);
   // マスターの様子(操作の有無・全画面)を30秒ごとにコアへ。エヴァから話しかけるきっかけに使う
   usePresence(core);
+  // 声で話すキー(既定 Alt+Q)。押したらエヴァの声を止めて聞き始める(ADR 0125 PR3)
+  const stopVoice = useCallback(() => player.stop(), [player]);
+  const voiceKeyError = useVoiceKey(core, stopVoice);
 
   useEffect(
     () => player.onActivity((playing) => director.audioActivity(playing)),
@@ -109,6 +113,12 @@ export function ChatView() {
           view={approval}
           onAnswer={(a) => void answerApproval(a)}
         />
+      )}
+      {/* 声で話すキーの失敗(マイクが無い・モデルが無いなど)。画面での見せ方は PR4 で整える */}
+      {voiceKeyError && (
+        <p className="voice-key-error" role="alert">
+          声で話せません: {voiceKeyError}
+        </p>
       )}
       <Composer
         disabled={!core}
