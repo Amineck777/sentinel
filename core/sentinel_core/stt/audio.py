@@ -75,3 +75,43 @@ def to_wav(audio: Audio) -> bytes:
         w.setframerate(audio.sample_rate)
         w.writeframes(audio.pcm)
     return buf.getvalue()
+
+
+def peak_ratio(audio: Audio) -> float:
+    """音の大きさの目安(0〜1)。いちばん大きい音が、録れる最大の何割か。
+
+    ぷつっという一瞬の雑音に引っぱられないよう、大きい方から 0.1% の所を使う。
+    """
+    samples = array("h")
+    samples.frombytes(audio.pcm)
+    if sys.byteorder == "big":
+        samples.byteswap()
+    if not samples:
+        return 0.0
+    levels = sorted(abs(x) for x in samples)
+    return levels[int(len(levels) * 0.999) - 1 if len(levels) > 1 else 0] / 32768
+
+
+def normalize_gain(audio: Audio, target: float = 0.5, max_gain: float = 30.0) -> Audio:
+    """小さすぎる録音を、聞き取りやすい大きさまで持ち上げる(自動音量調整)。
+
+    2026-12-15 の実機計測で、マイクの音が最大の 1% ほどしかなく(-40dB くらい)、
+    VAD とモデルが弱い出だし(「ただいま」の「た」など)を拾えなかった。
+    - いちばん大きい所が target(最大の5割)になるよう、全体を同じ倍率で大きくする
+    - 倍率は max_gain まで(無音や雑音だけの録音を、うるさい雑音にしないため)
+    - もともと十分大きい音は小さくしない
+    """
+    peak = peak_ratio(audio)
+    if peak <= 0:
+        return audio
+    gain = min(max_gain, target / peak)
+    if gain <= 1.0:
+        return audio
+    samples = array("h")
+    samples.frombytes(audio.pcm)
+    if sys.byteorder == "big":
+        samples.byteswap()
+    out = array("h", (max(-32768, min(32767, int(x * gain))) for x in samples))
+    if sys.byteorder == "big":
+        out.byteswap()
+    return Audio(pcm=out.tobytes(), sample_rate=audio.sample_rate)

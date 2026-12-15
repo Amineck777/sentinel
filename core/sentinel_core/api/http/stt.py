@@ -10,7 +10,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 
-from sentinel_core.stt.audio import read_wav
+from sentinel_core.stt.audio import normalize_gain, read_wav
 from sentinel_core.stt.base import STTEngine, STTUnavailableError
 from sentinel_core.stt.textfix import clean_transcript
 
@@ -55,7 +55,8 @@ async def transcribe(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=413, detail="WAV が大きすぎます(1分くらいまで)")
     cfg = request.app.state.settings.data["stt"]
     try:
-        audio = read_wav(body)
+        # 小さすぎる録音は持ち上げてから聞き取る(マイクの音量が低い PC があるため)
+        audio = normalize_gain(read_wav(body))
         result = await engine.transcribe(audio)
     except STTUnavailableError as e:
         raise HTTPException(status_code=503, detail=str(e)) from e
