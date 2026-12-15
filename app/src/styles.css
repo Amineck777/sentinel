@@ -145,6 +145,14 @@ body {
   border: 1px solid var(--line);
 }
 
+/* 声で話すキーの失敗(ADR 0125 PR3。見せ方は PR4 で整える) */
+.voice-key-error {
+  margin: 0;
+  padding: 4px 16px;
+  font-size: 12px;
+  color: var(--danger);
+}
+
 /* --- 入力 --- */
 .composer {
   display: flex;

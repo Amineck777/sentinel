@@ -490,6 +490,8 @@ def _wire_stt(
         detector_factory=make_detector,
         trimmer=trim if use_trim else None,
         cfg=cfg,
+        # 話しかけたら、エヴァの読み上げの残りを捨てる(さえぎったら黙る。ADR 0125)
+        on_start=app.state.speech.interrupt,
     )
 
 

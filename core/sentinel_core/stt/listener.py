@@ -54,8 +54,11 @@ class VoiceListener:
         detector_factory: Callable[[], SpeechDetector | None],
         trimmer: Callable[[Audio], Audio] | None,
         cfg: dict[str, Any],
+        on_start: Callable[[], None] | None = None,
     ) -> None:
         self._engine = engine
+        # 聞き始めたときに呼ぶ(エヴァの読み上げの残りを捨てる。話をさえぎったら黙る)
+        self._on_start = on_start
         self._hub = hub
         self._start_chat = start_chat
         self._mic_factory = mic_factory
@@ -99,6 +102,11 @@ class VoiceListener:
             self._detector.reset()
         mic = self._mic_factory()
         mic.open(self._on_chunk)  # 開けなければ STTUnavailableError(画面にそのまま出す)
+        if self._on_start is not None:
+            try:
+                self._on_start()
+            except Exception:  # 読み上げを止められなくても聞くのは続ける
+                log.exception("聞き始めの知らせに失敗しました")
         self._mic = mic
         self.state = "listening"
         self._cancel_unload()
@@ -107,6 +115,17 @@ class VoiceListener:
             # 空の音を渡すと読み込みだけして返る。失敗は聞き取りのときにまた出るので、ここは記録だけ
             self._spawn(self._warm_up())
         await self._publish({"state": "listening", "mode": mode})
+        return self.status()
+
+    async def set_mode(self, mode: Mode) -> dict[str, Any]:
+        """聞いている途中で聞き方を変える。
+
+        キーを短く押して離したとき、画面が hold → toggle に変える
+        (押した時点では長押しか分からないので、まず hold で聞き始めている)。
+        toggle にしたあとは、黙ったら _on_chunk が自動で終える。
+        """
+        if self.state == "listening":
+            self.mode = mode
         return self.status()
 
     async def stop(self) -> None:
@@ -185,7 +204,8 @@ class VoiceListener:
         if seconds >= self._next_level_at:
             self._next_level_at = seconds + LEVEL_EVERY_S
             # 目盛りは「この回で一番大きかった音」が基準(マイクの音量が小さい PC でも振れるように)
-            level = chunk_peak / max(self._peak, 0.01)
+            # 小さすぎる下限(0.01)だと、マイクの音量が低い PC で振れなかった(2026-12-15 実機)
+            level = chunk_peak / max(self._peak, 0.001)
             self._spawn(self._publish({"state": "level", "level": round(min(1.0, level), 2)}))
 
     # ---------- 終える ----------

@@ -858,6 +858,15 @@ sense-voice 0.1秒・+0.4GB(正確さは落ちる)。i5-14400F ではもっと�
 - 聞き取った文は `ChatService.start_turn` へ。観測ログの timings に `spans.stt`(聞き取りの ms)・`input: "voice"`・`stt.end`(silence / stopped / max_seconds)が入る
 - 聞き始めたらモデルを裏で先に読み込む(話している間に読み込みが終わる)。使わずに `keep_loaded_minutes` 過ぎたら外す
 - 話し声の見分け(Silero VAD)は、その回で一番大きかった音に合わせて最大30倍まで持ち上げてから見る(マイクの音量が小さい PC のため)
+- 音量の目盛り(level)は、その回で一番大きかった音を 1 とした割合。下限 0.001(最大の0.1%)。0.01 だとマイクの音量が小さい PC で振れなかった
+
+### 声で話すキー(PR3。`app/src-tauri/src/voice_key.rs`・`app/src/features/voice/voiceKey.ts`)
+
+- 既定は **Alt+Q**。使えなければ Ctrl+Alt+Q → Ctrl+Shift+Q。環境変数 `SENTINEL_VOICE_HOTKEY` で変えられる(歯車での変更は PR4)
+- **長く押す** = 押している間だけ聞き、離したら送る。**短く押して離す**(0.4秒未満)= 黙ったら自動で送る。もう一度押しても送る
+- 押した時点ではどちらか分からないので、まず hold で聞き始め、短く離したら `POST /v1/stt/listen/mode {"mode":"toggle"}` で切り替える。0.4秒は `voiceKey.ts` の `SHORT_PRESS_MS`(長押しのつもりが短押しになる → 600)
+- 押したら**エヴァの声を止める**(画面の再生を止め、コアは `SpeechService.interrupt()` で残りの文を読まずに捨てる)。返事の文字は最後まで出る
+- シェルは押す/離すを画面へ知らせるだけ。コアへの指示は画面(チャット窓)が出す
 
 ### 調整値(config.yaml の `stt:`。正は `core/sentinel_core/settings.py`)
 

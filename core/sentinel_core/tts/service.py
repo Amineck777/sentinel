@@ -301,6 +301,14 @@ class SpeechService:
             timer=timer,
         )
 
+    def interrupt(self) -> None:
+        """今のターンの残りの読み上げを捨てる(マスターが声で話し始めたとき。ADR 0125 PR3)。
+
+        ターンの番号を1つ進めるだけ。作業係は古い番号の文を読まずに飛ばす
+        (新しいターンが来たときと同じ仕組み)。画面側の再生は画面が止める。
+        """
+        self._turn += 1
+
     def enqueue(self, job: _Job) -> None:
         self._queue.put_nowait(job)
 

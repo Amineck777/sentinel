@@ -13,6 +13,7 @@ mod presence;
 mod room;
 mod settings;
 mod sidecar;
+mod voice_key;
 
 use std::sync::Mutex;
 
@@ -152,6 +153,7 @@ fn main() {
         .manage(sidecar::CoreState::default())
         .manage(settings::SettingsState::default())
         .manage(HotkeyState::default())
+        .manage(voice_key::VoiceKeyState::default())
         .manage(outfit::PartsState::default())
         .manage(layout::LayoutState::default())
         .invoke_handler(tauri::generate_handler![
@@ -167,6 +169,7 @@ fn main() {
             outfit::report_avatar_parts,
             outfit::get_avatar_parts,
             get_hotkey,
+            voice_key::get_voice_hotkey,
             open_memory,
             avatar_menu,
             links::open_external,
@@ -208,6 +211,8 @@ fn main() {
 
             // --- グローバルホットキー(IN-02): パレット(=当面メイン窓)の表示切替 ---
             register_hotkey(app.handle());
+            // 声で話しかけるキー(ADR 0125)。押した・離したを画面へ知らせる
+            voice_key::register(app.handle());
 
             Ok(())
         })

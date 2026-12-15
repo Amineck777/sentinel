@@ -340,3 +340,59 @@ def test_voice_turn_goes_to_chat_and_timings(tmp_path: Path) -> None:
         await listener.aclose()
 
     asyncio.run(run())
+
+
+def test_short_press_switches_to_toggle_and_ends_by_silence() -> None:
+    """キーを短く押して離した: hold で聞き始め、toggle に変えたあと黙ると自動で終わる。"""
+
+    async def run() -> None:
+        listener, mic, _, sent, _ = make()
+        await listener.start("hold")
+        mic.feed(0.2, loud=False)
+        assert (await listener.set_mode("toggle"))["mode"] == "toggle"
+        mic.feed(1.0, loud=True)
+        mic.feed(1.0, loud=False)
+        await settle(listener)
+        assert sent and sent[0][1]["end"] == "silence"
+
+    asyncio.run(run())
+
+
+def test_level_moves_even_when_mic_is_quiet() -> None:
+    """マイクの音が最大の 0.5% ほどしかなくても、音量の目盛りが振れる(2026-12-15 実機の不具合)。"""
+
+    async def run() -> None:
+        listener, mic, _, _, events = make()
+        await listener.start("hold")
+        assert mic.on_chunk is not None
+        quiet = array("h", [160 if i % 2 else -160 for i in range(BLOCK)]).tobytes()
+        for _ in range(10):
+            mic.on_chunk(quiet)
+        await listener.cancel()
+        await settle(listener)
+        levels = [e["level"] for e in events if e["state"] == "level"]
+        assert levels and max(levels) >= 0.9
+
+    asyncio.run(run())
+
+
+def test_listening_interrupts_eva_voice(tmp_path: Path) -> None:
+    """話しかけたら、エヴァの読み上げの残りを捨てる(ターン番号が進む)。"""
+
+    async def run() -> None:
+        mic = FakeMic()
+        app = create_app(
+            Settings.load(tmp_path),
+            "t",
+            llm=FakeLLM(),
+            stt=FakeSTT(),
+            stt_mic=lambda: mic,
+            stt_detector=lambda: FakeDetector(),
+        )
+        before = app.state.speech._turn
+        await app.state.listener.start("hold")
+        assert app.state.speech._turn == before + 1
+        await app.state.listener.cancel()
+        await app.state.listener.aclose()
+
+    asyncio.run(run())
