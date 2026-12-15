@@ -50,26 +50,35 @@ class SileroVad:
         cfg.num_threads = 1
         self._vad: Any = sherpa_onnx.VoiceActivityDetector(cfg, buffer_size_in_seconds=60)
 
-    def speech_only(self, audio: Audio) -> Audio:
-        """録音全体から話している部分だけをつないで返す。話が無ければ空の Audio。
+    def speech_only(self, audio: Audio, pad_ms: int = 300) -> Audio:
+        """録音から「最初に話し始めた所〜最後に話し終えた所」を切り出す。話が無ければ空の Audio。
 
+        - 前後に pad_ms ずつ余白を付ける。Silero VAD は声がはっきりしてから「話し始め」とするので、
+          「ただいま」の「た」のような弱い出だしが切れてしまう(2026-12-15 の実機計測で、
+          文の頭が欠けて正確さが大きく落ちた)
+        - 途中の間(息つぎ)は消さない。区切れごとにつなぐと、言葉の間の切れ目がおかしくなるため
         16kHz でない音は受け付けない(録音は 16kHz で行う決まり。bench_stt.py も同じ)。
         """
         import numpy as np
 
         if audio.sample_rate != VAD_RATE:
             raise STTUnavailableError(f"VAD は {VAD_RATE}Hz の音だけ扱えます")
-        samples = np.frombuffer(audio.pcm, dtype="<i2").astype(np.float32) / 32768.0
+        pcm = np.frombuffer(audio.pcm, dtype="<i2")
+        samples = pcm.astype(np.float32) / 32768.0
         self._vad.reset()
         for i in range(0, len(samples), WINDOW):
             self._vad.accept_waveform(samples[i : i + WINDOW])
         self._vad.flush()  # 最後の話の終わりを確定させる
-        parts: list[Any] = []
+        first: int | None = None
+        last = 0
         while not self._vad.empty():
-            parts.append(np.asarray(self._vad.front.samples, dtype=np.float32))
+            seg = self._vad.front
+            start = int(seg.start)
+            first = start if first is None else min(first, start)
+            last = max(last, start + len(seg.samples))
             self._vad.pop()
-        if not parts:
+        if first is None:
             return Audio(pcm=b"", sample_rate=VAD_RATE)
-        joined = np.concatenate(parts)
-        pcm = (np.clip(joined, -1.0, 1.0) * 32767).astype("<i2").tobytes()
-        return Audio(pcm=pcm, sample_rate=VAD_RATE)
+        pad = VAD_RATE * pad_ms // 1000
+        cut = pcm[max(0, first - pad) : min(len(pcm), last + pad)]
+        return Audio(pcm=cut.tobytes(), sample_rate=VAD_RATE)
