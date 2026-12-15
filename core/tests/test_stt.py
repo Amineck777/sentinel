@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from sentinel_core.api.app import create_app
 from sentinel_core.settings import Settings
-from sentinel_core.stt.audio import read_wav, to_wav
+from sentinel_core.stt.audio import normalize_gain, peak_ratio, read_wav, to_wav
 from sentinel_core.stt.base import Audio, STTUnavailableError, Transcript
 from sentinel_core.stt.cer import cer, edit_distance, normalize, total_cer
 from sentinel_core.stt.factory import make_stt_engine
@@ -130,6 +130,31 @@ def test_read_wav_stereo_and_8bit() -> None:
     assert stereo.seconds == pytest.approx(0.25, abs=0.001)
     eight = read_wav(make_wav(0.1, width=1))
     assert eight.seconds == pytest.approx(0.1, abs=0.001)
+
+
+def _tone(amplitude: int, n: int = 1600) -> Audio:
+    from array import array
+
+    return Audio(
+        pcm=array("h", [amplitude if i % 2 else -amplitude for i in range(n)]).tobytes(),
+        sample_rate=16000,
+    )
+
+
+def test_normalize_gain_lifts_quiet_audio() -> None:
+    quiet = _tone(300)  # 実機の録音と同じくらい(最大の 1% ほど)
+    assert peak_ratio(quiet) == pytest.approx(300 / 32768)
+    # 30 倍まで持ち上げる(最大の 27% ほど。VAD とモデルが十分に拾える大きさ)
+    assert peak_ratio(normalize_gain(quiet)) == pytest.approx(9000 / 32768, abs=0.001)
+    # 少し小さいだけなら、最大の 5 割にそろえる
+    assert peak_ratio(normalize_gain(_tone(3000))) == pytest.approx(0.5, abs=0.01)
+    # もともと大きい音は小さくしない
+    big = _tone(30000)
+    assert normalize_gain(big) == big
+    # 無音同然の音は 30 倍まで(雑音をうるさくしない)
+    tiny = _tone(10)
+    assert peak_ratio(normalize_gain(tiny)) == pytest.approx(300 / 32768, abs=0.001)
+    assert normalize_gain(Audio(pcm=b"", sample_rate=16000)).pcm == b""
 
 
 def test_read_wav_rejects_garbage() -> None:

@@ -11,6 +11,7 @@ run のオプション:
   --models M,M   比べるモデル(既定: 入っているもの全部)
   --threads N    CPU の数(既定: config の stt.threads)
   --no-vad       録音の前後の無音を落とさない(既定は落とす。本番と同じ)
+  --no-gain      小さい録音を持ち上げない(既定は持ち上げる。本番と同じ)
   --detail       1文ずつの聞き取り結果も出す
   --hotwords W,W 出てきやすい言葉のヒント(既定: config の stt.hotwords と replace の直し先)。
                  対応しているのは Qwen3-ASR だけ。例: --hotwords エヴァ
@@ -35,7 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sentinel_core.settings import Settings
-from sentinel_core.stt.audio import read_wav, to_wav
+from sentinel_core.stt.audio import normalize_gain, peak_ratio, read_wav, to_wav
 from sentinel_core.stt.base import Audio
 from sentinel_core.stt.cer import cer, total_cer
 from sentinel_core.stt.models import MODELS, ModelSpec, is_installed, stt_dir, vad_path
@@ -81,7 +82,11 @@ def record_one() -> Audio:
 
     input("   Enter で録音を始めます…")
     with sd.RawInputStream(samplerate=RATE, channels=1, dtype="int16", callback=callback):
-        print("   ● 録音中。話し終わったら Enter")
+        # マイクが実際に音を送り始めるまで待ってから合図する(開いた直後は音が来ないことがある)
+        while not chunks:
+            sd.sleep(20)
+        sd.sleep(200)
+        print("   ● 録音中。話してください。話し終わったら Enter")
         threading.Thread(target=lambda: (input(), stop.set()), daemon=True).start()
         stop.wait()
     return Audio(pcm=b"".join(chunks), sample_rate=RATE)
@@ -103,7 +108,13 @@ def cmd_record(args: argparse.Namespace, settings: Settings) -> None:
         name = f"{i:02d}.wav"
         (out / name).write_bytes(to_wav(audio))
         rows.append(f"{name}\t{text}")
-        print(f"   保存しました({audio.seconds:.1f}秒)")
+        level = peak_ratio(audio)
+        print(f"   保存しました({audio.seconds:.1f}秒、音の大きさ {level * 100:.0f}%)")
+        if level < 0.05:
+            print(
+                "   ⚠ 音がとても小さいです。Windows の「設定 → システム → サウンド → 入力」で"
+                "マイクの音量を上げると、聞き取りが良くなります"
+            )
     (out / "refs.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
     print(f"\n録音は {out} にあります。次は: scripts\\bench_stt.py run")
 
@@ -202,13 +213,24 @@ def cmd_run(args: argparse.Namespace, settings: Settings) -> None:
             end_silence_ms=int(stt_cfg["end_silence_ms"]),
         )
     clips: list[tuple[str, str, Audio]] = []
+    levels: list[float] = []
     for name, ref in load_refs(folder):
         audio = read_wav((folder / name).read_bytes())
+        levels.append(peak_ratio(audio))
+        if not args.no_gain:
+            audio = normalize_gain(audio)  # 本番と同じく、小さい録音を持ち上げてから
         if vad is not None:
             trimmed = vad.speech_only(audio)
             audio = trimmed if trimmed.seconds > 0 else audio
         clips.append((name, ref, audio))
     total = sum(c[2].seconds for c in clips)
+    mean_level = statistics.mean(levels) if levels else 0.0
+    print(f"録音の音の大きさ: 平均 {mean_level * 100:.1f}%(最大を100%として)")
+    if mean_level < 0.05:
+        print(
+            "⚠ マイクの音がとても小さいです。"
+            "Windows のマイクの音量を上げると、聞き取りが良くなります"
+        )
     print(f"{len(clips)} 文(合計 {total:.1f}秒)を {len(specs)} モデルで比べます(CPU {threads})\n")
 
     stt_cfg = settings.data["stt"]
@@ -256,6 +278,7 @@ def main() -> None:
     run.add_argument("--models")
     run.add_argument("--threads", type=int, default=0)
     run.add_argument("--no-vad", action="store_true")
+    run.add_argument("--no-gain", action="store_true")
     run.add_argument("--detail", action="store_true")
     run.add_argument("--hotwords", default=None)
     args = ap.parse_args()
