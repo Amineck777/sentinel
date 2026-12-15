@@ -1,0 +1,342 @@
+"""音声入力 PR2: マイクで聞いて、文字にして、チャットへ送る流れ(stt/listener.py)。
+
+本物のマイク・VAD・モデルは使わない。偽のマイクに決まった音を流し、
+偽の見分け役(音が大きければ「話している」)と偽のエンジンで、全部の場合を確かめる。
+時間は受け取った音の長さで数えるので、テストは待たずに終わる。
+"""
+
+from __future__ import annotations
+
+import asyncio
+from array import array
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from sentinel_core.api.app import create_app
+from sentinel_core.events import EventHub
+from sentinel_core.settings import DEFAULTS, Settings
+from sentinel_core.stt.base import Audio, STTUnavailableError, Transcript
+from sentinel_core.stt.listener import VoiceListener
+from sentinel_core.stt.mic import BLOCK
+
+CHUNK_S = BLOCK / 16000  # 1回分の音の長さ(32ミリ秒)
+
+
+def chunk(loud: bool) -> bytes:
+    """32ミリ秒分の音。loud なら話し声のつもり(大きい音)、そうでなければ無音。"""
+    amp = 3000 if loud else 0
+    return array("h", [amp if i % 2 else -amp for i in range(BLOCK)]).tobytes()
+
+
+class FakeMic:
+    def __init__(self) -> None:
+        self.on_chunk: Callable[[bytes], None] | None = None
+        self.opened = 0
+        self.closed = 0
+
+    def open(self, on_chunk: Callable[[bytes], None]) -> None:
+        self.on_chunk = on_chunk
+        self.opened += 1
+
+    def close(self) -> None:
+        self.closed += 1
+
+    def feed(self, seconds: float, loud: bool) -> None:
+        assert self.on_chunk is not None
+        for _ in range(round(seconds / CHUNK_S)):
+            self.on_chunk(chunk(loud))
+
+
+class FakeDetector:
+    """大きい音なら話している。黙ってから silence_chunks 回たったら「話していない」に戻る
+    (本物の VAD が end_silence_ms のあいだ話していると言い続けるのと同じふるまい)。"""
+
+    def __init__(self, silence_chunks: int = 19) -> None:
+        self.silence_chunks = silence_chunks  # 19 × 32ms ≒ 0.6秒
+        self.quiet = 0
+        self.speaking = False
+
+    def reset(self) -> None:
+        self.quiet = 0
+        self.speaking = False
+
+    def feed(self, pcm: bytes) -> bool:
+        loud = max(array("h", pcm)) > 1000
+        if loud:
+            self.speaking = True
+            self.quiet = 0
+        elif self.speaking:
+            self.quiet += 1
+            if self.quiet >= self.silence_chunks:
+                self.speaking = False
+        return self.speaking
+
+
+class FakeSTT:
+    name = "fake"
+    model = "fake-model"
+
+    def __init__(self, text: str = "明日の天気を調べて", installed: bool = True) -> None:
+        self.text = text
+        self.installed = installed
+        self.heard: list[Audio] = []
+        self.unloaded = 0
+        self.warmups = 0
+        self._loaded = False
+
+    def is_installed(self) -> bool:
+        return self.installed
+
+    @property
+    def loaded(self) -> bool:
+        return self._loaded
+
+    async def transcribe(self, audio: Audio) -> Transcript:
+        self._loaded = True
+        if audio.seconds == 0:  # 聞き始めの先読み(読み込みだけ)
+            self.warmups += 1
+            return Transcript(text="", audio_seconds=0.0, elapsed_ms=0, load_ms=900)
+        self.heard.append(audio)
+        return Transcript(text=self.text, audio_seconds=audio.seconds, elapsed_ms=420, load_ms=0)
+
+    async def unload(self) -> None:
+        self._loaded = False
+        self.unloaded += 1
+
+
+def make(
+    text: str = "明日の天気を調べて",
+    detector: bool = True,
+    **cfg_over: Any,
+) -> tuple[VoiceListener, FakeMic, FakeSTT, list[tuple[str, dict[str, Any]]], list[dict[str, Any]]]:
+    hub = EventHub()
+    events: list[dict[str, Any]] = []
+    q = hub.subscribe()
+    mic = FakeMic()
+    engine = FakeSTT(text)
+    sent: list[tuple[str, dict[str, Any]]] = []
+    cfg = {**DEFAULTS["stt"], **cfg_over}
+    listener = VoiceListener(
+        engine=engine,
+        hub=hub,
+        start_chat=lambda t, info: sent.append((t, info)),
+        mic_factory=lambda: mic,
+        detector_factory=(lambda: FakeDetector()) if detector else (lambda: None),
+        trimmer=None,
+        cfg=cfg,
+    )
+
+    def drain() -> None:
+        while not q.empty():
+            ev = q.get_nowait()
+            if ev is not None:
+                events.append(ev)
+
+    listener._drain = drain  # type: ignore[attr-defined]
+    return listener, mic, engine, sent, events
+
+
+async def settle(listener: VoiceListener) -> None:
+    await listener.wait_idle()
+    listener._drain()  # type: ignore[attr-defined]
+
+
+def states(events: list[dict[str, Any]]) -> list[str]:
+    return [e["state"] for e in events if e["state"] != "level"]
+
+
+def test_toggle_ends_by_itself_after_silence() -> None:
+    async def run() -> None:
+        listener, mic, engine, sent, events = make()
+        await listener.start("toggle")
+        assert listener.state == "listening" and mic.opened == 1
+        await asyncio.sleep(0)
+        assert engine.warmups == 1  # 話している間にモデルを読み込んでおく
+        mic.feed(0.3, loud=False)
+        mic.feed(1.5, loud=True)  # 話す
+        mic.feed(1.0, loud=False)  # 黙る → 0.6秒で自動で終わる
+        await settle(listener)
+        assert mic.closed == 1
+        assert listener.state == "idle"
+        assert sent == [
+            (
+                "明日の天気を調べて",
+                {
+                    "input": "voice",
+                    "stt_ms": 420,
+                    "stt_load_ms": 0,
+                    "heard_s": pytest.approx(2.4, abs=0.1),
+                    "end": "silence",
+                },
+            )
+        ]
+        assert states(events) == ["listening", "transcribing", "text", "idle"]
+        assert any(e["state"] == "level" for e in events)
+        # 終わったあとに遅れて届いた音は捨てる
+        mic.feed(0.5, loud=True)
+        assert len(engine.heard) == 1
+
+    asyncio.run(run())
+
+
+def test_hold_waits_for_release() -> None:
+    async def run() -> None:
+        listener, mic, _, sent, _ = make()
+        await listener.start("hold")
+        mic.feed(1.0, loud=True)
+        mic.feed(2.0, loud=False)  # 長押しは黙っても終わらない
+        assert listener.state == "listening"
+        await listener.stop()  # キーを離した
+        await settle(listener)
+        assert sent and sent[0][1]["end"] == "stopped"
+
+    asyncio.run(run())
+
+
+def test_no_speech_times_out_without_sending() -> None:
+    async def run() -> None:
+        listener, mic, engine, sent, events = make(no_speech_timeout_s=2)
+        await listener.start("toggle")
+        mic.feed(2.5, loud=False)
+        await settle(listener)
+        assert listener.state == "idle" and mic.closed == 1
+        assert sent == [] and engine.heard == []
+        assert events[-1] == {**events[-1], "state": "idle", "reason": "no_speech"}
+
+    asyncio.run(run())
+
+
+def test_max_seconds_cuts_off() -> None:
+    async def run() -> None:
+        listener, mic, _, sent, _ = make(max_seconds=3)
+        await listener.start("hold")
+        mic.feed(5.0, loud=True)
+        await settle(listener)
+        assert sent and sent[0][1]["end"] == "max_seconds"
+        assert sent[0][1]["heard_s"] == pytest.approx(3.0, abs=0.05)
+
+    asyncio.run(run())
+
+
+def test_filler_is_not_sent() -> None:
+    async def run() -> None:
+        listener, mic, _, sent, events = make(text="えーと")
+        await listener.start("toggle")
+        mic.feed(1.0, loud=True)
+        mic.feed(1.0, loud=False)
+        await settle(listener)
+        assert sent == []
+        assert "empty" in states(events)
+
+    asyncio.run(run())
+
+
+def test_replacement_applied_before_sending() -> None:
+    async def run() -> None:
+        listener, mic, _, sent, _ = make(text="エバ、おはよう", replace={"エバ": "エヴァ"})
+        await listener.start("hold")
+        mic.feed(1.0, loud=True)
+        await listener.stop()
+        await settle(listener)
+        assert sent[0][0] == "エヴァ、おはよう"
+
+    asyncio.run(run())
+
+
+def test_cancel_discards() -> None:
+    async def run() -> None:
+        listener, mic, engine, sent, events = make()
+        await listener.start("hold")
+        mic.feed(1.0, loud=True)
+        await listener.cancel()
+        await settle(listener)
+        assert sent == [] and engine.heard == [] and mic.closed == 1
+        assert states(events)[-1] == "idle"
+
+    asyncio.run(run())
+
+
+def test_without_detector_toggle_needs_second_press() -> None:
+    # sherpa-onnx の VAD が無い PC: トグルは自動で終わらない(もう一度押して終える)
+    async def run() -> None:
+        listener, mic, _, sent, _ = make(detector=False)
+        await listener.start("toggle")
+        mic.feed(1.0, loud=True)
+        mic.feed(10.0, loud=False)
+        assert listener.state == "listening"
+        await listener.stop()
+        await settle(listener)
+        assert sent
+
+    asyncio.run(run())
+
+
+def test_start_twice_is_noop_and_missing_model_errors() -> None:
+    async def run() -> None:
+        listener, mic, engine, _, _ = make()
+        await listener.start("toggle")
+        assert (await listener.start("hold"))["mode"] == "toggle"
+        assert mic.opened == 1
+        await listener.cancel()
+        engine.installed = False
+        with pytest.raises(STTUnavailableError):
+            await listener.start("toggle")
+
+    asyncio.run(run())
+
+
+def test_unload_after_idle_minutes() -> None:
+    async def run() -> None:
+        listener, mic, engine, _, _ = make(keep_loaded_minutes=0.001)  # 0.06秒
+        await listener.start("hold")
+        mic.feed(0.5, loud=True)
+        await listener.stop()
+        await settle(listener)
+        await asyncio.sleep(0.15)
+        assert engine.unloaded == 1
+
+    asyncio.run(run())
+
+
+class FakeLLM:
+    async def stream_chat(self, messages: Any, *, model: Any = None) -> Any:
+        yield "はい、マスター。"
+
+    async def is_reachable(self) -> bool:
+        return False
+
+
+def test_voice_turn_goes_to_chat_and_timings(tmp_path: Path) -> None:
+    """聞き取った文がチャットのターンになり、観測ログに聞き取りの時間が残る。"""
+
+    async def run() -> None:
+        mic = FakeMic()
+        app = create_app(
+            Settings.load(tmp_path),
+            "t",
+            llm=FakeLLM(),
+            # 「調べて」だと検索が動くので、ふつうの挨拶にする
+            stt=FakeSTT("おはよう、エヴァ"),
+            stt_mic=lambda: mic,
+            stt_detector=lambda: FakeDetector(),
+        )
+        listener: VoiceListener = app.state.listener
+        await listener.start("toggle")
+        mic.feed(1.0, loud=True)
+        mic.feed(1.0, loud=False)
+        await listener.wait_idle()
+        await app.state.chat.wait_idle()
+        sid = app.state.chat.current_session()
+        msgs = app.state.store.history(sid)
+        assert [m["role"] for m in msgs][-2:] == ["user", "assistant"]
+        assert msgs[-2]["content"] == "おはよう、エヴァ"
+        timings = app.state.store.recent_timings(1)[0]["timings"]
+        assert timings["spans"]["stt"] == 420
+        assert timings["input"] == "voice"
+        assert timings["stt"]["end"] == "silence"
+        await listener.aclose()
+
+    asyncio.run(run())

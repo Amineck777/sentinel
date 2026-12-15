@@ -829,7 +829,7 @@ fixed ばかりなら `GET /v1/proactive` の recent で確かめ、合図の文
 量の段階(`proactive/config.py` の `VOLUMES`): 控えめ 120分・1日3回 / ふつう 60分・6回 / 多め 30分・12回 / 切る。
 決まったセリフは `proactive/lines.py`。キャラ Pack の `character.yaml` の `lines:` に同じ鍵(`proactive_day_start` など)で書けば上書きできる。
 
-## 声で話す(ADR 0125。音声入力。PR1 = 土台と計測、PR2〜 で聞く流れ・キー・画面)
+## 声で話す(ADR 0125。音声入力。PR1 = 土台と計測、PR2 = コアで聞く流れ、PR3〜 でキー・画面)
 
 設計: Claude Doc「音声入力(STT)設計書 v0.1」。2026-12-14 に悠斗が決定: 推奨8点すべて、「ずっと聞く」は将来の拡張。
 進め方: **PR ごとにマージ → Windows 実機テスト → 次の PR**。
@@ -850,6 +850,15 @@ fixed ばかりなら `GET /v1/proactive` の recent で確かめ、合図の文
 クラウドの CPU 4つでの参考(2026-12-14、見本の5秒の文): qwen3-asr-0.6b 1.1秒・RAM +1.4GB、whisper-turbo 1.5秒・+1.9GB、
 sense-voice 0.1秒・+0.4GB(正確さは落ちる)。i5-14400F ではもっと速い見込み。
 
+### マイクで聞く流れ(PR2。`stt/listener.py`・`stt/mic.py`・`stt/detector.py`)
+
+- 試す: `core\.venv\Scripts\python.exe scripts\bench_stt.py listen`(Enter で聞き始め、黙ると自動で終わって文字が出る。チャットには送らない)
+- API: `POST /v1/stt/listen`(`{"mode": "toggle" | "hold"}`)→ `POST /v1/stt/listen/stop`(長押しを離した)/ `cancel`。`GET /v1/stt/devices` でマイクの一覧
+- WS `{"type": "stt", "state": ...}`: listening → level(0.1秒ごと、0〜1)→ transcribing → text / empty / error → idle(取りやめは `reason: "no_speech"` など)
+- 聞き取った文は `ChatService.start_turn` へ。観測ログの timings に `spans.stt`(聞き取りの ms)・`input: "voice"`・`stt.end`(silence / stopped / max_seconds)が入る
+- 聞き始めたらモデルを裏で先に読み込む(話している間に読み込みが終わる)。使わずに `keep_loaded_minutes` 過ぎたら外す
+- 話し声の見分け(Silero VAD)は、その回で一番大きかった音に合わせて最大30倍まで持ち上げてから見る(マイクの音量が小さい PC のため)
+
 ### 調整値(config.yaml の `stt:`。正は `core/sentinel_core/settings.py`)
 
 | 値 | 初期値 | 意味 | こう感じたら |
@@ -860,6 +869,8 @@ sense-voice 0.1秒・+0.4GB(正確さは落ちる)。i5-14400F ではもっと�
 | `vad_threshold` | 0.5 | 「話している」とみなす確からしさ | 雑音で聞き始める → 0.6〜0.7。小声が切れる → 0.4 |
 | `end_silence_ms` | 600 | これだけ黙ったら話し終わり | 息つぎで切れる → 800。終わってから送るまで遅い → 450 |
 | `max_seconds` | 30 | 1回に聞く長さの上限 | 長く話したい → 60 |
+| `no_speech_timeout_s` | 8 | 聞き始めて話さないまま、これだけ過ぎたら取りやめ | 考えてから話したい → 15。0 で取りやめない |
+| `mic_device` | null | マイクの番号か名前(null = Windows の既定) | 別のマイクを使う → `bench_stt.py listen` の一覧の番号 |
 | `keep_loaded_minutes` | 10 | 使わなければモデルを外す分数 | 毎回の読み込み(数秒)が気になる → 60 |
 | `replace` | {} | よく聞き間違える言葉の直し方 `{"エバ": "エヴァ"}` | 名前などが毎回違う字になる → 足す(「例えば」を壊すような短すぎる言葉は避ける) |
 | `hotwords` | [] | 出てきやすい言葉(Qwen3-ASR へヒント) | 固有名詞を外す → 足す |

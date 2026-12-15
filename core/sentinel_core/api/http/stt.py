@@ -1,17 +1,20 @@
 """音声入力(STT、ADR 0125)の状態と、WAV を1つ文字にする API。
 
-PR1 では計測とマイクテストの土台として「WAV を送ると文字が返る」だけを用意する。
-マイクを開いて聞く流れ(/stt/listen)は PR2 で足す。
+- PR1: 計測とマイクテストの土台として「WAV を送ると文字が返る」
+- PR2: マイクを開いて聞く流れ(/stt/listen・stop・cancel)。結果は WS の {"type": "stt"} で届く
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
 
 from sentinel_core.stt.audio import normalize_gain, read_wav
 from sentinel_core.stt.base import STTEngine, STTUnavailableError
+from sentinel_core.stt.listener import VoiceListener
+from sentinel_core.stt.mic import list_input_devices
 from sentinel_core.stt.textfix import clean_transcript
 
 router = APIRouter()
@@ -29,13 +32,15 @@ def _engine(request: Request) -> STTEngine | None:
 async def get_stt(request: Request) -> dict[str, Any]:
     """エンジン・モデル・入っているか・読み込み済みか。"""
     engine = _engine(request)
+    listening = request.app.state.listener.status()
     if engine is None:
-        return {"engine": None, "model": None, "installed": False, "loaded": False}
+        return {"engine": None, "model": None, "installed": False, "loaded": False, **listening}
     return {
         "engine": engine.name,
         "model": engine.model,
         "installed": engine.is_installed(),
         "loaded": engine.loaded,
+        **listening,  # state(idle / listening / transcribing)と mode
     }
 
 
@@ -69,3 +74,43 @@ async def transcribe(request: Request) -> dict[str, Any]:
         "elapsed_ms": result.elapsed_ms,
         "load_ms": result.load_ms,
     }
+
+
+# ---------- マイクで聞く(PR2) ----------
+
+
+class ListenIn(BaseModel):
+    # toggle = 押して話し、黙ったら自動で終わる / hold = 押している間だけ(離したら stop)
+    mode: Literal["toggle", "hold"] = "toggle"
+
+
+@router.post("/stt/listen")
+async def listen_start(body: ListenIn, request: Request) -> dict[str, Any]:
+    """聞き始める。結果(聞き取った文・送ったか)は WS の {"type": "stt"} で届く。"""
+    listener: VoiceListener = request.app.state.listener
+    try:
+        return await listener.start(body.mode)
+    except STTUnavailableError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
+
+
+@router.post("/stt/listen/stop")
+async def listen_stop(request: Request) -> dict[str, Any]:
+    """聞くのを終えて文字にする(長押しのキーを離したとき)。文字にし終わるまで待って返す。"""
+    listener: VoiceListener = request.app.state.listener
+    await listener.stop()
+    return listener.status()
+
+
+@router.post("/stt/listen/cancel")
+async def listen_cancel(request: Request) -> dict[str, Any]:
+    """聞いた音を捨てて終える。"""
+    listener: VoiceListener = request.app.state.listener
+    await listener.cancel()
+    return listener.status()
+
+
+@router.get("/stt/devices")
+async def devices() -> dict[str, Any]:
+    """入力に使えるマイクの一覧(config の stt.mic_device に番号か名前を書く)。"""
+    return {"devices": list_input_devices()}

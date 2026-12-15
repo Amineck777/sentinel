@@ -246,7 +246,14 @@ def test_api_status_and_transcribe(tmp_path: Path) -> None:
     fake = FakeSTT("エバ、明日の天気を調べて")
     with _client(tmp_path, fake, {"replace": {"エバ": "エヴァ"}}) as c:
         st = c.get("/v1/stt", headers=H).json()
-        assert st == {"engine": "fake", "model": "fake-model", "installed": True, "loaded": False}
+        assert st == {
+            "engine": "fake",
+            "model": "fake-model",
+            "installed": True,
+            "loaded": False,
+            "state": "idle",
+            "mode": None,
+        }
         r = c.post("/v1/stt/transcribe", headers=H, content=make_wav(1.0))
         assert r.status_code == 200
         body = r.json()

@@ -22,6 +22,7 @@ from typing import Any
 # ログ1行と集計表で使う、段階の日本語名(並び順もこの順)。
 # ここに無い名前も記録はできる(表示では名前そのままで出る)
 LABELS: dict[str, str] = {
+    "stt": "聞き取り",  # 声で話しかけたターンだけ(ADR 0125)。ターンの開始より前にかかった時間
     "search": "検索",
     "history": "履歴",
     "recall": "記憶",
@@ -92,7 +93,7 @@ def summary_line(timings: dict[str, Any]) -> str:
     marks: dict[str, int] = timings.get("marks") or {}
     spans: dict[str, int] = timings.get("spans") or {}
     parts: list[str] = []
-    for key in ("search", "history", "recall", "affect", "save", "tts_first", "tts_total"):
+    for key in ("stt", "search", "history", "recall", "affect", "save", "tts_first", "tts_total"):
         if key in spans:
             parts.append(f"{LABELS[key]} {spans[key]}ms")
     for key in ("prompt", "llm_first", "first_token", "llm_done", "first_audio", "audio_done"):

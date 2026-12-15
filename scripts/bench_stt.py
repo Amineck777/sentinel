@@ -7,6 +7,9 @@
        core\\.venv\\Scripts\\python.exe scripts\\bench_stt.py run
      アプリ(と Ollama の e4b)を起動したままで測ると、ふだん使うときの速さに近くなる
 
+マイクで聞く流れ(PR2)を試す(Enter で聞き始め、黙ると自動で終わって文字が出る。チャットには送らない):
+       core\\.venv\\Scripts\\python.exe scripts\\bench_stt.py listen
+
 run のオプション:
   --models M,M   比べるモデル(既定: 入っているもの全部)
   --threads N    CPU の数(既定: config の stt.threads)
@@ -266,6 +269,81 @@ def cmd_run(args: argparse.Namespace, settings: Settings) -> None:
                 print(f"{mark}{name} {c * 100:5.1f}%  正解「{ref}」\n{'':12}聞取「{hyp}」")
 
 
+# ---------- マイクで聞く流れを試す(PR2) ----------
+
+
+def cmd_listen(args: argparse.Namespace, settings: Settings) -> None:
+    """本番と同じ VoiceListener で、マイク → 話し終わりの自動判定 → 文字 までを試す。"""
+    from sentinel_core.events import EventHub
+    from sentinel_core.stt.detector import SileroDetector
+    from sentinel_core.stt.factory import make_stt_engine
+    from sentinel_core.stt.listener import VoiceListener
+    from sentinel_core.stt.mic import SoundDeviceMic, list_input_devices
+    from sentinel_core.stt.vad import SileroVad
+
+    cfg = settings.data["stt"]
+    base = stt_dir(settings.data_dir, cfg.get("dir"))
+    engine = make_stt_engine(cfg, settings.data_dir)
+    if engine is None:
+        raise SystemExit("config の stt.engine が none です")
+    print("マイク一覧(config の stt.mic_device に番号を書くと選べる):")
+    for d in list_input_devices():
+        print(f"  {d['id']:3} {'*' if d['default'] else ' '} {d['name']}")
+    vad = SileroVad(
+        vad_path(base),
+        threshold=float(cfg["vad_threshold"]),
+        end_silence_ms=int(cfg["end_silence_ms"]),
+    )
+
+    async def run() -> None:
+        hub = EventHub()
+        q = hub.subscribe()
+        listener = VoiceListener(
+            engine=engine,
+            hub=hub,
+            start_chat=lambda text, info: print(f"\n   → チャットへ送る文「{text}」 {info}"),
+            mic_factory=lambda: SoundDeviceMic(cfg.get("mic_device")),
+            detector_factory=lambda: SileroDetector(
+                vad_path(base),
+                threshold=float(cfg["vad_threshold"]),
+                end_silence_ms=int(cfg["end_silence_ms"]),
+            ),
+            trimmer=vad.speech_only,
+            cfg=cfg,
+        )
+        loop = asyncio.get_running_loop()
+        while True:
+            line = await loop.run_in_executor(None, input, "\nEnter で聞き始めます(q で終わる): ")
+            if line.strip().lower() == "q":
+                break
+            await listener.start("toggle")
+            while True:
+                ev = await q.get()
+                if ev is None:
+                    break
+                st = ev["state"]
+                if st == "level":
+                    bar = "#" * int(ev["level"] * 30)
+                    print(f"\r   音量 {bar:<30}", end="", flush=True)
+                elif st == "listening":
+                    print("   ● 聞いています。話してください(黙ると自動で終わります)")
+                elif st == "transcribing":
+                    print(f"\n   文字にしています…({ev.get('reason')})")
+                elif st == "text":
+                    print(f"   聞き取り「{ev['text']}」")
+                elif st == "empty":
+                    print(f"   (送らない聞き取り: 「{ev.get('raw_text')}」)")
+                elif st == "error":
+                    print(f"   ⚠ {ev['message']}")
+                elif st == "idle":
+                    if ev.get("reason") == "no_speech":
+                        print("\n   話し声が無かったので取りやめました")
+                    break
+        await listener.aclose()
+
+    asyncio.run(run())
+
+
 def main() -> None:
     if sys.platform == "win32":
         # Windows の古いコンソールでも日本語と記号が化けないように
@@ -281,10 +359,13 @@ def main() -> None:
     run.add_argument("--no-gain", action="store_true")
     run.add_argument("--detail", action="store_true")
     run.add_argument("--hotwords", default=None)
+    sub.add_parser("listen", help="マイクで聞く流れ(自動で話し終わりを見る)を試す")
     args = ap.parse_args()
     settings = Settings.load()
     if args.cmd == "record":
         cmd_record(args, settings)
+    elif args.cmd == "listen":
+        cmd_listen(args, settings)
     else:
         cmd_run(args, settings)
 
