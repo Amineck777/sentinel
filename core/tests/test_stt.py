@@ -94,6 +94,17 @@ def test_cer_basics() -> None:
     assert cer("", "何か") == 1.0
 
 
+def test_cer_kanji_numbers() -> None:
+    from sentinel_core.stt.cer import kanji_to_digits
+
+    assert kanji_to_digits("十二月二十四日") == "12月24日"
+    assert kanji_to_digits("三千五百円と二万五千") == "3500円と25000"
+    assert kanji_to_digits("一二三") == "123"
+    # 書き方が違うだけなら誤りにしない
+    assert cer("十五分後に声をかけて。", "15分後に声をかけて") == 0.0
+    assert cer("三十分だけ休むね", "30 分だけ休むね") == 0.0
+
+
 def test_total_cer_weights_by_length() -> None:
     # 誤りの合計(1) ÷ 正解の文字数の合計(10)。文ごとの平均(0.1)と同じになる例と違う例
     assert total_cer([("あいうえお", "あいうえお"), ("かきくけこ", "かきくけご")]) == pytest.approx(

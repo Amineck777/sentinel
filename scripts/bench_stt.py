@@ -12,6 +12,12 @@ run のオプション:
   --threads N    CPU の数(既定: config の stt.threads)
   --no-vad       録音の前後の無音を落とさない(既定は落とす。本番と同じ)
   --detail       1文ずつの聞き取り結果も出す
+  --hotwords W,W 出てきやすい言葉のヒント(既定: config の stt.hotwords と replace の直し先)。
+                 対応しているのは Qwen3-ASR だけ。例: --hotwords エヴァ
+                 ヒントは他の言葉の聞き取りを崩すこともある(見本の文で「持ち合わせ」が「用い合わせ」に
+                 なった)ので、ありとなしの両方で測ってから config に入れる
+聞き取った文には config の stt.replace(言い直し辞書)を当ててから採点する
+(本番で送る文と同じにするため)。
 
 録音は {APP_DATA}/sentinel/stt/bench/ に置く(自分の声なので git にもネットにも出さない)。
 正解の文は同じ場所の refs.tsv(ファイル名<TAB>文)。言い間違えたら refs.tsv を直せばよい。
@@ -34,6 +40,7 @@ from sentinel_core.stt.base import Audio
 from sentinel_core.stt.cer import cer, total_cer
 from sentinel_core.stt.models import MODELS, ModelSpec, is_installed, stt_dir, vad_path
 from sentinel_core.stt.sherpa_engine import SherpaOnnxEngine
+from sentinel_core.stt.textfix import apply_replacements, hotwords_from
 
 RATE = 16000  # 録音のサンプリング周波数(VAD と同じ)
 
@@ -136,9 +143,14 @@ def load_refs(folder: Path) -> list[tuple[str, str]]:
 
 
 async def bench_model(
-    base: Path, spec: ModelSpec, clips: list[tuple[str, str, Audio]], threads: int
+    base: Path,
+    spec: ModelSpec,
+    clips: list[tuple[str, str, Audio]],
+    threads: int,
+    hotwords: list[str],
+    replace: dict[str, str],
 ) -> Row:
-    engine = SherpaOnnxEngine(base, spec, threads=threads)
+    engine = SherpaOnnxEngine(base, spec, threads=threads, hotwords=hotwords)
     before = _rss_mb()
     # 1回目は読み込みを含むので、まず読み込みだけ測る(1つ目の録音で)
     first = await engine.transcribe(clips[0][2])
@@ -151,8 +163,9 @@ async def bench_model(
         r = await engine.transcribe(audio)
         times.append(r.elapsed_ms / 1000)
         audio_total += r.audio_seconds
-        pairs.append((ref, r.text))
-        details.append((name, ref, r.text, cer(ref, r.text)))
+        text = apply_replacements(r.text, replace)  # 本番と同じく言い直し辞書を当てる
+        pairs.append((ref, text))
+        details.append((name, ref, text, cer(ref, text)))
     await engine.unload()
     return Row(
         model=spec.id,
@@ -198,10 +211,19 @@ def cmd_run(args: argparse.Namespace, settings: Settings) -> None:
     total = sum(c[2].seconds for c in clips)
     print(f"{len(clips)} 文(合計 {total:.1f}秒)を {len(specs)} モデルで比べます(CPU {threads})\n")
 
+    stt_cfg = settings.data["stt"]
+    replace: dict[str, str] = dict(stt_cfg.get("replace") or {})
+    if args.hotwords is None:
+        # 既定: 本番と同じく config のヒントと辞書の直し先
+        hotwords = hotwords_from(replace, stt_cfg.get("hotwords") or [])
+    else:
+        hotwords = [w.strip() for w in args.hotwords.split(",") if w.strip()]
+    print(f"言葉のヒント: {', '.join(hotwords) or 'なし'}(Qwen3-ASR だけが使う)\n")
+
     rows = []
     for spec in specs:
         print(f"- {spec.id} …", flush=True)
-        rows.append(asyncio.run(bench_model(base, spec, clips, threads)))
+        rows.append(asyncio.run(bench_model(base, spec, clips, threads, hotwords, replace)))
 
     print(
         "\n| モデル | CER(低いほど正確) | 1文の平均 | 1文の最大 | 速さ(RTF) | 読み込み | RAM 増 |"
@@ -213,6 +235,7 @@ def cmd_run(args: argparse.Namespace, settings: Settings) -> None:
             f"| {r.rtf:.2f} | {r.load_s:.1f}秒 | {r.ram_mb:.0f} MB |"
         )
     print("\n目安: CER 10% 以下・1文の平均 1.0秒以下なら合格(設計書 §4)。")
+    print("採点: 句読点・空白・全角半角・漢数字と算用数字の違い(十五分=15分)は誤りにしない。")
     if args.detail:
         for r in rows:
             print(f"\n## {r.model}")
@@ -234,6 +257,7 @@ def main() -> None:
     run.add_argument("--threads", type=int, default=0)
     run.add_argument("--no-vad", action="store_true")
     run.add_argument("--detail", action="store_true")
+    run.add_argument("--hotwords", default=None)
     args = ap.parse_args()
     settings = Settings.load()
     if args.cmd == "record":
