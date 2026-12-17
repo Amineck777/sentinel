@@ -9,6 +9,7 @@ import {
 } from "../avatar/cueChannel";
 import { answerBody, type ApprovalAnswer, type ApprovalView } from "../approval/approval";
 import type { VoicePlayer } from "../voice/voicePlayer";
+import { publishStt, type SttEvent } from "../voice/voiceInput";
 import { Msg, Searching } from "./types";
 import { notifyOs } from "../proactive/proactive";
 import { isTauri } from "../settings/shellSettings";
@@ -41,6 +42,8 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
   const sessionRef = useRef<string | null>(null);
   // いまのターンの計測(送信した時刻と、最初の字・最初の声が届いた時刻)
   const clockRef = useRef<TurnClock | null>(null);
+  // 「送る前に確かめる」で聞き取った文。入力欄に入れる(n は同じ文が続いても入れ直すための番号)
+  const [draft, setDraft] = useState<{ text: string; n: number } | null>(null);
 
   /** 承認のカードと吹き出しを出す / 消す */
   const showApproval = useCallback(
@@ -57,6 +60,41 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
       );
     },
     [director],
+  );
+
+  /**
+   * 声で話す(ADR 0125)。聞いている様子は入力欄・歯車・アバターへ配り、
+   * 聞き取った文はチャットに「マスターの発言」として足す(コアがもう会話に送っている)。
+   * マイクテスト(test)の回は歯車だけが見る
+   */
+  const handleStt = useCallback(
+    (e: SttEvent) => {
+      publishStt(e);
+      if (e.test) return;
+      director.mic(e);
+      if (e.state === "text" && e.text) {
+        if (e.sent) {
+          if (e.session_id) sessionRef.current = e.session_id;
+          player.stop();
+          director.startTurn(true);
+          clockRef.current = { sentAt: performance.now() };
+          setMsgs((prev) => [...prev, { role: "user", text: e.text ?? "", voice: true }]);
+        } else {
+          // 送る前に確かめる: 入力欄に入れて、マスターが直して送る
+          setDraft((d) => ({ text: e.text ?? "", n: (d?.n ?? 0) + 1 }));
+        }
+      } else if (e.state === "empty") {
+        setMsgs((prev) => [...prev, { role: "system", text: "うまく聞き取れませんでした。" }]);
+      } else if (e.state === "idle" && e.reason === "no_speech") {
+        setMsgs((prev) => [
+          ...prev,
+          { role: "system", text: "話し声が聞こえなかったので、聞くのをやめました。" },
+        ]);
+      } else if (e.state === "error") {
+        setMsgs((prev) => [...prev, { role: "assistant", text: `⚠ 声で話せません: ${e.message}` }]);
+      }
+    },
+    [director, player],
   );
 
   useEffect(() => {
@@ -138,6 +176,8 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
         // 触れ合いの一言の差し替え。会話のログには出さず、アバターの吹き出しだけ(声なら lipsync 側)
         if (e.session_id && sessionRef.current && e.session_id !== sessionRef.current) return;
         director.touchReply(e.line, e.face, e.spoke);
+      } else if (e.type === "stt") {
+        handleStt(e);
       } else if (e.type === "timer_done") {
         // タイマーの知らせ。エヴァの発言としてチャットに残し、声で読まないときは吹き出しにも出す
         setMsgs((prev) => [...prev, { role: "assistant", text: e.line }]);
@@ -161,7 +201,7 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
         setMsgs((prev) => [...prev, msg]);
       }
     });
-  }, [core, player, director, showApproval]);
+  }, [core, player, director, showApproval, handleStt]);
 
   // つながったとき・つなぎ直したときに、待っている承認を取り直す(WS の知らせを取りこぼしても答えられる)
   useEffect(() => {
@@ -278,5 +318,18 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
     sessionRef.current = null;
   };
 
-  return { msgs, searching, approval, answerApproval, send, greet, resetSession } as const;
+  /** 今の会話の ID(声で話すときに、同じ会話へ続けるためコアへ渡す) */
+  const sessionId = useCallback(() => sessionRef.current, []);
+
+  return {
+    msgs,
+    searching,
+    approval,
+    answerApproval,
+    send,
+    greet,
+    resetSession,
+    sessionId,
+    draft,
+  } as const;
 }

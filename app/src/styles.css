@@ -145,12 +145,38 @@ body {
   border: 1px solid var(--line);
 }
 
-/* 声で話すキーの失敗(ADR 0125 PR3。見せ方は PR4 で整える) */
-.voice-key-error {
+/* 声で話す(ADR 0125)。入力欄の上の一行: 聞いている・文字にしている・失敗 */
+.mic-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 0;
   padding: 4px 16px;
   font-size: 12px;
+  color: var(--text-dim);
+}
+.mic-status--error {
   color: var(--danger);
+}
+.mic-status__bar {
+  width: 96px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+.mic-status__bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.08s linear;
+}
+/* 声で送った発言の小さな印 */
+.bubble__voice {
+  display: inline-flex;
+  vertical-align: -2px;
+  margin-right: 6px;
+  opacity: 0.7;
 }
 
 /* --- 入力 --- */

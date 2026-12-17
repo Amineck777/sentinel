@@ -862,11 +862,21 @@ sense-voice 0.1秒・+0.4GB(正確さは落ちる)。i5-14400F ではもっと�
 
 ### 声で話すキー(PR3。`app/src-tauri/src/voice_key.rs`・`app/src/features/voice/voiceKey.ts`)
 
-- 既定は **Alt+Q**。使えなければ Ctrl+Alt+Q → Ctrl+Shift+Q。環境変数 `SENTINEL_VOICE_HOTKEY` で変えられる(歯車での変更は PR4)
+- 既定は **Alt+Q**。使えなければ Ctrl+Alt+Q → Ctrl+Shift+Q。環境変数 `SENTINEL_VOICE_HOTKEY` で変えられる(歯車での変更は「キー操作」の機能でまとめて作る)
 - **長く押す** = 押している間だけ聞き、離したら送る。**短く押して離す**(0.4秒未満)= 黙ったら自動で送る。もう一度押しても送る
 - 押した時点ではどちらか分からないので、まず hold で聞き始め、短く離したら `POST /v1/stt/listen/mode {"mode":"toggle"}` で切り替える。0.4秒は `voiceKey.ts` の `SHORT_PRESS_MS`(長押しのつもりが短押しになる → 600)
 - 押したら**エヴァの声を止める**(画面の再生を止め、コアは `SpeechService.interrupt()` で残りの文を読まずに捨てる)。返事の文字は最後まで出る
 - シェルは押す/離すを画面へ知らせるだけ。コアへの指示は画面(チャット窓)が出す
+
+### 画面と歯車(PR4。`app/src/features/voice/voiceInput.ts`・`MicStatus.tsx`・`VoiceInputSection.tsx`)
+
+- 入力欄の**マイクのボタン**(押すと聞き始め、黙ると送る。もう一度押すと送る)。モデルが無い・歯車でオフのときは出さない
+- 聞いている間は入力欄の上に音量バーと「どうすると送られるか」、アバターの足もとにマイクの印。アバターは「聞いている」姿勢、文字にしている間は「考え中」
+- 聞き取った文はチャットにマスターの発言として出る(小さなマイクの印つき)。画面は聞き始めに今の会話の ID を渡し、声の返事を同じ会話に続ける
+- アバターの右クリック「声で話す」でも聞き始める(チャット窓が取り次ぐ)
+- 歯車「声で話す」: 声で話しかける(オン・オフ)/ マイク / 送る前に確かめる(聞き取った文を入力欄に入れる)/ マイクテスト(チャットへは送らない)。値は DB の kv `stt.*`(`stt/prefs.py`)。マイクは歯車 → config の `stt.mic_device` の順
+- マイクの一覧は Windows の既定の仕組み(MME)のものだけ(同じマイクが仕組みごとに何度も並ぶため)
+- API: `GET/PATCH /v1/stt/settings`、`POST /v1/stt/listen` に `send`(false = マイクテスト)と `session_id`
 
 ### 調整値(config.yaml の `stt:`。正は `core/sentinel_core/settings.py`)
 

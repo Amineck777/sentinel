@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { SourceList } from "../search/SourceList";
 import { Msg, Searching } from "./types";
+import { MicIcon } from "../voice/MicIcon";
 
 export function MessageLog({ msgs, searching }: { msgs: Msg[]; searching?: Searching | null }) {
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -24,6 +25,11 @@ export function MessageLog({ msgs, searching }: { msgs: Msg[]; searching?: Searc
         ) : (
           <div key={i} className={`msg msg--${m.role}`}>
             <div className="bubble">
+              {m.voice && (
+                <span className="bubble__voice" title="声で話した">
+                  <MicIcon size={12} />
+                </span>
+              )}
               {m.text}
               {m.sources && m.sources.sources.length > 0 && <SourceList set={m.sources} />}
             </div>

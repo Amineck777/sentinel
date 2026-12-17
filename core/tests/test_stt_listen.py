@@ -21,6 +21,7 @@ from sentinel_core.settings import DEFAULTS, Settings
 from sentinel_core.stt.base import Audio, STTUnavailableError, Transcript
 from sentinel_core.stt.listener import VoiceListener
 from sentinel_core.stt.mic import BLOCK
+from sentinel_core.stt.prefs import VoicePrefs
 
 CHUNK_S = BLOCK / 16000  # 1回分の音の長さ(32ミリ秒)
 
@@ -122,7 +123,7 @@ def make(
     listener = VoiceListener(
         engine=engine,
         hub=hub,
-        start_chat=lambda t, info: sent.append((t, info)),
+        start_chat=lambda t, info, sid: sent.append((t, info)) or (sid or "s-voice"),
         mic_factory=lambda: mic,
         detector_factory=(lambda: FakeDetector()) if detector else (lambda: None),
         trimmer=None,
@@ -396,3 +397,112 @@ def test_listening_interrupts_eva_voice(tmp_path: Path) -> None:
         await app.state.listener.aclose()
 
     asyncio.run(run())
+
+
+# ---------- PR4: 歯車「声で話す」とマイクテスト ----------
+
+
+class MemKV:
+    """DB の kv の代わり(get_state / set_state だけ)。"""
+
+    def __init__(self) -> None:
+        self.data: dict[str, str] = {}
+
+    def get_state(self, key: str) -> str | None:
+        return self.data.get(key)
+
+    def set_state(self, key: str, value: str) -> None:
+        self.data[key] = value
+
+
+def with_prefs(listener: VoiceListener, **values: Any) -> VoicePrefs:
+    prefs = VoicePrefs(MemKV(), dict(DEFAULTS["stt"]))
+    prefs.update(values)
+    listener._prefs = prefs
+    return prefs
+
+
+def test_mic_test_does_not_send_or_interrupt() -> None:
+    """マイクテスト(send=False): 文を知らせるだけ。チャットへ送らず、エヴァの声も止めない。"""
+
+    async def run() -> None:
+        listener, mic, _, sent, events = make()
+        interrupted: list[int] = []
+        listener._on_start = lambda: interrupted.append(1)
+        await listener.start("toggle", send=False)
+        mic.feed(1.0, loud=True)
+        mic.feed(1.0, loud=False)
+        await settle(listener)
+        assert sent == [] and interrupted == []
+        text = [e for e in events if e["state"] == "text"][0]
+        assert text["sent"] is False and text["test"] is True
+        assert text["text"] == "明日の天気を調べて"
+
+    asyncio.run(run())
+
+
+def test_confirm_before_send_keeps_text_for_screen() -> None:
+    """「送る前に確かめる」: 送らずに文だけ知らせる(画面が入力欄に入れる)。"""
+
+    async def run() -> None:
+        listener, mic, _, sent, events = make()
+        with_prefs(listener, confirm=True)
+        await listener.start("toggle")
+        mic.feed(1.0, loud=True)
+        mic.feed(1.0, loud=False)
+        await settle(listener)
+        assert sent == []
+        text = [e for e in events if e["state"] == "text"][0]
+        assert text["sent"] is False and text["test"] is False
+
+    asyncio.run(run())
+
+
+def test_sent_text_carries_session_and_disabled_refuses() -> None:
+    """送ったら会話の ID を知らせる(画面が渡した会話に続ける)。オフなら聞き始めで断る。"""
+
+    async def run() -> None:
+        listener, mic, _, sent, events = make()
+        await listener.start("hold", session_id="s-screen")
+        mic.feed(1.0, loud=True)
+        await listener.stop()
+        await settle(listener)
+        text = [e for e in events if e["state"] == "text"][0]
+        assert text["sent"] is True and text["session_id"] == "s-screen"
+        assert len(sent) == 1
+
+        with_prefs(listener, enabled=False)
+        with pytest.raises(STTUnavailableError, match="オフ"):
+            await listener.start("toggle")
+        # マイクテストはオフでも試せる(歯車でマイクを選ぶため)
+        await listener.start("toggle", send=False)
+        await listener.cancel()
+
+    asyncio.run(run())
+
+
+def test_prefs_validate_and_mic_fallback() -> None:
+    prefs = VoicePrefs(MemKV(), {"mic_device": 3})
+    assert prefs.to_json() == {"enabled": True, "confirm": False, "mic_device": 3}
+    prefs.update({"mic_device": 1, "confirm": True})
+    assert prefs.mic_device() == 1 and prefs.confirm()
+    prefs.update({"mic_device": None})  # Windows の既定に戻す(config の値より優先)
+    assert prefs.mic_device() is None
+    prefs.update({"mic_device": "USB"})
+    assert prefs.mic_device() == "USB"
+    for bad in ({"mic_device": -1}, {"mic_device": True}, {"color": "red"}):
+        with pytest.raises(ValueError):
+            prefs.update(bad)
+
+
+def test_settings_api(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    app = create_app(Settings.load(tmp_path), "t", llm=FakeLLM(), stt=FakeSTT())
+    with TestClient(app) as c:
+        h = {"X-Sentinel-Token": "t"}
+        assert c.get("/v1/stt/settings", headers=h).json()["enabled"] is True
+        r = c.patch("/v1/stt/settings", headers=h, json={"confirm": True, "mic_device": 2})
+        assert r.json() == {"enabled": True, "confirm": True, "mic_device": 2}
+        assert c.get("/v1/stt", headers=h).json()["settings"]["confirm"] is True
+        assert c.patch("/v1/stt/settings", headers=h, json={"x": 1}).status_code == 400

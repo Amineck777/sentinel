@@ -37,10 +37,12 @@ import {
 } from "./avatarStage";
 import { ApprovalBubble, Bubble, ProactiveBubble } from "./Bubble";
 import { ContextMenu, type MenuAction } from "./ContextMenu";
+import { MicIcon } from "../voice/MicIcon";
 import {
   onCue,
   sendApprovalAnswer,
   sendProactiveAnswer,
+  sendVoiceToggle,
   sendCue,
   type AvatarApproval,
   type AvatarProactive,
@@ -198,6 +200,12 @@ export function AvatarApp() {
   // エヴァからの声かけ(ADR 0124)。答える・話しかける・しばらくたつと null が届く
   const [proactive, setProactive] = useState<AvatarProactive | null>(null);
   useEffect(() => onCue((cue) => cue.kind === "proactive" && setProactive(cue.proactive)), []);
+  // マイクで聞いている様子(声で話す。ADR 0125)。足もとに小さな印と音量を出す
+  const [mic, setMic] = useState<{ state: string; level: number }>({ state: "idle", level: 0 });
+  useEffect(
+    () => onCue((cue) => cue.kind === "mic" && setMic({ state: cue.state, level: cue.level })),
+    [],
+  );
 
   const [renderStats, setRenderStats] = useState<AvatarStage["stats"] | null>(null);
   useEffect(() => {
@@ -458,6 +466,8 @@ export function AvatarApp() {
   const onMenuSelect = (action: MenuAction) => {
     // カメラの項目はこの窓の中で済む(Rust へは送らない)
     if (action === "camera-reset") return camera.resetView();
+    // 声で話す: チャット窓がコアへ取り次ぐ(この窓はコアへの接続権限を持たない)
+    if (action === "voice") return sendVoiceToggle();
     if (action === "background-transparent" || action === "background-room") {
       // 設定に書く。Rust が窓の大きさをそのモードで覚えた大きさに替え、全窓へ知らせる
       void updateSettings({
@@ -553,6 +563,18 @@ export function AvatarApp() {
         ) : (
           <Bubble view={behavior.bubble} onOpenChat={IN_TAURI ? openChat : undefined} />
         ))}
+      {status.kind === "ready" && mic.state !== "idle" && (
+        <div className="avatar-mic" role="status">
+          <MicIcon size={14} />
+          {mic.state === "listening" ? (
+            <span className="avatar-mic__bar">
+              <span style={{ width: `${Math.round(mic.level * 100)}%` }} />
+            </span>
+          ) : (
+            <span>文字にしています…</span>
+          )}
+        </div>
+      )}
       {status.kind !== "ready" && (
         <div className="avatar-overlay">
           {status.kind === "loading" && <p>読み込み中… {status.source}</p>}

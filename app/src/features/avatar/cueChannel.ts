@@ -49,7 +49,12 @@ export type AvatarCue =
    * エヴァからの声かけ(ADR 0124)。吹き出しに「返事する」「あとで」を出す。null なら消す
    * (答えた・話しかけた・しばらくたった)。答えは sendProactiveAnswer でチャット窓へ返す
    */
-  | { kind: "proactive"; proactive: AvatarProactive | null };
+  | { kind: "proactive"; proactive: AvatarProactive | null }
+  /**
+   * 声で話す(ADR 0125)。マイクで聞いている・文字にしている間、アバター窓に小さなマイクの印と
+   * 音量を出す。idle なら消す。level は 0〜1(0.1秒ごと)
+   */
+  | { kind: "mic"; state: "idle" | "listening" | "transcribing"; level: number };
 
 /** アバター窓の吹き出しに出す声かけ。logId は「あとで」をどの声かけに付けるか(試しのときは null) */
 export type AvatarProactive = { logId: string | null; say: string };
@@ -94,6 +99,7 @@ const HELLO_EVENT = "avatar://hello";
 const TOUCH_EVENT = "avatar://touch";
 const APPROVAL_EVENT = "avatar://approval";
 const PROACTIVE_EVENT = "avatar://proactive";
+const VOICE_EVENT = "avatar://voice";
 const CHANNEL = "sentinel-avatar-cue";
 const isTauri = () => "__TAURI_INTERNALS__" in window;
 
@@ -102,7 +108,8 @@ type Wire =
   | { t: "hello" }
   | { t: "touch"; touch: TouchReport }
   | { t: "approval"; reply: ApprovalReply }
-  | { t: "proactive"; answer: ProactiveReply };
+  | { t: "proactive"; answer: ProactiveReply }
+  | { t: "voice" };
 
 let channel: BroadcastChannel | null = null;
 const getChannel = () => (channel ??= new BroadcastChannel(CHANNEL));
@@ -187,4 +194,18 @@ export function sendProactiveAnswer(answer: ProactiveReply): void {
 export function onProactiveAnswer(cb: (answer: ProactiveReply) => void): () => void {
   if (isTauri()) return listenTauri<ProactiveReply>(PROACTIVE_EVENT, cb);
   return listenChannel((w) => w.t === "proactive" && cb(w.answer));
+}
+
+/**
+ * アバター窓 → チャット窓: 右クリックメニューの「声で話す」(ADR 0125)。
+ * アバター窓はコアへの接続権限を持たないので、チャット窓が聞き始め・聞き終えを取り次ぐ
+ */
+export function sendVoiceToggle(): void {
+  if (isTauri()) emitTo("main", VOICE_EVENT);
+  else getChannel().postMessage({ t: "voice" } satisfies Wire);
+}
+
+export function onVoiceToggle(cb: () => void): () => void {
+  if (isTauri()) return listenTauri<null>(VOICE_EVENT, () => cb());
+  return listenChannel((w) => w.t === "voice" && cb());
 }

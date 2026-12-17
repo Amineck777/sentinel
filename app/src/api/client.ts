@@ -12,6 +12,7 @@
 import type { CoreEmotion, MoodState } from "../features/avatar/cueChannel";
 import type { SourceSet } from "../features/search/sources";
 import type { AudioChunk } from "../features/voice/voicePlayer";
+import type { SttEvent } from "../features/voice/voiceInput";
 
 export type CoreInfo = { baseUrl: string; token: string };
 
@@ -97,7 +98,9 @@ export type StreamEvent =
       // アバター窓を隠しているときのリマインダー・予定。Windows の通知でも出す
       notify: boolean;
       character_name: string;
-    };
+    }
+  // 声で話す(ADR 0125)。聞き始め → 音量 → 文字にしている → 聞き取った文 → 待機
+  | ({ type: "stt" } & SttEvent);
 
 const isTauri = () => "__TAURI_INTERNALS__" in window;
 

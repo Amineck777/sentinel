@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AvatarDirector } from "../avatar/avatarDirector";
 import { useVoice } from "../voice/useVoice";
-import { useVoiceKey } from "../voice/voiceKey";
+import { pressMicButton, useVoiceKey } from "../voice/voiceKey";
+import { micAvailable, useMicView, useSttStatus } from "../voice/voiceInput";
+import { MicStatus } from "../voice/MicStatus";
+import { onVoiceToggle } from "../avatar/cueChannel";
 import { VoicePlayer } from "../voice/voicePlayer";
 import { SettingsPanel } from "../settings/SettingsPanel";
 import { isTauri } from "../settings/shellSettings";
@@ -20,17 +23,31 @@ export function ChatView() {
   const [player] = useState(() => new VoicePlayer());
   // アバターの状態を決めてアバター窓へ送る係(これも画面に1つだけ)
   const [director] = useState(() => new AvatarDirector());
-  const { msgs, searching, approval, answerApproval, send, greet, resetSession } = useChat(
-    core,
-    player,
-    director,
-  );
+  const { msgs, searching, approval, answerApproval, send, greet, resetSession, sessionId, draft } =
+    useChat(core, player, director);
   const voice = useVoice(core, active, player);
   // マスターの様子(操作の有無・全画面)を30秒ごとにコアへ。エヴァから話しかけるきっかけに使う
   usePresence(core);
   // 声で話すキー(既定 Alt+Q)。押したらエヴァの声を止めて聞き始める(ADR 0125 PR3)
   const stopVoice = useCallback(() => player.stop(), [player]);
-  const voiceKeyError = useVoiceKey(core, stopVoice);
+  const voiceKeyError = useVoiceKey(core, stopVoice, sessionId);
+  // 入力欄のマイクボタンとアバターのメニュー「声で話す」(PR4)。モデルが無い・歯車でオフなら出さない
+  const stt = useSttStatus(core);
+  const mic = useMicView();
+  const [micError, setMicError] = useState<string | null>(null);
+  // ボタンの処理から「今の様子」を読むため、描画のあとで覚えておく
+  const micRef = useRef(mic);
+  useEffect(() => {
+    micRef.current = mic;
+  }, [mic]);
+  const pressMic = useCallback(() => {
+    if (!core) return;
+    setMicError(null);
+    pressMicButton(core, micRef.current.state, sessionId, stopVoice).catch((e: unknown) =>
+      setMicError(e instanceof Error ? e.message : String(e)),
+    );
+  }, [core, sessionId, stopVoice]);
+  useEffect(() => onVoiceToggle(pressMic), [pressMic]);
 
   useEffect(
     () => player.onActivity((playing) => director.audioActivity(playing)),
@@ -114,13 +131,12 @@ export function ChatView() {
           onAnswer={(a) => void answerApproval(a)}
         />
       )}
-      {/* 声で話すキーの失敗(マイクが無い・モデルが無いなど)。画面での見せ方は PR4 で整える */}
-      {voiceKeyError && (
-        <p className="voice-key-error" role="alert">
-          声で話せません: {voiceKeyError}
-        </p>
-      )}
+      {/* 声で話す: 聞いている様子と、キー・ボタンの失敗(マイクが無い・モデルが無いなど) */}
+      <MicStatus mic={mic} error={micError ?? voiceKeyError} />
       <Composer
+        mic={micAvailable(stt.status) ? mic : null}
+        onMic={pressMic}
+        draft={draft}
         disabled={!core}
         onSend={(content, search) => void send(content, search)}
         onTypingChange={(typing) => director.setTyping(typing)}

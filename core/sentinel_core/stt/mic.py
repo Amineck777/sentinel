@@ -45,6 +45,8 @@ class SoundDeviceMic:
             raise STTUnavailableError(
                 'sounddevice が入っていません。pip install -e "core[stt]" を実行してください。'
             ) from e
+        except OSError as e:  # PortAudio(音の部品)が見つからない
+            raise STTUnavailableError(f"マイクを使う部品を読み込めません: {e}") from e
         loop = asyncio.get_running_loop()
 
         def callback(indata: Any, frames: int, time: Any, status: Any) -> None:
@@ -80,11 +82,20 @@ def list_input_devices() -> list[dict[str, Any]]:
     """入力に使える機器の一覧(歯車でマイクを選ぶため)。sounddevice が無ければ空。"""
     try:
         import sounddevice as sd
-    except ImportError:
+    except (ImportError, OSError):
+        # OSError: sounddevice はあるが PortAudio(音の部品)が無い PC。一覧は空にする
         return []
     out: list[dict[str, Any]] = []
     default_in = sd.default.device[0] if sd.default.device else None
+    # Windows では同じマイクが仕組み(MME・DirectSound・WASAPI)ごとに何度も並ぶ。
+    # 歯車で選びやすいよう、既定の仕組み(Windows では MME)のものだけにする
+    try:
+        host = int(sd.default.hostapi)
+    except Exception:
+        host = -1
     for i, d in enumerate(sd.query_devices()):
+        if host >= 0 and int(d.get("hostapi", host)) != host:
+            continue
         if int(d.get("max_input_channels", 0)) > 0:
             out.append({"id": i, "name": str(d.get("name", "")), "default": i == default_in})
     return out

@@ -59,6 +59,7 @@ from sentinel_core.stt.factory import make_stt_engine
 from sentinel_core.stt.listener import VoiceListener
 from sentinel_core.stt.mic import MicSource, SoundDeviceMic
 from sentinel_core.stt.models import stt_dir, vad_path
+from sentinel_core.stt.prefs import VoicePrefs
 from sentinel_core.stt.sherpa_engine import sherpa_available
 from sentinel_core.tools.approval import ApprovalGate, ApprovalPolicy, PendingApproval
 from sentinel_core.tools.approval_lines import approval_line
@@ -479,19 +480,25 @@ def _wire_stt(
     use_trim = stt_detector is None and sherpa_available() and vad_file.exists()
     chat: ChatService = app.state.chat
 
-    def start_chat(text: str, info: dict[str, Any]) -> None:
-        chat.start_turn(content=text, input_info=info)
+    def start_chat(text: str, info: dict[str, Any], session_id: str | None) -> str:
+        sid, _ = chat.start_turn(content=text, session_id=session_id, input_info=info)
+        return sid
+
+    # 歯車の「声で話す」。マイクは歯車で選んだもの → config の stt.mic_device の順
+    prefs = VoicePrefs(app.state.store, cfg)
+    app.state.voice_prefs = prefs
 
     app.state.listener = VoiceListener(
         engine=app.state.stt,
         hub=app.state.hub,
         start_chat=start_chat,
-        mic_factory=stt_mic or (lambda: SoundDeviceMic(cfg.get("mic_device"))),
+        mic_factory=stt_mic or (lambda: SoundDeviceMic(prefs.mic_device())),
         detector_factory=make_detector,
         trimmer=trim if use_trim else None,
         cfg=cfg,
         # 話しかけたら、エヴァの読み上げの残りを捨てる(さえぎったら黙る。ADR 0125)
         on_start=app.state.speech.interrupt,
+        prefs=prefs,
     )
 
 

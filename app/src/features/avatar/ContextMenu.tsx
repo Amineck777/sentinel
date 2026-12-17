@@ -3,6 +3,7 @@
 // タイマーやリマインダーなどデザイン案にある残りの項目は、機能ができてから足す(FUTURE_IDEAS.md「画面(UI)」)。
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { HIT_CLASS } from "./useClickThrough";
+import { MicIcon } from "../voice/MicIcon";
 
 /** Rust の avatar_menu コマンド(main.rs)へ送る動き。名前は Rust と同じ */
 export type ShellMenuAction = "chat" | "memory" | "settings" | "hide" | "quit";
@@ -10,10 +11,17 @@ export type ShellMenuAction = "chat" | "memory" | "settings" | "hide" | "quit";
 export type CameraMenuAction = "camera-full" | "camera-bust" | "camera-face" | "camera-reset";
 /** この窓の中で済む背景の切り替え(ADR 0122 PR3)。設定に書き、Rust が窓の大きさを替える */
 export type BackgroundMenuAction = "background-transparent" | "background-room";
+/** 声で話す(ADR 0125)。チャット窓へ知らせて、聞き始める / 聞き終える */
+export type VoiceMenuAction = "voice";
 /** メニューから選べること */
-export type MenuAction = ShellMenuAction | CameraMenuAction | BackgroundMenuAction;
+export type MenuAction =
+  ShellMenuAction | CameraMenuAction | BackgroundMenuAction | VoiceMenuAction;
 
-type Item = { action: ShellMenuAction | "camera-reset"; label: string; icon: React.ReactNode };
+type Item = {
+  action: ShellMenuAction | "camera-reset" | VoiceMenuAction;
+  label: string;
+  icon: React.ReactNode;
+};
 
 /** カメラの構図。1 行に並べた小さなボタンにする(縦に 3 行使うと細い窓ではメニューが長すぎる) */
 const CAMERA_CHIPS: { action: CameraMenuAction; label: string }[] = [
@@ -31,6 +39,7 @@ const BACKGROUND_CHIPS: { action: BackgroundMenuAction; label: string }[] = [
 /** 並び順。null は区切り線(よく使うものを上、窓を消す・終了は下に分ける) */
 const ITEMS: (Item | null)[] = [
   { action: "chat", label: "チャットを開く", icon: <ChatIcon /> },
+  { action: "voice", label: "声で話す", icon: <MicIcon className="avatar-menu__icon" size={16} /> },
   { action: "memory", label: "記憶の窓を開く", icon: <MemoryIcon /> },
   { action: "settings", label: "設定", icon: <SettingsIcon /> },
   null,

@@ -1,15 +1,25 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { MicIcon } from "../voice/MicIcon";
+import type { MicView } from "../voice/voiceInput";
 
 export function Composer({
   disabled,
   onSend,
   onTypingChange,
+  mic,
+  onMic,
+  draft,
 }: {
   disabled: boolean;
   /** search: 検索ボタンが押されていたら true(このターンは必ずネット検索する) */
   onSend: (content: string, search: boolean) => void;
   /** 入力欄に文字があるか(アバターが「聞いている」姿勢になる) */
   onTypingChange?: (typing: boolean) => void;
+  /** マイクの様子。null ならマイクボタンを出さない(モデルが無い・歯車でオフ。ADR 0125) */
+  mic?: MicView | null;
+  onMic?: () => void;
+  /** 「送る前に確かめる」で聞き取った文。届いたら入力欄に入れる(n が変わるたび) */
+  draft?: { text: string; n: number } | null;
 }) {
   const [input, setInput] = useState("");
   // 検索ボタン(1回だけ効く)。送ったら戻す
@@ -18,6 +28,20 @@ export function Composer({
     setInput(value);
     onTypingChange?.(value.trim().length > 0);
   };
+
+  // 聞き取った文を入力欄に入れる(マスターが直して Enter で送る)。
+  // 新しい draft が届いたときだけ入れる(描画中に前回の番号と比べる。React の推奨のやり方)
+  const [draftN, setDraftN] = useState(0);
+  if (draft && draft.n !== draftN) {
+    setDraftN(draft.n);
+    setInput(draft.text);
+  }
+  // アバターの「聞いている」姿勢は、描画のあとで知らせる(親の状態を描画中に変えない)
+  useEffect(() => {
+    if (draft) onTypingChange?.(draft.text.trim().length > 0);
+    // onTypingChange は毎回作り直される関数なので、draft が変わったときだけ動かす
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft]);
 
   const submit = () => {
     const content = input.trim();
@@ -52,6 +76,23 @@ export function Composer({
       >
         <SearchIcon /> 検索
       </button>
+      {mic && (
+        <button
+          type="button"
+          className={`composer__search${mic.state !== "idle" && !mic.test ? " composer__search--on" : ""}`}
+          aria-pressed={mic.state === "listening" && !mic.test}
+          aria-label="声で話す"
+          disabled={disabled || mic.state === "transcribing"}
+          title={
+            mic.state === "listening"
+              ? "押すと聞き終えて送ります"
+              : "押して話す(黙ると送ります)。キーは Alt+Q の長押しでも"
+          }
+          onClick={onMic}
+        >
+          <MicIcon size={16} />
+        </button>
+      )}
       <button onClick={submit} disabled={disabled || !input.trim()}>
         送信
       </button>
