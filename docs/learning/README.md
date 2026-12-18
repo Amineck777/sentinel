@@ -60,6 +60,7 @@
 | 50 | [ワンクリック開発起動](50-one-click-dev-start.md) | start-dev.bat は薄い入口・中身は Python、依存は中身の指紋(sha256)で入れ直し判定、git pull --ff-only、コアは dev.py を通さず直接起動、5173 の衝突 | 29 |
 | 51 | [エヴァから話しかける](51-proactive-talk.md) | いつ話すかはコード(きっかけ → 黙る決まり)・言葉だけ LLM(15秒で決まったセリフへ)、dedupe key で二度言わない、無視で間隔を2倍(最大4倍)・2回続けたらその日は黙る、様子は3つだけ(窓の名前は読まない)、リマインダーは DB・日付計算はコード | 48, 27 |
 | 52 | [音声入力 PR1:土台と計測](52-voice-input-stt-base.md) | STT の差し込み口+factory、sherpa-onnx、CPU にした理由(VRAM 8GB は LLM が使う)、音声は PCM のバイト列(numpy に頼らない)、Silero VAD、聞き取りの整え方(言い直し辞書・つなぎ言葉・幻聴・長音を残す)、CER と RTF、自分の声で測る bench_stt.py、SenseVoice の版・Whisper の token 上限 | 06, 21, 51 |
+| 53 | [音声入力 PR2〜PR5:聞く流れ・Alt+Q・画面・会話モード](53-voice-input-listen-key-ui.md) | 録音はコア・キーはシェルが知らせるだけ・指示は画面、長押し/短押しは hold で始め 0.4 秒で toggle に切替(Promise の列で順序)、時間は受け取った音の長さ、小さいマイクの持ち上げ(最大30倍)と音量下限 0.001、interrupt はターン番号を進めるだけ、声のターンだけ VOICE_SYSTEM_NOTE、会話モードは message_done+audio_done+再生停止から 0.6 秒、react-hooks lint との付き合い | 52 |
 
 ## ノートの書き方(自分用ルール)
 
@@ -196,3 +197,8 @@ Claude Code では `/learn-note` で下書きを作れます(`.claude/skills/lea
 | hotwords | 出てきやすい言葉(エヴァなど)をエンジンへ渡すヒント。Qwen3-ASR で効く。言い直し辞書の直し先から作る |
 | 言い直し辞書 | 聞き間違えやすい言葉を正しい言葉へ置き換える config の `stt.replace`。`stt/textfix.py` |
 | 幻聴(STT) | 無音や雑音のとき Whisper 系が出す決まり文句(「ご視聴ありがとうございました」)。これだけなら捨てる |
+| hold / toggle | 声で話すときの聞き方。hold はキーを押している間だけ、toggle は黙ったら自動で終わる(もう一度押しても終わる)。`stt/listener.py` |
+| VAD の持ち上げ(normalize_gain) | 小さい録音を、一番大きい所が最大の5割になるよう同じ倍率で大きくする(最大30倍)。`stt/audio.py` |
+| interrupt(読み上げの割り込み) | `SpeechService.interrupt()`。ターン番号を1つ進め、古い番号の文を飛ばす。画面の再生は画面が止める |
+| VOICE_SYSTEM_NOTE | 声で話しかけたターンだけ system に足す「聞き違いがあるかも・変なら聞き返す」。`stt/textfix.py` |
+| 会話モード(follow) | 声の返事を言い終えたら、キーなしで続けて聞く設定。`app/src/features/voice/conversationFollow.ts` |
