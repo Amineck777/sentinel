@@ -96,6 +96,8 @@ class ListenIn(BaseModel):
     send: bool = True
     # 画面が今使っている会話。声の返事を同じ会話に続ける(無ければコアが決める)
     session_id: str | None = None
+    # 会話モードで、エヴァが言い終えたあと画面が自分から聞き始めた回
+    follow: bool = False
 
 
 class ModeIn(BaseModel):
@@ -107,7 +109,9 @@ async def listen_start(body: ListenIn, request: Request) -> dict[str, Any]:
     """聞き始める。結果(聞き取った文・送ったか)は WS の {"type": "stt"} で届く。"""
     listener: VoiceListener = request.app.state.listener
     try:
-        return await listener.start(body.mode, send=body.send, session_id=body.session_id)
+        return await listener.start(
+            body.mode, send=body.send, session_id=body.session_id, follow=body.follow
+        )
     except STTUnavailableError as e:
         raise HTTPException(status_code=503, detail=str(e)) from e
 
@@ -152,7 +156,7 @@ async def get_settings(request: Request) -> dict[str, Any]:
 
 @router.patch("/stt/settings")
 async def patch_settings(body: dict[str, Any], request: Request) -> dict[str, Any]:
-    """歯車で変えた値を保存する(enabled / confirm / mic_device)。次に聞くときから効く。"""
+    """歯車で変えた値を保存する(enabled / confirm / conversation / mic_device)。"""
     prefs = request.app.state.voice_prefs
     try:
         prefs.update(body)

@@ -21,6 +21,8 @@ export type SttEvent = {
   /** マイクテスト(歯車)の回か */
   test?: boolean;
   session_id?: string;
+  /** 会話モードで、エヴァが言い終えたあと画面が自分から聞き始めた回 */
+  follow?: boolean;
   stt_ms?: number;
   message?: string;
   reason?: string;
@@ -77,6 +79,8 @@ export function useMicView(): MicView {
 export type VoiceInputSettings = {
   enabled: boolean;
   confirm: boolean;
+  /** 会話モード: 声の返事を言い終えたら続けて聞く */
+  conversation: boolean;
   mic_device: number | string | null;
 };
 

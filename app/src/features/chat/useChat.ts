@@ -10,6 +10,7 @@ import {
 import { answerBody, type ApprovalAnswer, type ApprovalView } from "../approval/approval";
 import type { VoicePlayer } from "../voice/voicePlayer";
 import { publishStt, type SttEvent } from "../voice/voiceInput";
+import type { ConversationFollower } from "../voice/conversationFollow";
 import { Msg, Searching } from "./types";
 import { notifyOs } from "../proactive/proactive";
 import { isTauri } from "../settings/shellSettings";
@@ -32,7 +33,13 @@ function logTiming(clock: TurnClock | null, what: string): void {
  * 会話状態: WSイベント(token / message_done / notice / 検索の知らせ)の購読と送信。
  * 他セッション由来のイベントは session_id で除外する。
  */
-export function useChat(core: CoreInfo | null, player: VoicePlayer, director: AvatarDirector) {
+export function useChat(
+  core: CoreInfo | null,
+  player: VoicePlayer,
+  director: AvatarDirector,
+  /** 会話モード(声の返事のあとに続けて聞く)。無ければ使わない */
+  follower?: ConversationFollower,
+) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   // ネット検索の最中か(ADR 0119)。null なら検索していない
   const [searching, setSearching] = useState<Searching | null>(null);
@@ -72,6 +79,8 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
       publishStt(e);
       if (e.test) return;
       director.mic(e);
+      if (e.state === "listening") follower?.cancel(); // 自分で話し始めた
+      if (e.state === "text" && e.sent) follower?.voiceSent();
       if (e.state === "text" && e.text) {
         if (e.sent) {
           if (e.session_id) sessionRef.current = e.session_id;
@@ -85,7 +94,8 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
         }
       } else if (e.state === "empty") {
         setMsgs((prev) => [...prev, { role: "system", text: "うまく聞き取れませんでした。" }]);
-      } else if (e.state === "idle" && e.reason === "no_speech") {
+      } else if (e.state === "idle" && e.reason === "no_speech" && !e.follow) {
+        // 会話モードで続けて聞いた回(follow)は、話さなくても黙って終える(やりとりの終わり)
         setMsgs((prev) => [
           ...prev,
           { role: "system", text: "話し声が聞こえなかったので、聞くのをやめました。" },
@@ -94,7 +104,7 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
         setMsgs((prev) => [...prev, { role: "assistant", text: `⚠ 声で話せません: ${e.message}` }]);
       }
     },
-    [director, player],
+    [director, player, follower],
   );
 
   useEffect(() => {
@@ -122,9 +132,13 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
         if (sessionRef.current && e.session_id !== sessionRef.current) return;
         logTiming(clockRef.current, "返事の文字が出そろった");
         director.messageDone();
+        follower?.messageDone();
         setMsgs((prev) =>
           prev.map((m, i) => (i === prev.length - 1 ? { ...m, pending: false } : m)),
         );
+      } else if (e.type === "audio_done") {
+        if (sessionRef.current && e.session_id !== sessionRef.current) return;
+        follower?.audioFinished(); // このターンの読み上げは作り終わった(鳴り終わりは画面の再生で見る)
       } else if (e.type === "audio_chunk") {
         if (sessionRef.current && e.session_id !== sessionRef.current) return;
         const clock = clockRef.current;
@@ -201,7 +215,7 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
         setMsgs((prev) => [...prev, msg]);
       }
     });
-  }, [core, player, director, showApproval, handleStt]);
+  }, [core, player, director, showApproval, handleStt, follower]);
 
   // つながったとき・つなぎ直したときに、待っている承認を取り直す(WS の知らせを取りこぼしても答えられる)
   useEffect(() => {
@@ -284,6 +298,7 @@ export function useChat(core: CoreInfo | null, player: VoicePlayer, director: Av
   const send = async (content: string, search = false) => {
     if (!core) return;
     player.stop(); // 話している途中でも、こちらが話しかけたら黙る
+    follower?.cancel(); // 打って送ったターンのあとは、続けて聞かない
     director.startTurn(true);
     clockRef.current = { sentAt: performance.now() }; // ここから返事の時間を測る
     setMsgs((prev) => [...prev, { role: "user", text: content }]);

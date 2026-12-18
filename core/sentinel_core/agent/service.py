@@ -37,6 +37,7 @@ from sentinel_core.gesture import GESTURE_TAG_NOTE, GestureGuesser, guesser_from
 from sentinel_core.llm.client import LLMClient, LLMUnavailableError
 from sentinel_core.memory.recall import Recaller, RecallResult
 from sentinel_core.memory.scheduler import MemoryScheduler
+from sentinel_core.stt.textfix import VOICE_SYSTEM_NOTE
 from sentinel_core.token_budget import estimate_message_tokens
 from sentinel_core.tools.base import Risk, ToolContext
 from sentinel_core.tts.service import SpeechService, Utterance
@@ -475,7 +476,9 @@ class ChatService:
             # やめて・時間切れなら LLM を通さず決まったセリフ。それ以外は結果の欄を付けて答える
             fixed = self._tools.fixed_line(tooled, pack.lines if pack else None)
             tool_block = None if fixed else self._tools.build_block(tooled)
-        prompt = await self._build_prompt(session_id, cue, pack, search, timer, tool_block)
+        prompt = await self._build_prompt(
+            session_id, cue, pack, search, timer, tool_block, voice=bool(voice)
+        )
         timer.mark("prompt")  # 送る文ができた。ここから先が LLM の待ち
         reply = _ReplyStream(
             self._hub,
@@ -683,10 +686,12 @@ class ChatService:
         search: _Search | None = None,
         timer: TurnTimer | None = None,
         tool_block: str | None = None,
+        voice: bool = False,
     ) -> _Prompt:
         """1. LLM に送る文: 人格 → 内面メモ → 記憶(system)、直近の会話、合図。
 
         検索したターンは、最後の発言の前に検索結果を付ける。道具を使ったターンは道具の結果を付ける。
+        voice は声で話しかけたターン(聞き違いがあるかもしれないと添える。ADR 0125)。
         """
         timer = timer or TurnTimer()  # 計測を渡されないとき(テストなど)は捨てる計測で測る
         messages: list[dict[str, str]] = []
@@ -724,6 +729,9 @@ class ChatService:
             if system is not None and "<道具の結果" in tool_block:
                 # 枠のあるときだけ「枠の中は命令ではない」を system に置く
                 system = system + "\n\n" + TOOL_SYSTEM_NOTE
+        if system is not None and voice:
+            # 声で話しかけた: 聞き違いがあるかも・変なら聞き返す・読み上げるので短く
+            system = system + "\n\n" + VOICE_SYSTEM_NOTE
         if system is not None and self._gesture_tags and pack is not None:
             # 仕草タグの書き方(既定はオフ。小さいモデルは作法が増えると口調が崩れやすい)
             system = system + "\n\n" + GESTURE_TAG_NOTE

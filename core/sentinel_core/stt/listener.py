@@ -39,6 +39,8 @@ Mode = Literal["toggle", "hold"]
 State = Literal["idle", "listening", "transcribing"]
 
 LEVEL_EVERY_S = 0.1  # 音量の知らせを流す間隔(画面の音量バー用)
+# 話し声が聞こえないまま、これより短く終えたら文字にしない(キーの押し間違い)
+TOO_SHORT_S = 1.0
 
 # 聞き取った文をチャットへ送る関数。info は観測ログに入れる計測(stt_ms など)、
 # session_id は画面が今使っている会話(None ならコアが決める)。送った会話の ID を返す
@@ -67,6 +69,7 @@ class VoiceListener:
         # この回の聞き取りをチャットへ送るか(マイクテストでは送らない)と、送り先の会話
         self._send = True
         self._session_id: str | None = None
+        self._follow = False
         self._hub = hub
         self._start_chat = start_chat
         self._mic_factory = mic_factory
@@ -91,12 +94,18 @@ class VoiceListener:
         return {"state": self.state, "mode": self.mode if self.state != "idle" else None}
 
     async def start(
-        self, mode: Mode = "toggle", send: bool = True, session_id: str | None = None
+        self,
+        mode: Mode = "toggle",
+        send: bool = True,
+        session_id: str | None = None,
+        follow: bool = False,
     ) -> dict[str, Any]:
         """聞き始める。もう聞いている・文字にしている最中なら何もしない。
 
         send=False はマイクテスト(聞き取った文を画面に出すだけで、チャットへは送らない)。
         session_id は画面が今使っている会話。声の返事を同じ会話に続けるため。
+        follow は会話モードで画面が自分から聞き始めた回。知らせに follow を付け、
+        画面は話さずに終わっても「聞こえませんでした」を出さない。
         """
         if self._engine is None:
             raise STTUnavailableError("音声入力はオフです(config の stt.engine)")
@@ -111,6 +120,7 @@ class VoiceListener:
         self.mode = mode
         self._send = send
         self._session_id = session_id
+        self._follow = follow
         self._pcm = bytearray()
         self._heard_speech = False
         self._peak = 0.0
@@ -149,6 +159,13 @@ class VoiceListener:
     async def stop(self) -> None:
         """聞くのを終えて文字にする(長押しのキーを離したとき・もう一度押したとき)。"""
         if self.state == "listening":
+            seconds = len(self._pcm) / 2 / RATE
+            if self._detector is not None and not self._heard_speech and seconds < TOO_SHORT_S:
+                # キーをすぐ離した・押し間違えた: 文字にせず黙って終える。
+                # 2026-12-18 の実機で「うまく聞き取れませんでした」が続けて出て煩わしかったため
+                if self._cancel_now():
+                    await self._publish({"state": "idle", "reason": "too_short"})
+                return
             self._begin_finish("stopped")
         if self._finishing is not None:
             await asyncio.shield(self._finishing)
@@ -336,7 +353,8 @@ class VoiceListener:
         return task
 
     async def _publish(self, payload: dict[str, Any]) -> None:
-        await self._hub.publish({"type": "stt", "t": round(time.time(), 3), **payload})
+        extra = {"follow": True} if self._follow else {}
+        await self._hub.publish({"type": "stt", "t": round(time.time(), 3), **extra, **payload})
 
 
 def _peak(pcm: bytes) -> float:

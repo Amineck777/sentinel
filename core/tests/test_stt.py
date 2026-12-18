@@ -253,7 +253,12 @@ def test_api_status_and_transcribe(tmp_path: Path) -> None:
             "loaded": False,
             "state": "idle",
             "mode": None,
-            "settings": {"enabled": True, "confirm": False, "mic_device": None},
+            "settings": {
+                "enabled": True,
+                "confirm": False,
+                "conversation": False,
+                "mic_device": None,
+            },
         }
         r = c.post("/v1/stt/transcribe", headers=H, content=make_wav(1.0))
         assert r.status_code == 200
