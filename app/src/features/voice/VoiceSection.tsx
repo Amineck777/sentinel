@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Hint, ToggleRow } from "../settings/ui";
 import type { Voice } from "./useVoice";
 
 const SAMPLE = "おかえりなさいませ、マスター。今日もお疲れさまでした。";
@@ -30,14 +31,11 @@ export function VoiceSection(props: { voice: Voice; characterName: string }) {
         <p className="settings__note">読み込み中…</p>
       ) : (
         <>
-          <label className="settings__row">
-            <span>返事を声で読み上げる</span>
-            <input
-              type="checkbox"
-              checked={status.enabled}
-              onChange={(e) => void voice.setEnabled(e.target.checked)}
-            />
-          </label>
+          <ToggleRow
+            label="返事を声で読み上げる"
+            checked={status.enabled}
+            onChange={(on) => void voice.setEnabled(on)}
+          />
           <dl className="settings__info">
             <dt>エンジン</dt>
             <dd>
@@ -100,16 +98,21 @@ export function VoiceSection(props: { voice: Voice; characterName: string }) {
             )}
           </div>
 
-          <p className="settings__note">
-            声は{" "}
-            <a href="https://voicevox.hiroshiba.jp/" target="_blank" rel="noreferrer">
-              VOICEVOX
-            </a>{" "}
-            で作ります。同梱の VOICEVOX CORE を入れればアプリの起動は要らず、入れていなければ
-            VOICEVOX アプリを起動しておくと使えます(どちらも GPU ではなく CPU で動くので、LLM
-            の邪魔をしません)。
+          <Hint
+            summary={
+              <>
+                声は{" "}
+                <a href="https://voicevox.hiroshiba.jp/" target="_blank" rel="noreferrer">
+                  VOICEVOX
+                </a>{" "}
+                で作ります(CPU で動くので LLM の邪魔をしません)。
+              </>
+            }
+          >
+            同梱の VOICEVOX CORE を入れればアプリの起動は要らず、入れていなければ VOICEVOX
+            アプリを起動しておくと使えます。
             キャラごとに利用規約が違うので、配信や公開に使う前にそのキャラの規約を確認してください。
-          </p>
+          </Hint>
         </>
       )}
       {error && <p className="settings__error">{error}</p>}

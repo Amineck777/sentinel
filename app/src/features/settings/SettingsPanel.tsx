@@ -1,7 +1,11 @@
-import { GestureTry } from "./GestureTry";
-import { MotionFolderSection } from "./MotionFolderSection";
-import { toGestureLevel } from "../avatar/motion/gestures";
-import { useEffect, useState } from "react";
+/**
+ * 右上のギアから開く設定画面(ADR 0126 PR1 でタブ式に整理)。
+ *
+ * 左にタブ 6 つ(見た目・動き・声・〇〇の行動・キー操作と窓・情報)、右にその中身を出す。
+ * 窓が狭いとき(560px 未満)はタブを上に横並びで出す(CSS)。開いたときは前回のタブを開く。
+ * どの欄がどのタブかはここで決める。各欄の中身と保存のしかたは、それぞれの Section が持つ。
+ */
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import "./settings.css";
 import type { Health } from "../chat/types";
 import { SearchSection } from "../search/SearchSection";
@@ -11,12 +15,20 @@ import { VoiceSection } from "../voice/VoiceSection";
 import { VoiceInputSection } from "../voice/VoiceInputSection";
 import type { Voice } from "../voice/useVoice";
 import { AffectResetSection } from "./AffectResetSection";
-import { OutfitSection } from "./OutfitSection";
-import { StageSection } from "./StageSection";
-import { BackgroundSection } from "./BackgroundSection";
-import { getHotkey, isTauri, pickVrmFile, useShellSettings } from "./shellSettings";
+import { InfoTab } from "./InfoTab";
+import { KeysTab } from "./KeysTab";
+import { LookTab } from "./LookTab";
+import { MotionTab } from "./MotionTab";
+import { isTauri, useShellSettings } from "./shellSettings";
+import {
+  loadLastTab,
+  nextTab,
+  saveLastTab,
+  SETTINGS_TABS,
+  tabLabel,
+  type SettingsTabId,
+} from "./tabs";
 
-/** 右上のギアから開く設定画面。窓の右側に重ねて出す */
 export function SettingsPanel(props: {
   onClose: () => void;
   coreState: "linked" | "connecting" | "error";
@@ -26,10 +38,9 @@ export function SettingsPanel(props: {
 }) {
   const { onClose, coreState, health, voice, characterName } = props;
   const { settings, error, change } = useShellSettings();
-  const [hotkey, setHotkey] = useState<string | null | undefined>(undefined);
-  useEffect(() => {
-    if (isTauri()) void getHotkey().then(setHotkey, () => setHotkey(null));
-  }, []);
+  const [tab, setTab] = useState<SettingsTabId>(() => loadLastTab());
+  const tabRefs = useRef<Partial<Record<SettingsTabId, HTMLButtonElement | null>>>({});
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -37,10 +48,18 @@ export function SettingsPanel(props: {
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const pickModel = async () => {
-    const path = await pickVrmFile();
-    if (path) await change({ avatarModelPath: path });
+  const select = (id: SettingsTabId, focus = false) => {
+    setTab(id);
+    saveLastTab(id);
+    // タブを替えたら中身は先頭から見せる(前のタブのスクロール位置を引きずらない)
+    bodyRef.current?.scrollTo({ top: 0 });
+    if (focus) tabRefs.current[id]?.focus();
   };
+
+  const current = SETTINGS_TABS.find((t) => t.id === tab) ?? SETTINGS_TABS[0];
+  // コアにつながっていないときは、コアが要るタブの上に1つだけ知らせを出す
+  // (以前は欄ごとに赤いエラー文が並んで読みにくかった)
+  const coreOffline = current.core && coreState !== "linked";
 
   return (
     <div className="settings-backdrop" onMouseDown={onClose}>
@@ -57,285 +76,108 @@ export function SettingsPanel(props: {
           </button>
         </header>
 
-        <section>
-          <h2>アバター</h2>
-          {!isTauri() ? (
-            <p className="settings__note">
-              デスクトップアプリでのみ変更できます。ブラウザでは{" "}
-              <a href="/avatar.html" target="_blank" rel="noreferrer">
-                avatar.html
-              </a>{" "}
-              で試せます。
-            </p>
-          ) : !settings ? (
-            <p className="settings__note">読み込み中…</p>
-          ) : (
-            <>
-              <label className="settings__row">
-                <span>アバターを表示する</span>
-                <input
-                  type="checkbox"
-                  checked={settings.avatarVisible}
-                  onChange={(e) => void change({ avatarVisible: e.target.checked })}
-                />
-              </label>
-              <label className="settings__row">
-                <span>常に最前面に表示</span>
-                <input
-                  type="checkbox"
-                  checked={settings.avatarAlwaysOnTop}
-                  onChange={(e) => void change({ avatarAlwaysOnTop: e.target.checked })}
-                />
-              </label>
-              <div className="settings__field">
-                <span>モデル(.vrm)</span>
-                <code className="settings__path">{settings.avatarModelPath ?? "未設定"}</code>
-                <div className="settings__buttons">
-                  <button className="settings__btn" onClick={() => void pickModel()}>
-                    ファイルを選ぶ…
-                  </button>
-                  {settings.avatarModelPath && (
-                    <button
-                      className="settings__btn"
-                      onClick={() => void change({ avatarModelPath: null })}
-                    >
-                      解除
-                    </button>
-                  )}
-                </div>
-                <p className="settings__note">
-                  モデルは手元のファイルを読むだけで、アプリやリポジトリには取り込みません。
-                  配布規約(再配布・商用・表現の制限)を守って使ってください。
-                </p>
-              </div>
-              <p className="settings__note">
-                アバターを掴むと窓ごと動かせます。ダブルクリックで状態・表情・口パクの試験パネル。
+        <div className="settings__layout">
+          <nav
+            className="settings__tabs"
+            role="tablist"
+            aria-label="設定の分類"
+            aria-orientation="vertical"
+          >
+            {SETTINGS_TABS.map((t) => (
+              <button
+                key={t.id}
+                ref={(el) => (tabRefs.current[t.id] = el)}
+                id={`settings-tab-${t.id}`}
+                role="tab"
+                aria-selected={t.id === tab}
+                aria-controls="settings-body"
+                // 選んでいるタブだけ Tab キーで止まり、タブの間は矢印で移る(よくあるタブの作法)
+                tabIndex={t.id === tab ? 0 : -1}
+                className={`settings__tab${t.id === tab ? " settings__tab--on" : ""}`}
+                onClick={() => select(t.id)}
+                onKeyDown={(e) => {
+                  const to = nextTab(tab, e.key);
+                  if (to) {
+                    e.preventDefault();
+                    select(to, true);
+                  }
+                }}
+              >
+                {tabLabel(t.id, characterName)}
+              </button>
+            ))}
+          </nav>
+
+          <div
+            ref={bodyRef}
+            id="settings-body"
+            className="settings__body"
+            role="tabpanel"
+            aria-labelledby={`settings-tab-${tab}`}
+          >
+            {coreOffline && (
+              <p className="settings__banner" role="status">
+                {coreState === "connecting"
+                  ? "コアにつながるのを待っています。つながると、ここの設定が出ます。"
+                  : "コアに接続していません。再接続を待っています。"}
               </p>
+            )}
 
-              <h3 className="settings__sub">衣装</h3>
-              <OutfitSection settings={settings} change={change} />
+            {tab === "look" && (
+              <ShellOnly settings={settings}>
+                {settings && <LookTab settings={settings} change={change} />}
+              </ShellOnly>
+            )}
+            {tab === "motion" && (
+              <ShellOnly settings={settings}>
+                {settings && <MotionTab settings={settings} change={change} />}
+              </ShellOnly>
+            )}
+            {/* コアが要るタブは、つながってから中身を出す(出した時点で各欄がコアへ読みに行く) */}
+            {tab === "voice" && !coreOffline && (
+              <>
+                <VoiceSection voice={voice} characterName={characterName} />
+                <VoiceInputSection />
+              </>
+            )}
+            {tab === "behavior" && !coreOffline && (
+              <>
+                <ProactiveSection />
+                <SearchSection />
+                <ToolsSection />
+                {/* 取り返しのつかない操作なので一番下に置く */}
+                <AffectResetSection characterName={characterName} />
+              </>
+            )}
+            {tab === "keys" && <KeysTab settings={settings} change={change} />}
+            {tab === "info" && <InfoTab coreState={coreState} health={health} />}
 
-              <h3 className="settings__sub">ふるまい</h3>
-              <label className="settings__row">
-                <span>体以外はクリックを下のアプリへ通す</span>
-                <input
-                  type="checkbox"
-                  checked={settings.avatarClickThrough}
-                  onChange={(e) => void change({ avatarClickThrough: e.target.checked })}
-                />
-              </label>
-              <label className="settings__row">
-                <span>マウスを目で追う</span>
-                <input
-                  type="checkbox"
-                  checked={settings.avatarFollowCursor}
-                  onChange={(e) => void change({ avatarFollowCursor: e.target.checked })}
-                />
-              </label>
-              <label className="settings__field">
-                <span>待機ポーズ</span>
-                <select
-                  className="settings__select"
-                  value={settings.avatarIdlePose === "down" ? "down" : "folded"}
-                  onChange={(e) => void change({ avatarIdlePose: e.target.value })}
-                >
-                  <option value="folded">手を前で組む</option>
-                  <option value="down">腕を下ろす</option>
-                </select>
-              </label>
-              <label className="settings__row">
-                <span>待機中にときどき仕草をする(髪を整える・あくびなど)</span>
-                <input
-                  type="checkbox"
-                  checked={settings.avatarIdleActions}
-                  onChange={(e) => void change({ avatarIdleActions: e.target.checked })}
-                />
-              </label>
-              <label className="settings__field">
-                <span>会話の仕草の量(お辞儀・胸に手・手で示すなど)</span>
-                <select
-                  className="settings__select"
-                  value={toGestureLevel(settings.avatarGestureLevel)}
-                  onChange={(e) => void change({ avatarGestureLevel: e.target.value })}
-                >
-                  <option value="none">なし</option>
-                  <option value="low">控えめ</option>
-                  <option value="normal">ふつう</option>
-                  <option value="high">多め</option>
-                </select>
-              </label>
-              <GestureTry />
-              <MotionFolderSection settings={settings} change={change} />
-              <label className="settings__row">
-                <span>頭の上に吹き出しを出す</span>
-                <input
-                  type="checkbox"
-                  checked={settings.avatarBubble}
-                  onChange={(e) => void change({ avatarBubble: e.target.checked })}
-                />
-              </label>
-              <label className="settings__field">
-                <span>吹き出しを消すまで: 話し終えてから {settings.avatarBubbleSeconds} 秒</span>
-                <input
-                  type="range"
-                  min={2}
-                  max={20}
-                  step={1}
-                  value={settings.avatarBubbleSeconds}
-                  disabled={!settings.avatarBubble}
-                  onChange={(e) => void change({ avatarBubbleSeconds: Number(e.target.value) })}
-                />
-              </label>
-              <label className="settings__field">
-                <span>表情の強さ: {Math.round(settings.avatarEmotionStrength * 100)}%</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={settings.avatarEmotionStrength}
-                  onChange={(e) => void change({ avatarEmotionStrength: Number(e.target.value) })}
-                />
-              </label>
-              <label className="settings__field">
-                <span>
-                  居眠りするまで:{" "}
-                  {settings.avatarSleepMinutes === 0
-                    ? "居眠りしない"
-                    : `操作が無いまま ${settings.avatarSleepMinutes} 分`}
-                </span>
-                <input
-                  type="range"
-                  min={0}
-                  max={60}
-                  step={1}
-                  value={settings.avatarSleepMinutes}
-                  onChange={(e) => void change({ avatarSleepMinutes: Number(e.target.value) })}
-                />
-              </label>
-              <p className="settings__note">
-                深夜(0〜5 時)は 3 分で眠くなります。話しかけるか、アバターに触れると起きます。
-                表情は返事の言葉から控えめに決めます(モデルが [joy]
-                のような感情タグを書けば、そちらを優先)。
-                待機中は手を前で組みます。モデルによって手が体にめり込むときは「腕を下ろす」にしてください。
-              </p>
-
-              {/* カメラ・照明・描画(ADR 0122)。プリセットの中身は avatar/scene/camera.ts・lighting.ts */}
-              <h3 className="settings__sub">カメラ・照明・描画</h3>
-              <StageSection settings={settings} change={change} />
-
-              {/* 背景(ADR 0122 PR3)。透明モード / 部屋モード */}
-              <h3 className="settings__sub">背景</h3>
-              <BackgroundSection settings={settings} change={change} />
-
-              {/* アバターに触れる機能(ADR 0120)。細かい値は config.yaml の touch: 節 */}
-              <h3 className="settings__sub">触れ合い</h3>
-              <label className="settings__row">
-                <span>アバターに触れる(つつく・頭を撫でる)</span>
-                <input
-                  type="checkbox"
-                  checked={settings.avatarTouch}
-                  onChange={(e) => void change({ avatarTouch: e.target.checked })}
-                />
-              </label>
-              <label className="settings__row">
-                <span>触れたときのセリフを読み上げる</span>
-                <input
-                  type="checkbox"
-                  checked={settings.avatarTouchVoice}
-                  disabled={!settings.avatarTouch}
-                  onChange={(e) => void change({ avatarTouchVoice: e.target.checked })}
-                />
-              </label>
-              <label className="settings__row">
-                <span>ときどき LLM に一言を作らせる</span>
-                <input
-                  type="checkbox"
-                  checked={settings.avatarTouchLlm}
-                  disabled={!settings.avatarTouch}
-                  onChange={(e) => void change({ avatarTouchLlm: e.target.checked })}
-                />
-              </label>
-              <p className="settings__note">
-                左クリックでつつく、頭や髪の上で小さく往復すると撫でる。オフにすると、左クリックは窓の移動だけになります。
-                読み上げは声の設定がオンのときだけ。LLM
-                の一言はオフにすると決まったセリフだけになり、軽くなります。
-              </p>
-            </>
-          )}
-          {error && <p className="settings__error">{error}</p>}
-        </section>
-
-        <VoiceSection voice={voice} characterName={characterName} />
-
-        <VoiceInputSection />
-
-        <SearchSection />
-
-        <ToolsSection />
-
-        <ProactiveSection />
-
-        <AffectResetSection characterName={characterName} />
-
-        <section>
-          <h2>接続</h2>
-          <dl className="settings__info">
-            <dt>コア</dt>
-            <dd>
-              {coreState === "linked"
-                ? "接続中"
-                : coreState === "connecting"
-                  ? "接続待ち"
-                  : "エラー"}
-            </dd>
-            <dt>LLM</dt>
-            <dd>{health?.llm_reachable ? "応答あり" : "未接続(オフライン応答)"}</dd>
-            <dt>モデル</dt>
-            <dd>{health?.chat_model ?? "-"}</dd>
-            <dt>コアの版</dt>
-            <dd>{health?.version ?? "-"}</dd>
-          </dl>
-          <p className="settings__note">
-            LLM の接続先はコアの config.yaml(llm.endpoint)で変えます。モデルはキャラごとに
-            character.yaml の llm.model で決まり、無ければ config.yaml の llm.chat_model
-            を使います。
-          </p>
-        </section>
-
-        <section>
-          <h2>ホットキー</h2>
-          <p>
-            {hotkey ? <kbd>{hotkey}</kbd> : hotkey === null ? "(登録できませんでした)" : "…"}{" "}
-            でチャットを出し入れ
-          </p>
-          {settings && (
-            <label className="settings__row">
-              <span>チャットをアバターの横に出す</span>
-              <input
-                type="checkbox"
-                checked={settings.chatBesideAvatar}
-                onChange={(e) => void change({ chatBesideAvatar: e.target.checked })}
-              />
-            </label>
-          )}
-          {settings && (
-            <label className="settings__row">
-              <span>アバターとチャットを一緒に動かす</span>
-              <input
-                type="checkbox"
-                checked={settings.windowsMoveTogether}
-                onChange={(e) => void change({ windowsMoveTogether: e.target.checked })}
-              />
-            </label>
-          )}
-          <p className="settings__note">
-            Alt+Space を他のアプリ(PowerToys Run など)が使っていると、Ctrl+Shift+Space →
-            Ctrl+Alt+Space の順に代わりを使います。変更は環境変数
-            SENTINEL_HOTKEY(設定画面での変更は今後)。
-          </p>
-        </section>
+            {error && (tab === "look" || tab === "motion" || tab === "keys") && (
+              <p className="settings__error">{error}</p>
+            )}
+          </div>
+        </div>
       </aside>
     </div>
   );
+}
+
+/**
+ * アバターの設定はデスクトップアプリ(シェル)にしか無いので、ブラウザで開いたときは案内だけ出す。
+ * シェルの設定を読み込み中なら「読み込み中」。
+ */
+function ShellOnly(props: { settings: unknown; children: ReactNode }) {
+  if (!isTauri()) {
+    return (
+      <p className="settings__note">
+        デスクトップアプリでのみ変更できます。ブラウザでは{" "}
+        <a href="/avatar.html" target="_blank" rel="noreferrer">
+          avatar.html
+        </a>{" "}
+        で試せます。
+      </p>
+    );
+  }
+  if (!props.settings) return <p className="settings__note">読み込み中…</p>;
+  return <>{props.children}</>;
 }

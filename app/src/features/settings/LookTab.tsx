@@ -1,0 +1,77 @@
+/**
+ * 歯車の「見た目」タブ(ADR 0126 PR1)。アバターを出すか・モデル・衣装・カメラと照明・背景。
+ * 以前は「アバター」欄の前半にあったもの。値と保存のしかたは変えていない(シェルの設定 settings.rs が正)。
+ */
+import { BackgroundSection } from "./BackgroundSection";
+import { OutfitSection } from "./OutfitSection";
+import { StageSection } from "./StageSection";
+import { pickVrmFile, type ShellSettings } from "./shellSettings";
+import { Hint, ToggleRow } from "./ui";
+
+export function LookTab(props: {
+  settings: ShellSettings;
+  change: (patch: Partial<ShellSettings>) => Promise<void>;
+}) {
+  const { settings, change } = props;
+
+  const pickModel = async () => {
+    const path = await pickVrmFile();
+    if (path) await change({ avatarModelPath: path });
+  };
+
+  return (
+    <>
+      <section>
+        <h2>アバター</h2>
+        <ToggleRow
+          label="アバターを表示する"
+          checked={settings.avatarVisible}
+          onChange={(on) => void change({ avatarVisible: on })}
+        />
+        <ToggleRow
+          label="常に最前面に表示"
+          checked={settings.avatarAlwaysOnTop}
+          onChange={(on) => void change({ avatarAlwaysOnTop: on })}
+        />
+        <div className="settings__field">
+          <span>モデル(.vrm)</span>
+          <code className="settings__path">{settings.avatarModelPath ?? "未設定"}</code>
+          <div className="settings__buttons">
+            <button className="settings__btn" onClick={() => void pickModel()}>
+              ファイルを選ぶ…
+            </button>
+            {settings.avatarModelPath && (
+              <button
+                className="settings__btn"
+                onClick={() => void change({ avatarModelPath: null })}
+              >
+                解除
+              </button>
+            )}
+          </div>
+          <Hint summary="手元のファイルを読むだけで、アプリには取り込みません。">
+            モデルはリポジトリにも入れません。配布規約(再配布・商用・表現の制限)を守って使ってください。
+            アバターを掴むと窓ごと動かせ、ダブルクリックで状態・表情・口パクの試験パネルが開きます。
+          </Hint>
+        </div>
+      </section>
+
+      <section>
+        <h2>衣装</h2>
+        <OutfitSection settings={settings} change={change} />
+      </section>
+
+      {/* カメラ・照明・描画(ADR 0122)。プリセットの中身は avatar/scene/camera.ts・lighting.ts */}
+      <section>
+        <h2>カメラ・照明・描画</h2>
+        <StageSection settings={settings} change={change} />
+      </section>
+
+      {/* 背景(ADR 0122 PR3)。透明モード / 部屋モード */}
+      <section>
+        <h2>背景</h2>
+        <BackgroundSection settings={settings} change={change} />
+      </section>
+    </>
+  );
+}

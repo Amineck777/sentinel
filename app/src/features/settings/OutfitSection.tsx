@@ -8,6 +8,7 @@
  *   settings://changed がアバター窓へ届き、そちらで表示が切り替わる
  */
 import { useEffect, useState } from "react";
+import { Hint } from "./ui";
 import {
   getAvatarParts,
   hiddenPartsOf,
@@ -71,10 +72,9 @@ export function OutfitSection(props: {
 
   return (
     <>
-      <p className="settings__note">
-        チェックを外した部位を隠します(モデルの「マテリアル」の単位)。モデルごとに覚えて、
-        次の起動でも同じ着こなしで出てきます。
-      </p>
+      <Hint summary="チェックを外した部位を隠します。">
+        部位はモデルの「マテリアル」の単位です。モデルごとに覚えて、次の起動でも同じ着こなしで出てきます。
+      </Hint>
       <ul className="settings__parts">
         {parts.parts.map((name) => (
           <li key={name}>

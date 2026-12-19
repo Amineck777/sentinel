@@ -140,6 +140,12 @@ export async function getHotkey(): Promise<string | null> {
   return invoke<string | null>("get_hotkey");
 }
 
+/** 実際に登録できた「声で話す」キー(Alt+Q が他のアプリに取られていれば次の候補)。無ければ null */
+export async function getVoiceHotkey(): Promise<string | null> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<string | null>("get_voice_hotkey");
+}
+
 /** モーションフォルダの一覧(src-tauri/src/motions.rs)。フォルダが未設定なら null */
 export type MotionFolder = { dir: string; files: string[]; mapping: string | null };
 

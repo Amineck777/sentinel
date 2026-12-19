@@ -8,6 +8,7 @@
  */
 import { useState } from "react";
 import { api, errText, resolveCore } from "../../api/client";
+import { Hint } from "./ui";
 
 type ResetDone = { feelings: number; pulses: number; relationship_events: number };
 
@@ -41,10 +42,11 @@ export function AffectResetSection(props: { characterName: string }) {
   return (
     <section>
       <h2>気持ち</h2>
-      <p className="settings__note">
-        {props.characterName || "キャラ"}
-        の気持ち・信頼・親しさは、会話から少しずつ動きます。中身は記憶の窓の「気持ち」タブで見られ、間違った判定はそこで1件ずつ取り消せます。
-      </p>
+      <Hint
+        summary={`${props.characterName || "キャラ"}の気持ち・信頼・親しさは、会話から少しずつ動きます。`}
+      >
+        中身は記憶の窓の「気持ち」タブで見られ、間違った判定はそこで1件ずつ取り消せます。
+      </Hint>
       {!asking ? (
         <button className="settings__btn" onClick={() => setAsking(true)}>
           気持ちを初期状態に戻す…

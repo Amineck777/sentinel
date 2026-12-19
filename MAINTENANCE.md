@@ -19,6 +19,26 @@
 - 調整用の値が日常で変えたいものになったら、歯車の画面へ移す(逆も同じ)。移したらこの表と画面の両方を直す
 - シェル(Tauri)の設定の既定値は `app/src-tauri/src/settings.rs` の `Default` が正。フロントの写し `app/src/features/settings/shellDefaults.json` も一緒に直す(食い違うと `cargo test` が落ちる)
 
+### 歯車画面の並び(ADR 0126。`app/src/features/settings/SettingsPanel.tsx`・`tabs.ts`)
+
+| タブ | 中身 |
+|---|---|
+| 見た目 | アバターの表示・最前面・モデル・衣装・カメラ・照明・描画・背景 |
+| 動き | クリックを通す・目で追う・居眠り・待機ポーズ・仕草・モーションフォルダ・吹き出し・表情・触れ合い |
+| 声 | 読み上げ(声)・声で話す(マイク) |
+| 〇〇の行動 | 声かけ・調べもの・道具・気持ちを初期状態に戻す(一番下) |
+| キー操作と窓 | どこでも効くキー・チャット窓の置き方 |
+| 情報 | コア・LLM の接続、版、クレジット |
+
+- 新しい欄を足すときは、行の部品 `settings/ui.tsx`(ToggleRow・SelectField・SliderField・Hint)を使う。説明は1行まで、続きは `hint` か `Hint` の「?」に入れる
+- 最後に開いたタブはチャット窓の localStorage(`sentinel.settings.tab`)に覚える。設定ファイルには入れない
+
+### 歯車に出していない設定(設定ファイルで変える)
+
+- LLM の接続先: `config.yaml` の `llm.endpoint`。会話のモデルはキャラごとに `character.yaml` の `llm.model`、無ければ `config.yaml` の `llm.chat_model`
+- 検索の件数・文字数: `config.yaml` の `search:`(下の「ネット検索」)
+- 音声入力を切る: `config.yaml` の `stt.engine`(下の「声で話す」)
+
 ---
 
 ## 会話の記憶(ADR 0116、学習ノート 09)
