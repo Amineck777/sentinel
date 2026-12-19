@@ -90,6 +90,11 @@ export class VoicePlayer {
   }
 
   /** 声が鳴り始めた・鳴り終わったときに呼ばれる(アバターの「話し中」の判定に使う)。戻り値で解除 */
+  /** いま声を鳴らしているか(会話モードが「言い終えた」を見分けるため) */
+  get isPlaying(): boolean {
+    return this.playing;
+  }
+
   onActivity(cb: (playing: boolean) => void): () => void {
     this.listeners.add(cb);
     return () => {

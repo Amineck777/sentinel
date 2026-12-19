@@ -303,7 +303,11 @@ def test_unload_after_idle_minutes() -> None:
 
 
 class FakeLLM:
+    def __init__(self) -> None:
+        self.seen: list[list[dict[str, str]]] = []  # 受け取った messages(送った文を確かめる)
+
     async def stream_chat(self, messages: Any, *, model: Any = None) -> Any:
+        self.seen.append(list(messages))
         yield "はい、マスター。"
 
     async def is_reachable(self) -> bool:
@@ -483,7 +487,12 @@ def test_sent_text_carries_session_and_disabled_refuses() -> None:
 
 def test_prefs_validate_and_mic_fallback() -> None:
     prefs = VoicePrefs(MemKV(), {"mic_device": 3})
-    assert prefs.to_json() == {"enabled": True, "confirm": False, "mic_device": 3}
+    assert prefs.to_json() == {
+        "enabled": True,
+        "confirm": False,
+        "conversation": False,
+        "mic_device": 3,
+    }
     prefs.update({"mic_device": 1, "confirm": True})
     assert prefs.mic_device() == 1 and prefs.confirm()
     prefs.update({"mic_device": None})  # Windows の既定に戻す(config の値より優先)
@@ -503,6 +512,82 @@ def test_settings_api(tmp_path: Path) -> None:
         h = {"X-Sentinel-Token": "t"}
         assert c.get("/v1/stt/settings", headers=h).json()["enabled"] is True
         r = c.patch("/v1/stt/settings", headers=h, json={"confirm": True, "mic_device": 2})
-        assert r.json() == {"enabled": True, "confirm": True, "mic_device": 2}
+        assert r.json() == {
+            "enabled": True,
+            "confirm": True,
+            "conversation": False,
+            "mic_device": 2,
+        }
         assert c.get("/v1/stt", headers=h).json()["settings"]["confirm"] is True
         assert c.patch("/v1/stt/settings", headers=h, json={"x": 1}).status_code == 400
+
+
+def test_voice_turn_tells_llm_it_may_be_misheard(tmp_path: Path) -> None:
+    """声のターンだけ「聞き違いがあるかも・変なら聞き返す」を system に添える(PR5)。"""
+    from sentinel_core.stt.textfix import VOICE_SYSTEM_NOTE
+
+    async def run() -> None:
+        mic = FakeMic()
+        llm = FakeLLM()
+        app = create_app(
+            Settings.load(tmp_path),
+            "t",
+            llm=llm,
+            stt=FakeSTT("テストテスト聞こえますか"),
+            stt_mic=lambda: mic,
+            stt_detector=lambda: FakeDetector(),
+        )
+        listener: VoiceListener = app.state.listener
+        await listener.start("toggle")
+        mic.feed(1.0, loud=True)
+        mic.feed(1.0, loud=False)
+        await listener.wait_idle()
+        await app.state.chat.wait_idle()
+        system = [m["content"] for m in llm.seen[-1] if m["role"] == "system"]
+        assert system and VOICE_SYSTEM_NOTE in system[0]
+        # 入力欄から打ったターンには付けない
+        app.state.chat.start_turn(content="こんにちは")
+        await app.state.chat.wait_idle()
+        system = [m["content"] for m in llm.seen[-1] if m["role"] == "system"]
+        assert all(VOICE_SYSTEM_NOTE not in s for s in system)
+        await listener.aclose()
+
+    asyncio.run(run())
+
+
+def test_quick_release_without_speech_is_dropped_quietly() -> None:
+    """キーをすぐ離した(話し声なし・1秒未満): 文字にせず、「聞き取れません」も出さない。"""
+
+    async def run() -> None:
+        listener, mic, engine, sent, events = make()
+        await listener.start("hold")
+        mic.feed(0.4, loud=False)
+        await listener.stop()
+        await settle(listener)
+        assert sent == [] and engine.heard == []
+        assert [e for e in events if e["state"] == "idle"][-1]["reason"] == "too_short"
+        assert not any(e["state"] == "empty" for e in events)
+
+    asyncio.run(run())
+
+
+def test_follow_listen_marks_events_and_conversation_setting() -> None:
+    """会話モードで画面が聞き始めた回は、知らせに follow が付く(画面が案内を出し分ける)。"""
+
+    async def run() -> None:
+        listener, mic, _, _, events = make(no_speech_timeout_s=1)
+        prefs = with_prefs(listener, conversation=True)
+        assert prefs.conversation()
+        await listener.start("toggle", follow=True)
+        mic.feed(1.2, loud=False)  # 話さない → 取りやめ
+        await settle(listener)
+        idle = [e for e in events if e["state"] == "idle"][-1]
+        assert idle["reason"] == "no_speech" and idle["follow"] is True
+        # 次のふつうの回には付かない
+        events.clear()
+        await listener.start("toggle")
+        await listener.cancel()
+        await settle(listener)
+        assert all("follow" not in e for e in events)
+
+    asyncio.run(run())

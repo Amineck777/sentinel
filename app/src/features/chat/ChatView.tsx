@@ -4,6 +4,8 @@ import { useVoice } from "../voice/useVoice";
 import { pressMicButton, useVoiceKey } from "../voice/voiceKey";
 import { micAvailable, useMicView, useSttStatus } from "../voice/voiceInput";
 import { MicStatus } from "../voice/MicStatus";
+import { ConversationFollower } from "../voice/conversationFollow";
+import { api } from "../../api/client";
 import { onVoiceToggle } from "../avatar/cueChannel";
 import { VoicePlayer } from "../voice/voicePlayer";
 import { SettingsPanel } from "../settings/SettingsPanel";
@@ -23,8 +25,17 @@ export function ChatView() {
   const [player] = useState(() => new VoicePlayer());
   // アバターの状態を決めてアバター窓へ送る係(これも画面に1つだけ)
   const [director] = useState(() => new AvatarDirector());
+  // 会話モード(ADR 0125 PR5)。声の返事を言い終えたら続けて聞く(設定は下の configure で渡す)
+  const [follower] = useState(
+    () =>
+      new ConversationFollower({
+        playing: () => player.isPlaying,
+        setTimer: (fn, ms) => window.setTimeout(fn, ms),
+        clearTimer: (id) => window.clearTimeout(id),
+      }),
+  );
   const { msgs, searching, approval, answerApproval, send, greet, resetSession, sessionId, draft } =
-    useChat(core, player, director);
+    useChat(core, player, director, follower);
   const voice = useVoice(core, active, player);
   // マスターの様子(操作の有無・全画面)を30秒ごとにコアへ。エヴァから話しかけるきっかけに使う
   usePresence(core);
@@ -50,8 +61,12 @@ export function ChatView() {
   useEffect(() => onVoiceToggle(pressMic), [pressMic]);
 
   useEffect(
-    () => player.onActivity((playing) => director.audioActivity(playing)),
-    [player, director],
+    () =>
+      player.onActivity((playing) => {
+        director.audioActivity(playing);
+        follower.audio(playing);
+      }),
+    [player, director, follower],
   );
   useEffect(() => () => director.dispose(), [director]);
 
@@ -65,6 +80,24 @@ export function ChatView() {
   useEffect(() => director.setConnectionError(connectionError), [director, connectionError]);
   const voiceExpected = !!voice.status?.enabled && !!voice.status.available;
   useEffect(() => director.setVoiceExpected(voiceExpected), [director, voiceExpected]);
+  // 会話モードが使う値を、描画のあとで渡し直す
+  const conversation = micAvailable(stt.status) && !!stt.status?.settings.conversation;
+  useEffect(
+    () =>
+      follower.configure({
+        enabled: conversation,
+        voiceExpected,
+        listen: () => {
+          if (!core) return;
+          // 話さなければコアが8秒で黙って取りやめる(follow の回は「聞こえません」を出さない)
+          void api(core, "/stt/listen", {
+            method: "POST",
+            body: JSON.stringify({ mode: "toggle", follow: true, session_id: sessionId() }),
+          }).catch(() => {}); // マイクが使えないなど。会話モードの失敗は黙っておく
+        },
+      }),
+    [follower, conversation, voiceExpected, core, sessionId],
+  );
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   // 起動したら、キャラから先に挨拶する(1回だけ。汎用モードではコアが何もしない)
@@ -104,6 +137,7 @@ export function ChatView() {
 
   const switchCharacter = async (id: string) => {
     player.stop();
+    follower.cancel();
     await activateCharacter(id);
     resetSession(); // キャラ切替時は新セッション(仕様 §16.3)
     await greet(); // 切り替えたキャラから挨拶する

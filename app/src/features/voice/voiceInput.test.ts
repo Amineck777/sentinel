@@ -39,7 +39,7 @@ describe("micAvailable(マイクボタンを出すか)", () => {
     loaded: false,
     state: "idle",
     mode: null,
-    settings: { enabled: true, confirm: false, mic_device: null },
+    settings: { enabled: true, confirm: false, conversation: false, mic_device: null },
   };
   it("モデルがあって歯車でオンなら出す。どれか欠けたら出さない", () => {
     expect(micAvailable(base)).toBe(true);

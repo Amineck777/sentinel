@@ -34,6 +34,14 @@ class VoicePrefs:
         """聞き取った文をすぐ送らず、入力欄に入れて確かめてから送るか(初期はオフ = すぐ送る)"""
         return self._get("confirm") == "1"
 
+    def conversation(self) -> bool:
+        """会話モード: 声で話しかけた返事をエヴァが言い終えたら、続けてもう一度聞く(初期はオフ)。
+
+        聞き始めは画面が決める(声の再生が終わった時刻を知っているのは画面だけ)。
+        話さなければ no_speech_timeout_s(8秒)で黙って取りやめる。
+        """
+        return self._get("conversation") == "1"
+
     def mic_device(self) -> int | str | None:
         """使うマイク。歯車で選んでいなければ config の stt.mic_device(null = Windows の既定)。
 
@@ -51,6 +59,7 @@ class VoicePrefs:
         return {
             "enabled": self.enabled(),
             "confirm": self.confirm(),
+            "conversation": self.conversation(),
             "mic_device": self.mic_device(),
         }
 
@@ -58,7 +67,7 @@ class VoicePrefs:
         """画面から来た変更を確かめて保存する。おかしな値は ValueError(何も保存しない)。"""
         writes: dict[str, str] = {}
         for name, value in patch.items():
-            if name in ("enabled", "confirm"):
+            if name in ("enabled", "confirm", "conversation"):
                 writes[name] = "1" if bool(value) else "0"
             elif name == "mic_device":
                 # null = Windows の既定。番号(0 以上)か、マイクの名前の一部

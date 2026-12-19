@@ -186,6 +186,19 @@ export function VoiceInputSection() {
         />
       </label>
 
+      <label className="settings__row">
+        <span>会話モード(エヴァが言い終えたら続けて聞く)</span>
+        <input
+          type="checkbox"
+          checked={s.conversation}
+          disabled={busy}
+          onChange={(e) => void patch({ conversation: e.target.checked })}
+        />
+      </label>
+      <p className="settings__note">
+        声で話しかけたときだけ、返事のあとにキーを押さずに続けて話せます。8秒話さなければ聞くのをやめます。
+      </p>
+
       <h3 className="settings__sub">マイクテスト</h3>
       <div className="settings__buttons">
         <button
