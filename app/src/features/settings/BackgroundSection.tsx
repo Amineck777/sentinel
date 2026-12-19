@@ -16,6 +16,7 @@ import {
   toRoomKind,
 } from "../avatar/scene/background";
 import { pickRoomFile, type ShellSettings } from "./shellSettings";
+import { Hint } from "./ui";
 
 /** ファイルを使う種類の名前 */
 const FILE_KIND_LABEL: Record<string, string> = {
@@ -128,13 +129,13 @@ export function BackgroundSection(props: {
           </div>
         </>
       )}
-      <p className="settings__note">
+      <Hint summary="右クリックのメニューからも切り替えられます。">
         部屋モードでは窓の全体をクリックでき(下のアプリへは通しません)、背景をつかむと窓が動きます。
-        右下の角で大きさを変えられ、大きさは透明モードと別に覚えます。右クリックのメニューからも切り替えられます。
+        右下の角で大きさを変えられ、大きさは透明モードと別に覚えます。
         ファイルは画像(png・jpg・webp、長い辺 2048px まで縮める)、HDRI(.hdr、横 2048px
         まで縮め、色味を光にも使う)、 3D の部屋(.glb、三角形 30 万・テクスチャ約 256MB
         まで。中の「avatar_spot」の所に立つ)。 夜は照明に合わせて背景も暗くなります。
-      </p>
+      </Hint>
     </>
   );
 }

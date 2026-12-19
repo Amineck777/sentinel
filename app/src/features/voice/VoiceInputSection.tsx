@@ -6,7 +6,8 @@
  */
 import { useEffect, useState } from "react";
 import { api, errText, resolveCore } from "../../api/client";
-import { isTauri } from "../settings/shellSettings";
+import { getVoiceHotkey, isTauri } from "../settings/shellSettings";
+import { Hint, ToggleRow } from "../settings/ui";
 import { MicIcon } from "./MicIcon";
 import {
   notifyVoiceSettingsChanged,
@@ -20,11 +21,6 @@ type Device = { id: number; name: string; default: boolean };
 
 /** マイクテストの結果(歯車の中だけに出す) */
 type TestResult = { text: string; ms?: number } | { error: string } | null;
-
-async function getVoiceHotkey(): Promise<string | null> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<string | null>("get_voice_hotkey");
-}
 
 export function VoiceInputSection() {
   const [status, setStatus] = useState<SttStatus | null>(null);
@@ -130,27 +126,29 @@ export function VoiceInputSection() {
             : "音声入力はオフです(config.yaml の stt.engine)。"}
         </p>
       )}
-      <label className="settings__row">
-        <span>声で話しかける</span>
-        <input
-          type="checkbox"
-          checked={s.enabled}
-          disabled={busy}
-          onChange={(e) => void patch({ enabled: e.target.checked })}
-        />
-      </label>
-      <p className="settings__note">
-        {hotkey ? (
-          <kbd>{hotkey}</kbd>
-        ) : hotkey === null ? (
-          "(キーを登録できませんでした)"
-        ) : (
-          <kbd>Alt+Q</kbd>
-        )}{" "}
-        を長く押す = 押している間だけ聞いて、離したら送る。短く押す =
-        黙ったら送る。入力欄のマイクのボタンと、アバターの右クリック「声で話す」でも話せます。
+      <ToggleRow
+        label="声で話しかける"
+        checked={s.enabled}
+        disabled={busy}
+        onChange={(on) => void patch({ enabled: on })}
+      />
+      <Hint
+        summary={
+          <>
+            {hotkey ? (
+              <kbd>{hotkey}</kbd>
+            ) : hotkey === null ? (
+              "(キーを登録できませんでした)"
+            ) : (
+              <kbd>Alt+Q</kbd>
+            )}{" "}
+            を長く押す = 押している間だけ聞く。短く押す = 黙ったら送る。
+          </>
+        }
+      >
+        入力欄のマイクのボタンと、アバターの右クリック「声で話す」でも話せます。
         キーの変更は今は環境変数 SENTINEL_VOICE_HOTKEY です。
-      </p>
+      </Hint>
 
       <label className="settings__field">
         <span>マイク</span>
@@ -176,28 +174,19 @@ export function VoiceInputSection() {
         </select>
       </label>
 
-      <label className="settings__row">
-        <span>送る前に確かめる(聞き取った文を入力欄に入れる)</span>
-        <input
-          type="checkbox"
-          checked={s.confirm}
-          disabled={busy}
-          onChange={(e) => void patch({ confirm: e.target.checked })}
-        />
-      </label>
-
-      <label className="settings__row">
-        <span>会話モード(エヴァが言い終えたら続けて聞く)</span>
-        <input
-          type="checkbox"
-          checked={s.conversation}
-          disabled={busy}
-          onChange={(e) => void patch({ conversation: e.target.checked })}
-        />
-      </label>
-      <p className="settings__note">
-        声で話しかけたときだけ、返事のあとにキーを押さずに続けて話せます。8秒話さなければ聞くのをやめます。
-      </p>
+      <ToggleRow
+        label="送る前に確かめる(聞き取った文を入力欄に入れる)"
+        checked={s.confirm}
+        disabled={busy}
+        onChange={(on) => void patch({ confirm: on })}
+      />
+      <ToggleRow
+        label="会話モード(言い終えたら続けて聞く)"
+        checked={s.conversation}
+        disabled={busy}
+        onChange={(on) => void patch({ conversation: on })}
+        hint="声で話しかけたときだけ、返事のあとにキーを押さずに続けて話せます。8秒話さなければ聞くのをやめます。"
+      />
 
       <h3 className="settings__sub">マイクテスト</h3>
       <div className="settings__buttons">
@@ -229,10 +218,10 @@ export function VoiceInputSection() {
               : "うまく聞き取れませんでした。もう少し大きな声か、マイクの音量を上げてみてください。"}
         </p>
       )}
-      <p className="settings__note">
+      <Hint summary="テストの文はチャットへは送りません。声は保存しません。">
         話しているのに音量バーがほとんど動かないときは、Windows の「設定 → システム → サウンド →
-        入力」でマイクの音量を上げてください。テストの文はチャットへは送りません。声は保存しません。
-      </p>
+        入力」でマイクの音量を上げてください。
+      </Hint>
       {error && <p className="settings__error">{error}</p>}
     </section>
   );

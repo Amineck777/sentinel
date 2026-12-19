@@ -7,6 +7,7 @@
  * キーそのものは出さない(「保存済み」かどうかだけ)。
  */
 import { useEffect, useState } from "react";
+import { Hint } from "../settings/ui";
 import { api, errText, resolveCore } from "../../api/client";
 import { localLine, monthLabel, tavilyLine, type SearchUsage } from "./usage";
 
@@ -232,18 +233,17 @@ export function SearchSection() {
                   更新
                 </button>
               </div>
-              <p className="settings__note">
-                Tavily の無料枠は月 1,000 回です。Tavily の数えが正で、Tavily
+              <Hint summary="Tavily の無料枠は月 1,000 回です。">
+                Tavily の数えが正で、Tavily
                 の請求期間ごとに戻ります(カレンダーの月とずれることがあります)。上限を超えると
                 Tavily の検索は失敗するので、そのときはエンジンを DuckDuckGo
                 などに切り替えてください。
-              </p>
+              </Hint>
             </div>
           )}
 
           <p className="settings__note">
             外へ出るのは検索語だけで、会話や記憶は送りません。使った検索語と出典は返事の下に出ます。
-            件数や文字数は config.yaml の search: で変えられます。
           </p>
         </>
       )}
