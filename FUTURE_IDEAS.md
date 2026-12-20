@@ -268,3 +268,20 @@
 | キャラごとの起動画面 | 中央の文字・リングの色を Character Pack で指定する | 2人目のキャラを作るとき |
 | 起動の音 | リングが回り始める・準備ができたときに小さな音 | 音を出すかは歯車で選べるように |
 | 先読み後もモデルを保つ | 起動直後だけ keep_alive を長めにして、5分で外れないようにする | 「返事の速さ」の計測(Windows)で、起動から最初の会話までが5分を超えることが多いと分かったら |
+
+## 採り入れたい OSS
+
+出どころ: OSS 調査報告(2026-12-20、Claude Doc「SENTINEL に採り入れたい OSS 調査」https://claude.ai/artifact/4pvqF5tSCkcfR68dC6jbCH)。どれも CPU で動き、VRAM を LLM と取り合わないものを選んだ
+
+| 拡張 | 中身 | 始める条件・課題 |
+|---|---|---|
+| trafilatura で本文抽出 | 調べもので読むページの本文・日付・著者・サイト名を trafilatura(Apache-2.0)で取り出す。今は標準ライブラリ html.parser の自作抽出(`tools/web/sanitize.py`) | 注入対策(鍵つきの枠)はそのまま残す。差し替えは小さい。すぐ始められる |
+| Smart Turn で話し終わりを判定 | 声で話す機能の会話モードで、無音の長さでなく話し方から話し終わりを判定する(pipecat-ai/smart-turn v3.2、BSD-2、日本語対応、CPU 用 約8MB) | 声で話す機能の仕上げ(PR5、会話モード)と一緒に。長押しで話すときは不要 |
+| AivisSpeech Engine を TTS に足す | Style-Bert-VITS2 系の声と「感情の強さ」(0〜2)を使えるエンジン。VOICEVOX とほぼ同じ API なので TTS の差し込み口に1つ足し、歯車で切り替える。疑似感情の高まりを感情の強さにつなぐ | LGPL-3.0 なので別プロセスで呼ぶ。声のモデルごとの規約とクレジット。声で話す機能のあと |
+| 思い出しの並べ替え(reranker) | cl-nagoya/ruri-v3-reranker-310m(Apache-2.0)で思い出した候補を並べ替える | transformers と torch が要り重いので任意の追加依存に。先に思い出しの正解率を測り、効く場合だけ |
+| MCP Python SDK | 公式の MCP クライアント(mcp、MIT)で既製の MCP サーバーを道具にする | MCP 連携のマス(2027 Q2)で。承認の仕組みの下に置く |
+| Unsloth でエヴァ専用 LoRA | 少ない VRAM で LoRA を学習し GGUF に書き出して Ollama で使う | E4B は QLoRA で約10GB と書かれ、8GB では足りない → 学習だけクラウドのスポット GPU。ライセンスは要確認 |
+| Home Assistant の MCP | 家電の操作は HA 内蔵の MCP サーバー(Assist に公開した機器だけ)から始め、足りなければ ha-mcp(MIT、設定まで変えられる) | スマート家電のマス(2027 Q3)で。ha-mcp は承認の段階分けが要る |
+| Style-Bert-VITS2 でエヴァの声を作る | 自分で用意した音声からエヴァ専用の声を学習し、AivisSpeech Engine で鳴らす | AGPL-3.0 なのでアプリには組み込まず学習用の別ツールとしてだけ使う。学習は NVIDIA GPU |
+
+見送り: Arize Phoenix(Elastic License 2.0 でオープンソースではない。返事の速さは turn_logs で測れている)、Mem0・Letta など記憶の仕組みそのもの(自作で同等以上があるので置き換えない)。
