@@ -370,6 +370,15 @@ html.avatar-desktop .avatar-panel {
   background: var(--accent-soft);
   outline: none;
 }
+/* 項目の右端に薄く書くキー(ADR 0126 PR4) */
+.avatar-menu__key {
+  margin-left: auto;
+  padding-left: 12px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--paper-dim);
+  white-space: nowrap;
+}
 .avatar-menu__icon {
   width: 18px;
   height: 18px;

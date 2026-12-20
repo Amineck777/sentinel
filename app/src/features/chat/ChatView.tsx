@@ -18,6 +18,9 @@ import { useChat } from "./useChat";
 import { useCore } from "./useCore";
 import { usePresence } from "./usePresence";
 import { useSplashFinished } from "../splash/useSplashFinished";
+import { KeyHelp } from "../keys/KeyHelp";
+import { useWindowKeys } from "../keys/useWindowKeys";
+import { saveLastTab } from "../settings/tabs";
 
 /** チャット画面。状態は useCore(接続・キャラ)と useChat(会話)に分離。 */
 export function ChatView() {
@@ -100,6 +103,8 @@ export function ChatView() {
     [follower, conversation, voiceExpected, core, sessionId],
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // キー一覧(Ctrl+/・F1。ADR 0126 PR4)
+  const [helpOpen, setHelpOpen] = useState(false);
 
   // 起動したら、キャラから先に挨拶する(1回だけ。汎用モードではコアが何もしない)。
   // 起動画面(ADR 0127)を出している間は待ち、アバターとチャットが出てから話し始める
@@ -128,6 +133,23 @@ export function ChatView() {
     };
   }, []);
 
+  // アバター窓の Ctrl+/ と右クリック「キー一覧」(アバター窓は小さいので、一覧はこの窓で出す)
+  useEffect(() => {
+    if (!isTauri()) return;
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    void import("@tauri-apps/api/event").then(({ listen }) =>
+      listen("keys://open", () => setHelpOpen(true)).then((u) => {
+        if (cancelled) u();
+        else unlisten = u;
+      }),
+    );
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
+
   /** 記憶の窓を開く。Tauri ではシェルの3つ目の窓、ブラウザ開発では別タブ */
   const openMemoryWindow = async () => {
     if (isTauri()) {
@@ -137,6 +159,26 @@ export function ChatView() {
       window.open("/memory.html", "sentinel-memory");
     }
   };
+
+  // 窓の中のキー(ADR 0126 PR4)。どのキーが何かは keys/keymap.ts の表
+  useWindowKeys("chat", {
+    help: () => setHelpOpen((v) => !v),
+    settings: () => {
+      setHelpOpen(false);
+      setSettingsOpen((v) => !v);
+    },
+    memory: () => void openMemoryWindow(),
+    focusInput: () => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus(),
+    // 開いているものを閉じる。何も開いていなければエヴァの声を止める(窓は隠さない)
+    escape: () => {
+      if (helpOpen) setHelpOpen(false);
+      else if (settingsOpen) setSettingsOpen(false);
+      else {
+        player.stop();
+        follower.cancel();
+      }
+    },
+  });
 
   const switchCharacter = async (id: string) => {
     player.stop();
@@ -178,6 +220,17 @@ export function ChatView() {
         onSend={(content, search) => void send(content, search)}
         onTypingChange={(typing) => director.setTyping(typing)}
       />
+      {helpOpen && (
+        <KeyHelp
+          onClose={() => setHelpOpen(false)}
+          onChangeKeys={() => {
+            // 歯車を「キー操作と窓」のタブで開く(歯車は前回のタブを開くので、先に書いておく)
+            saveLastTab("keys");
+            setHelpOpen(false);
+            setSettingsOpen(true);
+          }}
+        />
+      )}
       {settingsOpen && (
         <SettingsPanel
           onClose={() => setSettingsOpen(false)}

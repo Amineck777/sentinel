@@ -4,8 +4,9 @@
  * 左にタブ 6 つ(見た目・動き・声・〇〇の行動・キー操作と窓・情報)、右にその中身を出す。
  * 窓が狭いとき(560px 未満)はタブを上に横並びで出す(CSS)。開いたときは前回のタブを開く。
  * どの欄がどのタブかはここで決める。各欄の中身と保存のしかたは、それぞれの Section が持つ。
+ * Esc で閉じるのはチャット窓のキーの処理(ChatView の useWindowKeys)が受け持つ。
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import "./settings.css";
 import type { Health } from "../chat/types";
 import { SearchSection } from "../search/SearchSection";
@@ -42,12 +43,6 @@ export function SettingsPanel(props: {
   const [tab, setTab] = useState<SettingsTabId>(() => loadLastTab());
   const tabRefs = useRef<Partial<Record<SettingsTabId, HTMLButtonElement | null>>>({});
   const bodyRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   const select = (id: SettingsTabId, focus = false) => {
     setTab(id);

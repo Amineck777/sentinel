@@ -47,6 +47,14 @@
 - 環境変数 `SENTINEL_HOTKEY`・`SENTINEL_VOICE_HOTKEY` は廃止した(2026-12-20)。設定していた人は消してよい
 - 4つ目は空けておく(FUTURE_IDEAS「キー操作・歯車画面」)
 
+### 窓の中のキーとキー一覧(ADR 0126 PR4。`app/src/features/keys/`)
+
+- どの窓でどのキーが何をするかは `keys/keymap.ts` の `WINDOW_KEYS` 1か所。Ctrl+/(F1)のキー一覧と、キーを受け取る `useWindowKeys` の両方がこれを読む。キーを足すときは表に1行足し、受け取る側(ChatView・AvatarApp)に動きを書く
+- 窓の中のキーは固定(変えられない)。承認カードには一発で許可するキーを付けない(`approval` の行は一覧に出すだけ)
+- Esc は「キー一覧 → 歯車 → 声を止める」の順に効く。窓は隠さない。日本語の変換中のキーには反応しない
+- 入力欄の ↑ / ↓ は、空のときだけ前に送った文を呼び戻す(この窓を開いている間の 50 件。保存しない。`keys/history.ts`)
+- 配布版では WebView の F5・Ctrl+R(読み込み直し)・Ctrl+P(印刷)・F12・Ctrl+Shift+I を止める(`keys/browserKeys.ts`。開発中は止めない)
+
 ### 歯車に出していない設定(設定ファイルで変える)
 
 - LLM の接続先: `config.yaml` の `llm.endpoint`。会話のモデルはキャラごとに `character.yaml` の `llm.model`、無ければ `config.yaml` の `llm.chat_model`

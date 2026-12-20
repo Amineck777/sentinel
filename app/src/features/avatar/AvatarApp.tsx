@@ -37,6 +37,7 @@ import {
 } from "./avatarStage";
 import { ApprovalBubble, Bubble, ProactiveBubble } from "./Bubble";
 import { ContextMenu, type MenuAction } from "./ContextMenu";
+import { useWindowKeys } from "../keys/useWindowKeys";
 import { MicIcon } from "../voice/MicIcon";
 import {
   onCue,
@@ -481,6 +482,17 @@ export function AvatarApp() {
     }
     void import("@tauri-apps/api/core").then(({ invoke }) => invoke("avatar_menu", { action }));
   };
+
+  // 窓の中のキー(ADR 0126 PR4。アバターをクリックしてから)。表は keys/keymap.ts
+  useWindowKeys("avatar", {
+    "camera-full": () => onMenuSelect("camera-full"),
+    "camera-bust": () => onMenuSelect("camera-bust"),
+    "camera-face": () => onMenuSelect("camera-face"),
+    "camera-reset": () => onMenuSelect("camera-reset"),
+    // 歯車とキー一覧はチャット窓で開く(この窓は小さい)。Rust が窓を出して知らせる
+    settings: () => IN_TAURI && onMenuSelect("settings"),
+    help: () => IN_TAURI && onMenuSelect("keys"),
+  });
 
   const onDrop = (e: React.DragEvent) => {
     e.preventDefault();
