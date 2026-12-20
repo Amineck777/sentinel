@@ -61,6 +61,7 @@
 | 51 | [エヴァから話しかける](51-proactive-talk.md) | いつ話すかはコード(きっかけ → 黙る決まり)・言葉だけ LLM(15秒で決まったセリフへ)、dedupe key で二度言わない、無視で間隔を2倍(最大4倍)・2回続けたらその日は黙る、様子は3つだけ(窓の名前は読まない)、リマインダーは DB・日付計算はコード | 48, 27 |
 | 52 | [音声入力 PR1:土台と計測](52-voice-input-stt-base.md) | STT の差し込み口+factory、sherpa-onnx、CPU にした理由(VRAM 8GB は LLM が使う)、音声は PCM のバイト列(numpy に頼らない)、Silero VAD、聞き取りの整え方(言い直し辞書・つなぎ言葉・幻聴・長音を残す)、CER と RTF、自分の声で測る bench_stt.py、SenseVoice の版・Whisper の token 上限 | 06, 21, 51 |
 | 53 | [音声入力 PR2〜PR5:聞く流れ・Alt+Q・画面・会話モード](53-voice-input-listen-key-ui.md) | 録音はコア・キーはシェルが知らせるだけ・指示は画面、長押し/短押しは hold で始め 0.4 秒で toggle に切替(Promise の列で順序)、時間は受け取った音の長さ、小さいマイクの持ち上げ(最大30倍)と音量下限 0.001、interrupt はターン番号を進めるだけ、声のターンだけ VOICE_SYSTEM_NOTE、会話モードは message_done+audio_done+再生停止から 0.6 秒、react-hooks lint との付き合い | 52 |
+| 54 | [起動画面とエヴァの先読み](54-startup-splash-warmup.md) | 3段階(core/memory/eva)、先読みは会話と同じ指定で「人格の文+1文字」(num_ctx 等を変えると読み直し・prefix の KV キャッシュ)、LLM は GPU・声は CPU で同時・結果は LLM だけで決める、先読みは create_task で lifespan を止めない、Alt+F4 と REVEALED の swap、stderr 末尾40行、透明窓+角丸の板、SVG+CSS、decide は純粋関数(実機は未確認) | 52, 53 |
 
 ## ノートの書き方(自分用ルール)
 
@@ -202,3 +203,9 @@ Claude Code では `/learn-note` で下書きを作れます(`.claude/skills/lea
 | interrupt(読み上げの割り込み) | `SpeechService.interrupt()`。ターン番号を1つ進め、古い番号の文を飛ばす。画面の再生は画面が止める |
 | VOICE_SYSTEM_NOTE | 声で話しかけたターンだけ system に足す「聞き違いがあるかも・変なら聞き返す」。`stt/textfix.py` |
 | 会話モード(follow) | 声の返事を言い終えたら、キーなしで続けて聞く設定。`app/src/features/voice/conversationFollow.ts` |
+| 起動画面(スプラッシュ) | 起動からコアにつながるまで出す黒い窓。回るリング+E.V.A.。`app/src/features/splash/`。ノート 54 |
+| 先読み(ウォームアップ) | 最初の返事を速くするため、待ち時間にモデルを GPU へ読み込んでおくこと。`core/sentinel_core/startup.py` |
+| KV キャッシュ / prefix | LLM が読んだ文の計算結果の保存。文の頭(prefix)が同じなら再利用できる。先読みで人格の文を済ませておく |
+| keep_alive | Ollama がモデルをメモリに置いておく時間の指定。会話と違う値で送ると読み直しになる |
+| AtomicBool | スレッド間で安全に読み書きできる真偽値(Rust)。`swap` で「最初の1回だけ」を作れる。`REVEALED` |
+| 純粋関数 | 同じ入力なら同じ出力で、時計や画面に触れない関数。テストが書きやすい。`decide` |
