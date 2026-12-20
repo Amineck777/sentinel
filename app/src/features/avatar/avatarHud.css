@@ -10,6 +10,19 @@
   --paper-dim: #9fb3c4;
   --paper-danger: #ff9a8f;
   --paper-line: var(--hud-line);
+  /* ホバー・選んだ行の地。白い紙用の --accent-soft(ほぼ白)のままだと、暗い板の白い文字が
+     読めなくなる(2026-12-21 悠斗の指摘)。HUD の色を薄く透かした地にして、文字は白のまま読ませる */
+  --accent-soft: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+/* ホバー中の行は左に HUD の色の縦線も付け、地の色だけに頼らず「いまここ」が分かるようにする */
+[data-avatar-bubble="hud"] .avatar-menu__item:hover,
+[data-avatar-bubble="hud"] .avatar-menu__item:focus-visible {
+  box-shadow: inset 2px 0 0 var(--trail);
+}
+/* 選んでいる構図・背景のボタンは、枠も HUD の色にして浮かせる */
+[data-avatar-bubble="hud"] .avatar-menu__chip.on {
+  border-color: var(--accent);
+  color: var(--trail);
 }
 /* 左上と右下の L 字の括弧(2px × 14px の線を 4 本)。中身の背景はその下に --paper */
 [data-avatar-bubble="hud"] .avatar-bubble,
