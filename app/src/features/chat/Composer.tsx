@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { MicIcon } from "../voice/MicIcon";
+import { pushHistory, stepHistory } from "../keys/history";
 import type { MicView } from "../voice/voiceInput";
 
 export function Composer({
@@ -28,6 +29,9 @@ export function Composer({
     setInput(value);
     onTypingChange?.(value.trim().length > 0);
   };
+  // 前に送った文(↑ / ↓ で呼び戻す。ADR 0126 PR4)。index = いま見ている位置(-1 = 呼び戻していない)
+  const [history, setHistory] = useState<string[]>([]);
+  const [historyIndex, setHistoryIndex] = useState(-1);
 
   // 聞き取った文を入力欄に入れる(マスターが直して Enter で送る)。
   // 新しい draft が届いたときだけ入れる(描画中に前回の番号と比べる。React の推奨のやり方)
@@ -47,6 +51,8 @@ export function Composer({
     const content = input.trim();
     if (!content || disabled) return;
     change("");
+    setHistory((h) => pushHistory(h, content));
+    setHistoryIndex(-1);
     onSend(content, search);
     setSearch(false);
   };
@@ -57,11 +63,30 @@ export function Composer({
         value={input}
         rows={1}
         placeholder="メッセージを入力(Enterで送信 / Shift+Enterで改行)"
-        onChange={(e) => change(e.target.value)}
+        onChange={(e) => {
+          change(e.target.value);
+          setHistoryIndex(-1); // 手で直したら、呼び戻しはそこで終わり
+        }}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+          if (e.nativeEvent.isComposing) return; // 日本語の変換中は何もしない
+          if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
             submit();
+            return;
+          }
+          // ↑ / ↓: 入力欄が空か、呼び戻した文を見ている間だけ(書きかけの文は上書きしない)
+          if (
+            (e.key === "ArrowUp" || e.key === "ArrowDown") &&
+            !e.shiftKey &&
+            !e.ctrlKey &&
+            !e.altKey
+          ) {
+            if (input !== "" && historyIndex === -1) return;
+            const step = stepHistory(history, historyIndex, e.key === "ArrowUp" ? "up" : "down");
+            if (!step) return;
+            e.preventDefault();
+            setHistoryIndex(step.index);
+            change(step.text);
           }
         }}
       />

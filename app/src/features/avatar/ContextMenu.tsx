@@ -4,9 +4,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { HIT_CLASS } from "./useClickThrough";
 import { MicIcon } from "../voice/MicIcon";
+import { getHotkeys, type HotkeyAction } from "../settings/hotkeys";
 
 /** Rust の avatar_menu コマンド(main.rs)へ送る動き。名前は Rust と同じ */
-export type ShellMenuAction = "chat" | "memory" | "settings" | "hide" | "quit";
+export type ShellMenuAction = "chat" | "memory" | "settings" | "keys" | "hide" | "quit";
 /** この窓の中で済むカメラの動き(ADR 0122 PR2)。Rust へは送らない */
 export type CameraMenuAction = "camera-full" | "camera-bust" | "camera-face" | "camera-reset";
 /** この窓の中で済む背景の切り替え(ADR 0122 PR3)。設定に書き、Rust が窓の大きさを替える */
@@ -21,6 +22,11 @@ type Item = {
   action: ShellMenuAction | "camera-reset" | VoiceMenuAction;
   label: string;
   icon: React.ReactNode;
+  /**
+   * 項目の右に薄く書くキー(ADR 0126 PR4)。文字ならそのまま、
+   * { hotkey } ならどこでも効くキーの「いま登録できているキー」を出す(変えられるので決め打ちしない)
+   */
+  hint?: string | { hotkey: HotkeyAction };
 };
 
 /** カメラの構図。1 行に並べた小さなボタンにする(縦に 3 行使うと細い窓ではメニューが長すぎる) */
@@ -38,15 +44,21 @@ const BACKGROUND_CHIPS: { action: BackgroundMenuAction; label: string }[] = [
 
 /** 並び順。null は区切り線(よく使うものを上、窓を消す・終了は下に分ける) */
 const ITEMS: (Item | null)[] = [
-  { action: "chat", label: "チャットを開く", icon: <ChatIcon /> },
-  { action: "voice", label: "声で話す", icon: <MicIcon className="avatar-menu__icon" size={16} /> },
+  { action: "chat", label: "チャットを開く", icon: <ChatIcon />, hint: { hotkey: "chat" } },
+  {
+    action: "voice",
+    label: "声で話す",
+    icon: <MicIcon className="avatar-menu__icon" size={16} />,
+    hint: { hotkey: "voice" },
+  },
   { action: "memory", label: "記憶の窓を開く", icon: <MemoryIcon /> },
-  { action: "settings", label: "設定", icon: <SettingsIcon /> },
+  { action: "settings", label: "設定", icon: <SettingsIcon />, hint: "Ctrl+," },
+  { action: "keys", label: "キー一覧", icon: <KeysIcon />, hint: "Ctrl+/" },
   null,
   // ここにカメラの構図の行(CAMERA_CHIPS)が入る。下の描画で "camera-reset" の前に差し込む
-  { action: "camera-reset", label: "カメラを正面に戻す", icon: <CameraIcon /> },
+  { action: "camera-reset", label: "カメラを正面に戻す", icon: <CameraIcon />, hint: "0" },
   null,
-  { action: "hide", label: "アバターを隠す", icon: <HideIcon /> },
+  { action: "hide", label: "アバターを隠す", icon: <HideIcon />, hint: { hotkey: "avatar" } },
   { action: "quit", label: "終了", icon: <PowerIcon /> },
 ];
 
@@ -61,6 +73,24 @@ export function ContextMenu(props: {
 }) {
   const { x, y, onSelect, onClose, backgroundMode } = props;
   const ref = useRef<HTMLDivElement>(null);
+  // どこでも効くキーの、いま登録できているキー(項目の右に書く)。聞けなければ書かない
+  const [hotkeys, setHotkeys] = useState<Partial<Record<HotkeyAction, string>>>({});
+  useEffect(() => {
+    let alive = true;
+    getHotkeys().then(
+      (list) => {
+        if (!alive) return;
+        const map: Partial<Record<HotkeyAction, string>> = {};
+        for (const h of list) if (h.active) map[h.action] = h.active;
+        setHotkeys(map);
+      },
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const hintText = (h: Item["hint"]) => (typeof h === "object" ? hotkeys[h.hotkey] : h);
   // 窓は細いので、メニューがはみ出すときは窓の中へ押し戻す(描いて大きさが分かってから決める)
   const [pos, setPos] = useState({ left: x, top: y });
   useLayoutEffect(() => {
@@ -163,6 +193,7 @@ export function ContextMenu(props: {
               >
                 {item.icon}
                 <span>{item.label}</span>
+                <Hint text={hintText(item.hint)} />
               </button>
             </div>
           ) : (
@@ -178,6 +209,7 @@ export function ContextMenu(props: {
             >
               {item.icon}
               <span>{item.label}</span>
+              <Hint text={hintText(item.hint)} />
             </button>
           )
         ) : (
@@ -186,6 +218,11 @@ export function ContextMenu(props: {
       )}
     </div>
   );
+}
+
+/** 項目の右に薄く書くキー。無ければ何も出さない */
+function Hint(props: { text: string | undefined }) {
+  return props.text ? <kbd className="avatar-menu__key">{props.text}</kbd> : null;
 }
 
 // --- アイコン(デザイン案と同じ線の SVG。アイコン集には頼らない) ---
@@ -246,6 +283,16 @@ function PowerIcon() {
     <Svg>
       <path d="M12 4v8" />
       <path d="M7 7a7 7 0 1 0 10 0" />
+    </Svg>
+  );
+}
+
+/** キーボードのアイコン(キー一覧) */
+function KeysIcon() {
+  return (
+    <Svg>
+      <rect x="3" y="6" width="18" height="12" rx="2" />
+      <path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10" />
     </Svg>
   );
 }

@@ -35,6 +35,15 @@ fn open_settings(app: &tauri::AppHandle) {
     }
 }
 
+/// チャット窓を出して、キー一覧を開くよう画面側へ知らせる(アバター窓の Ctrl+/ と右クリック)
+fn open_key_help(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.set_focus();
+        let _ = win.emit("keys://open", ());
+    }
+}
+
 /// 記憶の窓を出して前に持ってくる(チャット窓の上の帯の「記憶」ボタン)。
 /// チャット窓にほかの窓を操作する権限を渡さないよう、窓の操作はここ(Rust 側)で行う
 #[tauri::command]
@@ -53,6 +62,8 @@ enum AvatarMenuAction {
     Chat,
     Memory,
     Settings,
+    /// キー一覧(ADR 0126 PR4)。アバター窓は小さいので、チャット窓に出す
+    Keys,
     Hide,
     Quit,
 }
@@ -67,6 +78,7 @@ fn avatar_menu(app: tauri::AppHandle, action: AvatarMenuAction) {
         AvatarMenuAction::Chat => avatar::show_chat(app),
         AvatarMenuAction::Memory => open_memory(app),
         AvatarMenuAction::Settings => open_settings(&app),
+        AvatarMenuAction::Keys => open_key_help(&app),
         // 設定にも「非表示」と残す。戻すときはトレイから
         AvatarMenuAction::Hide => settings::hide_avatar(&app),
         AvatarMenuAction::Quit => app.exit(0),
