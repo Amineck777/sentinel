@@ -84,6 +84,32 @@ pub struct ShellSettings {
     pub avatar_room_colors: Vec<String>,
     /// 背景のファイル(画像・.hdr・.glb)。git の外(persona_private\backgrounds\ など)。読むのは room.rs
     pub avatar_room_file: Option<String>,
+    /// どこでも効くキー(ADR 0126)。変えるのは hotkeys.rs の set_hotkey だけ
+    /// (登録し直しが要るので、update_settings では変えない)
+    pub hotkeys: HotkeySettings,
+}
+
+/// どこでも効くキー(ADR 0126)。空文字はオフ。書き方は「Alt+Space」のような表示の形(hotkeys::normalize)
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(default)]
+pub struct HotkeySettings {
+    /// チャットを出し入れ
+    pub chat: String,
+    /// 声で話す(長押し / 短く押す)
+    pub voice: String,
+    /// アバターを出す・隠す
+    pub avatar: String,
+}
+
+/// 既定のキー。Alt+Space と Alt+Shift+Space は並びで覚えやすいように(設計 v0.1)
+impl Default for HotkeySettings {
+    fn default() -> Self {
+        Self {
+            chat: "Alt+Space".to_string(),
+            voice: "Alt+Q".to_string(),
+            avatar: "Alt+Shift+Space".to_string(),
+        }
+    }
 }
 
 /// カメラの見る向き(ADR 0122 PR2)。フロントの camera.ts の CameraView と同じ形。
@@ -173,6 +199,7 @@ impl Default for ShellSettings {
             avatar_room_kind: "gradient".to_string(),
             avatar_room_colors: vec!["#dfe6f0".to_string(), "#8e9bb3".to_string()],
             avatar_room_file: None,
+            hotkeys: HotkeySettings::default(),
         }
     }
 }
@@ -284,6 +311,14 @@ pub fn update_settings(
             return Err(format!("ファイルが見つかりません: {f}"));
         }
     }
+    // キーは set_hotkey だけが変える(OS への登録し直しと一緒でないと、設定と実際がずれるため)
+    settings.hotkeys = app
+        .state::<SettingsState>()
+        .0
+        .lock()
+        .unwrap()
+        .hotkeys
+        .clone();
     // 画面から変な値が来ても壊れないよう、範囲に収める
     settings.avatar_emotion_strength = settings.avatar_emotion_strength.clamp(0.0, 1.0);
     settings.avatar_bubble_seconds = settings.avatar_bubble_seconds.clamp(1, 60);

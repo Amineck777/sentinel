@@ -73,6 +73,8 @@ export type ShellSettings = {
   avatarRoomColors: string[];
   /** 背景のファイル(画像・HDRI・glTF。git の外)。null ならまだ選んでいない */
   avatarRoomFile: string | null;
+  /** どこでも効くキー(ADR 0126)。空文字はオフ。変えるのは setHotkey だけ(hotkeys.ts) */
+  hotkeys: { chat: string; voice: string; avatar: string };
 };
 
 /**
@@ -134,16 +136,10 @@ export async function onAvatarParts(cb: (p: AvatarParts) => void): Promise<() =>
   return listen<AvatarParts>("avatar://parts", (e) => cb(e.payload));
 }
 
-/** 実際に登録できたホットキー(Alt+Space が他のアプリに取られていれば次の候補)。無ければ null */
-export async function getHotkey(): Promise<string | null> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<string | null>("get_hotkey");
-}
-
-/** 実際に登録できた「声で話す」キー(Alt+Q が他のアプリに取られていれば次の候補)。無ければ null */
+/** 実際に登録できた「声で話す」キー(Alt+Q が他のアプリに取られていれば代わりのキー)。無ければ null */
 export async function getVoiceHotkey(): Promise<string | null> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<string | null>("get_voice_hotkey");
+  const { getHotkeys } = await import("./hotkeys");
+  return (await getHotkeys()).find((h) => h.action === "voice")?.active ?? null;
 }
 
 /** モーションフォルダの一覧(src-tauri/src/motions.rs)。フォルダが未設定なら null */

@@ -33,6 +33,19 @@
 - 新しい欄を足すときは、行の部品 `settings/ui.tsx`(ToggleRow・SelectField・SliderField・Hint)を使う。説明は1行まで、続きは `hint` か `Hint` の「?」に入れる
 - 最後に開いたタブはチャット窓の localStorage(`sentinel.settings.tab`)に覚える。設定ファイルには入れない
 
+### どこでも効くキー(ADR 0126 PR2。`app/src-tauri/src/hotkeys.rs`)
+
+| 動き | 既定 | 使えないときの代わり(順に試す) |
+|---|---|---|
+| チャットを出し入れ | Alt+Space | Ctrl+Shift+Space → Ctrl+Alt+Space |
+| 声で話す | Alt+Q | Ctrl+Alt+Q → Ctrl+Shift+Q |
+| アバターを出す・隠す | Alt+Shift+Space | Ctrl+Alt+A |
+
+- 設定はシェルの設定ファイル(`%APPDATA%\dev.yuto.sentinel\shell-settings.json`)の `hotkeys`。空文字はオフ。歯車から変える(PR3)。手で書き換えたら再起動で読み直す
+- 受け付けないキー: 修飾キー(Alt・Ctrl・Win)無し、Ctrl+Space(日本語入力)、Alt+F4・Alt+Tab・Alt+Esc・Ctrl+Esc・Win+L・Win+D・Alt+半角/全角
+- 環境変数 `SENTINEL_HOTKEY`・`SENTINEL_VOICE_HOTKEY` は廃止した(2026-12-20)。設定していた人は消してよい
+- 4つ目は空けておく(FUTURE_IDEAS「キー操作・歯車画面」)
+
 ### 歯車に出していない設定(設定ファイルで変える)
 
 - LLM の接続先: `config.yaml` の `llm.endpoint`。会話のモデルはキャラごとに `character.yaml` の `llm.model`、無ければ `config.yaml` の `llm.chat_model`
@@ -880,9 +893,9 @@ sense-voice 0.1秒・+0.4GB(正確さは落ちる)。i5-14400F ではもっと�
 - 話し声の見分け(Silero VAD)は、その回で一番大きかった音に合わせて最大30倍まで持ち上げてから見る(マイクの音量が小さい PC のため)
 - 音量の目盛り(level)は、その回で一番大きかった音を 1 とした割合。下限 0.001(最大の0.1%)。0.01 だとマイクの音量が小さい PC で振れなかった
 
-### 声で話すキー(PR3。`app/src-tauri/src/voice_key.rs`・`app/src/features/voice/voiceKey.ts`)
+### 声で話すキー(PR3。`app/src-tauri/src/hotkeys.rs`(旧 voice_key.rs)・`app/src/features/voice/voiceKey.ts`)
 
-- 既定は **Alt+Q**。使えなければ Ctrl+Alt+Q → Ctrl+Shift+Q。環境変数 `SENTINEL_VOICE_HOTKEY` で変えられる(歯車での変更は「キー操作」の機能でまとめて作る)
+- 既定は **Alt+Q**。使えなければ Ctrl+Alt+Q → Ctrl+Shift+Q。登録は `app/src-tauri/src/hotkeys.rs` にまとめた(ADR 0126。下の「どこでも効くキー」)。環境変数 `SENTINEL_VOICE_HOTKEY` は廃止
 - **長く押す** = 押している間だけ聞き、離したら送る。**短く押して離す**(0.4秒未満)= 黙ったら自動で送る。もう一度押しても送る
 - 押した時点ではどちらか分からないので、まず hold で聞き始め、短く離したら `POST /v1/stt/listen/mode {"mode":"toggle"}` で切り替える。0.4秒は `voiceKey.ts` の `SHORT_PRESS_MS`(長押しのつもりが短押しになる → 600)
 - 押したら**エヴァの声を止める**(画面の再生を止め、コアは `SpeechService.interrupt()` で残りの文を読まずに捨てる)。返事の文字は最後まで出る

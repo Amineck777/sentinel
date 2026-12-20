@@ -174,17 +174,31 @@
   padding: 6px 10px;
   border-left: 2px solid var(--line);
 }
-/* キー操作タブのキーの表 */
+/* キー操作タブのキーの表。左に動きの名前(下に補足)、右にキー */
 .settings__keys {
   display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 8px 12px;
+  gap: 8px;
   margin: 6px 0;
-  align-items: center;
 }
+.settings__keys-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+}
+.settings__keys dt,
 .settings__keys dd {
   margin: 0;
+}
+.settings__keys dd {
+  flex: none;
   text-align: right;
+}
+.settings__keys-note {
+  display: block;
+  font-size: 12px;
+  color: var(--warn);
 }
 .settings__warn {
   font-size: 12px;
