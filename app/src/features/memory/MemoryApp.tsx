@@ -9,6 +9,7 @@ import { call, post, type Done, type Item, type ItemType, type StatusFilter } fr
 import { ProblemsView } from "./ProblemsView";
 import { ProposalsView } from "./ProposalsView";
 import { TraceView } from "./TraceView";
+import { useAppliedTheme } from "../../theme/theme";
 
 /**
  * 記憶の窓(memory.html)。チャット窓の上の帯の「記憶」ボタンで開く別窓。
@@ -25,6 +26,9 @@ type Tab = "list" | "graph" | "traces" | "proposals" | "feelings" | "changes" | 
 type Toast = { text: string; batch?: string; error?: boolean };
 
 export function MemoryApp() {
+  // テーマ(ADR 0128)。歯車で変えると、この窓の色もすぐ変わる
+  // (記憶のグラフの点と線の色は、グラフを作るときに 1 回だけ読むので、窓を開き直すと変わる)
+  useAppliedTheme();
   const [core, setCore] = useState<CoreInfo | null>(null);
   const [coreError, setCoreError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("list");

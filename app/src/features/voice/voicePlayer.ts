@@ -35,6 +35,12 @@ function decodeBase64(b64: string): ArrayBuffer {
 
 export class VoicePlayer {
   private ctx: AudioContext | null = null;
+  /**
+   * 鳴らしている声の大きさを読む係(ADR 0128。チャット窓左上の声のアイコンが波打つのに使う)。
+   * 声 → analyser → スピーカーの順につなぐ。音は変えず、波形をのぞくだけ
+   */
+  private analyser: AnalyserNode | null = null;
+  private wave: Float32Array<ArrayBuffer> | null = null;
   /** 次の文を鳴らし始める時刻(AudioContext の時計、秒) */
   private nextAt = 0;
   /** 今鳴らしているターン。これより古いターンの音声は捨てる */
@@ -102,6 +108,31 @@ export class VoicePlayer {
     };
   }
 
+  /**
+   * いま鳴っている声の大きさ 0〜1(波形の二乗平均の平方根を、話し声が 1 近くになるよう持ち上げた値)。
+   * 鳴っていない・まだ一度も鳴らしていないときは 0。呼ぶたびに計算するので、呼ぶ側が回数を絞る
+   */
+  level(): number {
+    if (!this.playing || !this.analyser || !this.wave) return 0;
+    this.analyser.getFloatTimeDomainData(this.wave);
+    let sum = 0;
+    for (const v of this.wave) sum += v * v;
+    const rms = Math.sqrt(sum / this.wave.length);
+    // 読み上げの声は rms 0.05〜0.25 くらい。4 倍して 1 で頭打ちにすると、波の高さがちょうどよい
+    return Math.min(1, rms * 4);
+  }
+
+  /** analyser を 1 つだけ作ってスピーカーにつなぐ(文ごとに作り直さない) */
+  private analyserOf(ctx: AudioContext): AnalyserNode {
+    if (!this.analyser) {
+      this.analyser = ctx.createAnalyser();
+      this.analyser.fftSize = 512; // 約 10 ミリ秒分。アイコンの波にはこれで足りる
+      this.wave = new Float32Array(this.analyser.fftSize);
+      this.analyser.connect(ctx.destination);
+    }
+    return this.analyser;
+  }
+
   private setPlaying(on: boolean): void {
     if (this.playing === on) return;
     this.playing = on;
@@ -119,7 +150,7 @@ export class VoicePlayer {
 
         const src = ctx.createBufferSource();
         src.buffer = buffer;
-        src.connect(ctx.destination);
+        src.connect(this.analyserOf(ctx));
         const startAt = Math.max(ctx.currentTime + 0.03, this.nextAt);
         src.start(startAt);
         this.nextAt = startAt + buffer.duration;

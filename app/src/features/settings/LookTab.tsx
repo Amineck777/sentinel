@@ -6,7 +6,15 @@ import { BackgroundSection } from "./BackgroundSection";
 import { OutfitSection } from "./OutfitSection";
 import { StageSection } from "./StageSection";
 import { pickVrmFile, type ShellSettings } from "./shellSettings";
-import { Hint, ToggleRow } from "./ui";
+import { Hint, SelectField, ToggleRow } from "./ui";
+import {
+  HUD_COLOR_OPTIONS,
+  HUD_MOTION_OPTIONS,
+  THEME_OPTIONS,
+  toHudColor,
+  toHudMotion,
+  toTheme,
+} from "../../theme/theme";
 
 export function LookTab(props: {
   settings: ShellSettings;
@@ -19,8 +27,41 @@ export function LookTab(props: {
     if (path) await change({ avatarModelPath: path });
   };
 
+  const hud = toTheme(settings.uiTheme) === "hud";
+
   return (
     <>
+      {/* テーマ(ADR 0128)。HUD を選んだときだけ、色と動きの行を出す */}
+      <section>
+        <h2>テーマ</h2>
+        <SelectField
+          label="画面のテーマ"
+          value={toTheme(settings.uiTheme)}
+          options={THEME_OPTIONS}
+          onChange={(v) => void change({ uiTheme: v })}
+          hint="チャット・記憶・歯車の窓に効きます。変えるとすぐ切り替わり、再起動はいりません。"
+        />
+        {hud && (
+          <>
+            <SelectField
+              child
+              label="HUD の色"
+              value={toHudColor(settings.hudColor)}
+              options={HUD_COLOR_OPTIONS}
+              onChange={(v) => void change({ hudColor: v })}
+            />
+            <SelectField
+              child
+              label="HUD の動き"
+              value={toHudMotion(settings.hudMotion)}
+              options={HUD_MOTION_OPTIONS}
+              onChange={(v) => void change({ hudMotion: v })}
+              hint="左上の声のアイコンなど、動く飾りの量です。Windows のアニメーション効果をオフにしていると、ここに関係なく止まります。"
+            />
+          </>
+        )}
+      </section>
+
       <section>
         <h2>アバター</h2>
         <ToggleRow

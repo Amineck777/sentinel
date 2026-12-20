@@ -75,6 +75,12 @@ export type ShellSettings = {
   avatarRoomFile: string | null;
   /** 起動画面(ADR 0127)を出す。オフなら起動してすぐアバターとチャットを出す */
   startupSplash: boolean;
+  /** 画面のテーマ(ADR 0128): "hud" / "classic"。使う側で theme/theme.ts の toTheme で読み替える */
+  uiTheme: string;
+  /** HUD の線と光の色: "cyan" / "amber" / "white"。使う側で toHudColor で読み替える */
+  hudColor: string;
+  /** HUD の動き: "normal" / "low" / "off"。使う側で toHudMotion で読み替える */
+  hudMotion: string;
   /** どこでも効くキー(ADR 0126)。空文字はオフ。変えるのは setHotkey だけ(hotkeys.ts) */
   hotkeys: { chat: string; voice: string; avatar: string };
 };

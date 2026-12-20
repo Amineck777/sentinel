@@ -50,6 +50,8 @@ export class AvatarDirector {
   // マイクの様子(声で話す。ADR 0125)
   private micView: MicView = MIC_IDLE;
   private readonly unlisten: () => void;
+  // 状態が変わったら知らせる相手(チャット窓左上の声のアイコン。ADR 0128)
+  private readonly stateListeners = new Set<(state: BaseState) => void>();
 
   constructor() {
     // アバター窓が開き直したら、今の状態を送り直す
@@ -61,6 +63,15 @@ export class AvatarDirector {
       if (this.proactiveView) sendCue({ kind: "proactive", proactive: this.proactiveView });
       if (this.micView.state !== "idle") this.sendMic();
     });
+  }
+
+  /** 状態(idle・listening・thinking・speaking・error…)が変わるたびに呼ばれる。今の状態もすぐ渡す。戻り値で解除 */
+  onState(cb: (state: BaseState) => void): () => void {
+    this.stateListeners.add(cb);
+    cb(this.current().state);
+    return () => {
+      this.stateListeners.delete(cb);
+    };
   }
 
   dispose(): void {
@@ -249,5 +260,6 @@ export class AvatarDirector {
     this.lastDetail = detail;
     const cue: AvatarCue = { kind: "state", state, ...(detail ? { detail } : {}) };
     sendCue(cue);
+    for (const cb of this.stateListeners) cb(state);
   }
 }
