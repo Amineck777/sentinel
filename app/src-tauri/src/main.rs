@@ -119,6 +119,7 @@ fn main() {
             splash::splash_retry,
             splash::core_log_tail,
             splash::splash_quit,
+            splash::splash_finished,
         ])
         .setup(|app| {
             // --- sidecar起動(リリースビルドのみ。devは make core-dev に接続) ---
