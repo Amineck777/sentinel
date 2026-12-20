@@ -8,9 +8,11 @@ import { StageSection } from "./StageSection";
 import { pickVrmFile, type ShellSettings } from "./shellSettings";
 import { Hint, SelectField, ToggleRow } from "./ui";
 import {
+  BUBBLE_STYLE_OPTIONS,
   HUD_COLOR_OPTIONS,
   HUD_MOTION_OPTIONS,
   THEME_OPTIONS,
+  toBubbleStyle,
   toHudColor,
   toHudMotion,
   toTheme,
@@ -56,10 +58,24 @@ export function LookTab(props: {
               value={toHudMotion(settings.hudMotion)}
               options={HUD_MOTION_OPTIONS}
               onChange={(v) => void change({ hudMotion: v })}
-              hint="左上の声のアイコンなど、動く飾りの量です。Windows のアニメーション効果をオフにしていると、ここに関係なく止まります。"
+              hint="左上の声のアイコンや足元の声の輪など、動く飾りの量です。Windows のアニメーション効果をオフにしていると、ここに関係なく止まります。"
+            />
+            <SelectField
+              child
+              label="アバターの吹き出し"
+              value={toBubbleStyle(settings.avatarBubbleStyle)}
+              options={BUBBLE_STYLE_OPTIONS}
+              onChange={(v) => void change({ avatarBubbleStyle: v })}
+              hint="右クリックのメニューも同じ見た目になります。いつものテーマでは白い紙のままです。"
             />
           </>
         )}
+        <ToggleRow
+          label="アバターの足元に声の輪を出す"
+          checked={settings.avatarVoiceRing}
+          onChange={(on) => void change({ avatarVoiceRing: on })}
+          hint="話す・聞くに合わせて脈打ち、考え中は弧が回ります。顔や胸から上の構図では、窓の下のふちに細い弧で出します。いつものテーマでも出せます。"
+        />
       </section>
 
       <section>

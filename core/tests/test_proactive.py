@@ -312,13 +312,20 @@ def _tick(c: TestClient) -> dict | None:
 
 
 def test_service_long_work_speaks_and_records(tmp_path: Path) -> None:
-    clock = Clock(local_now())
+    # 時計は今日の 10:00 から始める。本物の今から始めると、夜 21:40 以降に走らせたとき
+    # 2時間20分進めた先が翌日になり、「一日のはじめの挨拶」が先に出てテストが落ちていた
+    start = local_now().replace(hour=10, minute=0, second=0, microsecond=0)
+    clock = Clock(start)
     with _client(tmp_path, clock) as c:
         c.app.state.store.ensure_session(None, "eva")  # noqa
         svc = c.app.state.proactive
         # 今日すでに話した(一日のはじめの挨拶はもう済んだ)ことにする
         sid = c.app.state.chat.current_session()
         c.app.state.store.add_message(sid, "assistant", "おはようございます", character_id="eva")
+        # 発言の時刻は本物の時計で記録されるので、テストの時計(10:00)に合わせて読ませる
+        store = c.app.state.store
+        real_last = store.last_message_at
+        store.last_message_at = lambda cid, role=None: start if real_last(cid, role) else None
         clock.t += timedelta(minutes=20)  # 会話のあとの静けさを過ぎる
         c.post("/v1/presence", headers=H, json={"idle_seconds": 0})
         assert _tick(c) is None  # まだ作業を始めたばかり

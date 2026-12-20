@@ -42,6 +42,8 @@
   "uiTheme": "hud",
   "hudColor": "cyan",
   "hudMotion": "normal",
+  "avatarBubbleStyle": "hud",
+  "avatarVoiceRing": true,
   "hotkeys": {
     "chat": "Alt+Space",
     "voice": "Alt+Q",

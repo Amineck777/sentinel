@@ -25,6 +25,7 @@ import { expressionSpeed, faceTargets, type Emotion } from "./face";
 import { Gaze, type Look } from "./gaze";
 import type { Segment } from "./lipsync";
 import { Mouth } from "./mouth";
+import { VoiceRing, levelFromMouth, type RingMotion } from "./scene/voiceRing";
 import { applyHiddenParts, collectParts, type Parts } from "./outfit";
 import { Posture, type TouchMotion } from "./pose";
 import {
@@ -180,6 +181,11 @@ export class AvatarStage {
   private readonly frameTimer = new FrameTimer();
   /** 背景(透明モード / 部屋モード。scene/stageBackground.ts) */
   private readonly background: StageBackground;
+  /** 足元の声の輪(ADR 0128 PR2。scene/voiceRing.ts)。全身の構図のときだけ見せる */
+  private readonly voiceRing: VoiceRing;
+  private voiceRingEnabled = true;
+  /** マイクの音量 0〜1(聞いている間、チャット窓から届く)。声の輪の棒の伸びに使う */
+  micLevel = 0;
   /** カメラの構図(全身・バストアップ・顔)と、そこからの見る向き(scene/camera.ts) */
   private cameraPreset: CameraPreset = "full";
   private cameraView: CameraView = DEFAULT_VIEW;
@@ -210,6 +216,7 @@ export class AvatarStage {
     // 光は主光源・環境光・足元の影の 3 つ(scene/stageLights.ts)。値は歯車の「照明」から決める
     this.lights = new StageLights(this.scene);
     this.background = new StageBackground(this.scene);
+    this.voiceRing = new VoiceRing(this.scene);
     this.updateLighting(true);
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
@@ -323,7 +330,27 @@ export class AvatarStage {
   setCamera(preset: CameraPreset, view: CameraView): void {
     this.cameraPreset = preset;
     this.cameraView = view;
+    this.updateRingVisibility();
     this.applyCamera();
+  }
+
+  /** 足元の声の輪を出すか(歯車「声の輪を出す」。ADR 0128 PR2) */
+  set voiceRingOn(on: boolean) {
+    this.voiceRingEnabled = on;
+    this.updateRingVisibility();
+  }
+
+  /** 声の輪の色(テーマの --accent と --warn)と動きの量(歯車「HUD の動き」) */
+  setVoiceRingStyle(accent: string, warn: string, motion: RingMotion): void {
+    this.voiceRing.setColor(accent, warn);
+    this.voiceRing.motion = motion;
+  }
+
+  /** 顔・胸から上の構図では足元が写らないので、輪は全身のときだけ出す */
+  private updateRingVisibility(): void {
+    // コンストラクタの applyCamera より前に呼ばれることがあるので、作る前なら何もしない
+    if (this.voiceRing)
+      this.voiceRing.visible = this.voiceRingEnabled && this.cameraPreset === "full";
   }
 
   /** 足元の丸影を出すか(歯車の「足元の影」) */
@@ -557,6 +584,7 @@ export class AvatarStage {
     this.lights.dispose();
     this.background.dispose();
     if (this.vrm) VRMUtils.deepDispose(this.vrm.scene);
+    this.voiceRing.dispose();
     this.renderer.dispose();
   }
 
@@ -732,16 +760,24 @@ export class AvatarStage {
 
     vrm.update(dt);
 
-    // 足元の影を腰の真下へ(重心移動で腰が少し動く)。大きさは頭の高さから
-    if (this.lights.shadowVisible) {
+    // 足元の影と声の輪を腰の真下へ(重心移動で腰が少し動く)。影の大きさは頭の高さから
+    if (this.lights.shadowVisible || this.voiceRing.visible) {
       const hipsNode = h.getRawBoneNode("hips");
       const headNode = h.getRawBoneNode("head");
       if (hipsNode && headNode) {
         const hp = hipsNode.getWorldPosition(this.tmpVec);
         const hx = hp.x;
         const hz = hp.z;
-        this.lights.placeShadow(hx, hz, headNode.getWorldPosition(this.tmpVec).y);
+        this.voiceRing.place(hx, hz);
+        if (this.lights.shadowVisible)
+          this.lights.placeShadow(hx, hz, headNode.getWorldPosition(this.tmpVec).y);
       }
+    }
+    // 声の輪: 話している間は口の開き、聞いている間はマイクの音量で棒を伸ばす
+    if (this.voiceRing.visible) {
+      const level =
+        this.state === "listening" ? this.micLevel : levelFromMouth(this.mouth.weights(t));
+      this.voiceRing.update(this.state, t, dt, level);
     }
   }
 

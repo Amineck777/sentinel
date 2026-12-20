@@ -93,6 +93,11 @@ pub struct ShellSettings {
     pub hud_color: String,
     /// HUD の動き: "normal" / "low"(少なめ)/ "off"(止める)。回る輪や声のアイコンの動きの量
     pub hud_motion: String,
+    /// アバターの吹き出しとメニューの見た目(ADR 0128 PR2): "hud"(暗い半透明の板にシアンの枠)/
+    /// "paper"(これまでの白い紙)。テーマが HUD のときだけ効く(いつものテーマは白い紙)
+    pub avatar_bubble_style: String,
+    /// アバターの足元に声の輪を出すか(話す・聞くに合わせて脈打つ)。いつものテーマでも効く
+    pub avatar_voice_ring: bool,
     /// どこでも効くキー(ADR 0126)。変えるのは hotkeys.rs の set_hotkey だけ
     /// (登録し直しが要るので、update_settings では変えない)
     pub hotkeys: HotkeySettings,
@@ -212,6 +217,8 @@ impl Default for ShellSettings {
             ui_theme: "hud".to_string(),
             hud_color: "cyan".to_string(),
             hud_motion: "normal".to_string(),
+            avatar_bubble_style: "hud".to_string(),
+            avatar_voice_ring: true,
             hotkeys: HotkeySettings::default(),
         }
     }
@@ -361,6 +368,11 @@ fn normalize_theme(settings: &mut ShellSettings) {
         &["cyan", "amber", "white"],
         &d.hud_color,
     );
+    settings.avatar_bubble_style = keep(
+        &settings.avatar_bubble_style,
+        &["hud", "paper"],
+        &d.avatar_bubble_style,
+    );
     settings.hud_motion = keep(
         &settings.hud_motion,
         &["normal", "low", "off"],
@@ -397,9 +409,11 @@ mod tests {
             ui_theme: "neon".into(),
             hud_color: "amber".into(),
             hud_motion: "".into(),
+            avatar_bubble_style: "glass".into(),
             ..ShellSettings::default()
         };
         normalize_theme(&mut s);
+        assert_eq!(s.avatar_bubble_style, "hud");
         assert_eq!(s.ui_theme, "hud");
         assert_eq!(s.hud_color, "amber");
         assert_eq!(s.hud_motion, "normal");
