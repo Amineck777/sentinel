@@ -2,6 +2,7 @@
 // どのファイルがどの仕草に使われるかを一覧で見せる(決め方はアバター窓と同じ clipMap.ts)。
 // ファイルは git の外(persona_private\motions\ など)に置く。アプリやリポジトリには取り込まない。
 import { useEffect, useState } from "react";
+import { Hint } from "./ui";
 import {
   CLIP_LABEL,
   resolveMotions,
@@ -79,12 +80,11 @@ export function MotionFolderSection({ settings, change }: Props) {
           ))}
         </ul>
       )}
-      <p className="settings__note">
-        ファイル名を仕草の名前(bow.vrma・wave.fbx・待機ポーズは
-        idle.vrma)にすると、その仕草の代わりに再生します。 名前を変えたくないときは、同じフォルダの
-        motions.yaml に「bow: お辞儀.vrma」のように書きます。
+      <Hint summary="ファイル名を仕草の名前(bow.vrma・待機は idle.vrma)にすると、その仕草の代わりに再生します。">
+        名前を変えたくないときは、同じフォルダの motions.yaml に「bow:
+        お辞儀.vrma」のように書きます。
         読めたかどうかはアバターの試験パネル(ダブルクリック)に出ます。素材の利用規約は配布元で確かめてください。
-      </p>
+      </Hint>
     </div>
   );
 }

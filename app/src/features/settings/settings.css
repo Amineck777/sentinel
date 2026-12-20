@@ -25,24 +25,170 @@
   justify-content: flex-end;
   z-index: 10;
 }
+/* 窓の幅の約 7 割(560〜820px)。左にタブ、右に中身(ADR 0126 PR1) */
 .settings {
-  width: min(380px, 100%);
+  width: min(max(560px, 70%), 820px, 100%);
   height: 100%;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
   background: var(--surface);
   border-left: 1px solid var(--line);
   box-shadow: var(--shadow);
-  padding: 0 18px 18px;
 }
 .settings__head {
-  position: sticky;
-  top: 0;
+  flex: none;
+  padding: 12px 18px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 0;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
+}
+.settings__layout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+/* 左のタブの列。選んだタブは左に青緑の線 */
+.settings__tabs {
+  flex: none;
+  width: 148px;
+  padding: 10px 0;
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+}
+.settings__tab {
+  min-height: 40px;
+  padding: 0 14px;
+  border: none;
+  border-left: 3px solid transparent;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.settings__tab:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+.settings__tab--on {
+  color: var(--text);
+  font-weight: 600;
+  border-left-color: var(--accent);
+  background: var(--surface-2);
+}
+.settings__tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* 右の中身。ここだけが縦に送られる(タブと見出しは止まったまま) */
+.settings__body {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 0 18px 24px;
+}
+.settings__body > section:first-child h2,
+.settings__banner + section h2 {
+  margin-top: 14px;
+}
+/* 窓が狭いときは、タブを上に横並びで出す */
+@media (max-width: 559px) {
+  .settings__layout {
+    flex-direction: column;
+  }
+  .settings__tabs {
+    width: auto;
+    flex-direction: row;
+    padding: 0 8px;
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+    overflow-x: auto;
+  }
+  .settings__tab {
+    flex: none;
+    border-left: none;
+    border-bottom: 3px solid transparent;
+    white-space: nowrap;
+  }
+  .settings__tab--on {
+    border-bottom-color: var(--accent);
+  }
+}
+/* コアにつながっていないときの知らせ(タブの上に1つだけ) */
+.settings__banner {
+  margin: 14px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--bg-deep);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+/* 見出しの区切り。2 つ目からは上に線を引いてまとまりを見せる */
+.settings__body section + section {
+  border-top: 1px solid var(--line);
+  margin-top: 16px;
+}
+/* 共通部品(ui.tsx)。子の設定は字下げ、使えないときは薄く */
+.settings__item--child {
+  padding-left: 18px;
+}
+.settings__item--off {
+  opacity: 0.5;
+}
+/* 「?」ボタンと、押すと開く説明 */
+.settings__hint-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-left: 6px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  vertical-align: middle;
+  cursor: pointer;
+}
+.settings__hint-btn:hover,
+.settings__hint-btn[aria-expanded="true"] {
+  color: var(--text);
+  border-color: var(--text-dim);
+}
+.settings__hint-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.settings__hint-body {
+  margin: 0 0 6px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--line);
+}
+/* キー操作タブのキーの表 */
+.settings__keys {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px 12px;
+  margin: 6px 0;
+  align-items: center;
+}
+.settings__keys dd {
+  margin: 0;
+  text-align: right;
+}
+.settings__warn {
+  font-size: 12px;
+  color: var(--warn);
 }
 .settings h1 {
   font-size: 15px;
@@ -87,6 +233,14 @@
 }
 .settings__buttons {
   display: flex;
+  gap: 8px;
+}
+/* 選ぶ箱とボタンを1行に並べるとき(仕草を試す など)、ボタンの字を折り返さない */
+.settings__row .settings__btn {
+  flex: none;
+  white-space: nowrap;
+}
+.settings__row {
   gap: 8px;
 }
 .settings__btn {

@@ -25,6 +25,7 @@ import {
   type CameraPreset,
 } from "../avatar/scene/camera";
 import type { ShellSettings } from "./shellSettings";
+import { Hint, ToggleRow } from "./ui";
 
 const PRESET_LABEL: Record<LightPreset, string> = {
   auto: "時計に合わせる",
@@ -108,10 +109,10 @@ export function StageSection(props: {
           </button>
         </div>
       )}
-      <p className="settings__note">
+      <Hint summary="ホイールで寄る・引く、Ctrl+左ドラッグで周りを回れます。">
         アバターの上でホイールを回すと寄る・引く、Ctrl を押しながら左ドラッグで周りを回れます。
         右クリックのメニューからも構図を選べます。
-      </p>
+      </Hint>
 
       <label className="settings__field">
         <span>
@@ -155,14 +156,11 @@ export function StageSection(props: {
           </div>
         </>
       )}
-      <label className="settings__row">
-        <span>足元に影を出す</span>
-        <input
-          type="checkbox"
-          checked={settings.avatarGroundShadow}
-          onChange={(e) => void change({ avatarGroundShadow: e.target.checked })}
-        />
-      </label>
+      <ToggleRow
+        label="足元に影を出す"
+        checked={settings.avatarGroundShadow}
+        onChange={(on) => void change({ avatarGroundShadow: on })}
+      />
       <label className="settings__field">
         <span>FPS の上限(1 秒に描く回数)</span>
         <select
@@ -178,11 +176,11 @@ export function StageSection(props: {
           ))}
         </select>
       </label>
-      <p className="settings__note">
+      <Hint summary="FPS は LLM と GPU を分け合うので 45 が既定です。">
         「時計に合わせる」は朝 6 時・昼 10 時・夕 16 時・夜 19 時の前後 30
-        分で、ゆっくり切り替わります。 FPS は LLM と GPU を分け合うので 45
-        が既定です。居眠り中や窓が隠れているときは、これよりさらに下げています。
-      </p>
+        分で、ゆっくり切り替わります。 居眠り中や窓が隠れているときは、FPS
+        をこれよりさらに下げています。
+      </Hint>
     </>
   );
 }
