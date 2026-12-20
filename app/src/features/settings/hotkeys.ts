@@ -50,3 +50,40 @@ export function hotkeyNote(s: HotkeyStatus | undefined): string {
       return "オフ";
   }
 }
+
+/** キーを押して決めるときに読む、キーボードの知らせの一部(テストで作りやすいよう、必要なものだけ) */
+export type KeyPress = {
+  key: string;
+  code: string;
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+  metaKey: boolean;
+};
+
+/**
+ * 押されたキーを「Ctrl+Alt+Q」の形にする(歯車の「変える」で使う)。
+ * - 修飾キー(Ctrl・Alt・Shift・Win)だけを押している間は "wait"(続きのキーを待つ)
+ * - 修飾キー無しの Esc は "cancel"(やめる)
+ * - それ以外は "key"。使ってよいキーかどうかはシェル(hotkeys.rs の normalize)が決める
+ * 主キーは文字(key)ではなく場所(code)で読む。日本語の配列や Shift で字が変わっても同じキーになるように
+ */
+export function keyFromPress(
+  e: KeyPress,
+): { kind: "wait" } | { kind: "cancel" } | { kind: "key"; text: string } {
+  const modifierCodes = /^(Control|Alt|Shift|Meta|OS)(Left|Right)?$/;
+  if (modifierCodes.test(e.code) || ["Control", "Alt", "Shift", "Meta", "OS"].includes(e.key)) {
+    return { kind: "wait" };
+  }
+  const anyMod = e.ctrlKey || e.altKey || e.shiftKey || e.metaKey;
+  if (e.code === "Escape" && !anyMod) return { kind: "cancel" };
+
+  const parts: string[] = [];
+  if (e.ctrlKey) parts.push("Ctrl");
+  if (e.altKey) parts.push("Alt");
+  if (e.shiftKey) parts.push("Shift");
+  if (e.metaKey) parts.push("Win");
+  // KeyQ → Q、Digit1 → 1。ほか(Space・F1・Slash など)はそのまま(シェルが読める名前)
+  parts.push(e.code.replace(/^Key/, "").replace(/^Digit/, ""));
+  return { kind: "key", text: parts.join("+") };
+}
