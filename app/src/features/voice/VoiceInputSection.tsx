@@ -2,7 +2,7 @@
  * 設定画面の「声で話す」(音声入力。ADR 0125 PR4)。
  * 毎日触るもの(オン・オフ、使うマイク、送る前に確かめる)と、マイクテスト、キーの案内をここに置く。
  * しきい値・黙ったら終わる長さなどの調整値は config.yaml の stt:(MAINTENANCE.md「声で話す」。決まり M5)。
- * キーの変更は「キー操作」の機能でまとめて作る(今は環境変数 SENTINEL_VOICE_HOTKEY)。
+ * キーは歯車の「キー操作と窓」タブにまとめてある(ADR 0126)。
  */
 import { useEffect, useState } from "react";
 import { api, errText, resolveCore } from "../../api/client";
@@ -147,7 +147,7 @@ export function VoiceInputSection() {
         }
       >
         入力欄のマイクのボタンと、アバターの右クリック「声で話す」でも話せます。
-        キーの変更は今は環境変数 SENTINEL_VOICE_HOTKEY です。
+        キーは「キー操作と窓」タブで確かめられます。
       </Hint>
 
       <label className="settings__field">
