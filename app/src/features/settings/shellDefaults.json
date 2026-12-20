@@ -37,5 +37,10 @@
   "avatarBackgroundMode": "transparent",
   "avatarRoomKind": "gradient",
   "avatarRoomColors": ["#dfe6f0", "#8e9bb3"],
-  "avatarRoomFile": null
+  "avatarRoomFile": null,
+  "hotkeys": {
+    "chat": "Alt+Space",
+    "voice": "Alt+Q",
+    "avatar": "Alt+Shift+Space"
+  }
 }
