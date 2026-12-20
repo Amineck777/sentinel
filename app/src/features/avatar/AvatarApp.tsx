@@ -38,6 +38,8 @@ import {
 import { ApprovalBubble, Bubble, ProactiveBubble } from "./Bubble";
 import { ContextMenu, type MenuAction } from "./ContextMenu";
 import { useWindowKeys } from "../keys/useWindowKeys";
+import { applyTheme, bubbleStyleIn, effectiveMotion, themeView } from "../../theme/theme";
+import { VoiceArc } from "./VoiceArc";
 import { MicIcon } from "../voice/MicIcon";
 import {
   onCue,
@@ -194,6 +196,27 @@ export function AvatarApp() {
   useEffect(() => {
     if (stageRef.current) stageRef.current.fpsCap = toFpsCap(shell.avatarFpsCap);
   }, [shell.avatarFpsCap]);
+  // テーマ(ADR 0128 PR2): <html> に印を付け、吹き出しの見た目と足元の声の輪の色を合わせる。
+  // 輪は three.js で描くので CSS の変数を直接使えない。印を付けた後に --accent・--warn を読んで渡す
+  const theme = themeView(shell, window.location.search);
+  const bubbleStyle = bubbleStyleIn(theme, shell.avatarBubbleStyle);
+  const ringSync = useRef<(stage: AvatarStage) => void>(() => {});
+  useEffect(() => {
+    const root = document.documentElement;
+    applyTheme(root, { theme: theme.theme, color: theme.color, motion: theme.motion });
+    root.dataset.avatarBubble = bubbleStyle;
+    const css = getComputedStyle(root);
+    const accent = css.getPropertyValue("--accent").trim() || "#4cc9c6";
+    const warn = css.getPropertyValue("--warn").trim() || "#e8ae52";
+    const motion = effectiveMotion(theme.motion);
+    // 舞台はこの後の useEffect で作られるので、作ったときにも当てられるよう覚えておく
+    const ringOn = shell.avatarVoiceRing;
+    ringSync.current = (stage) => {
+      stage.setVoiceRingStyle(accent, warn, motion);
+      stage.voiceRingOn = ringOn;
+    };
+    if (stageRef.current) ringSync.current(stageRef.current);
+  }, [theme.theme, theme.color, theme.motion, bubbleStyle, shell.avatarVoiceRing]);
   // 試験パネルの「描画」: 開いている間だけ 1 秒ごとに FPS などを読む
   // 待っている承認(ADR 0123)。チャット窓から届き、答えたり時間切れになったら null が届く
   const [approval, setApproval] = useState<AvatarApproval | null>(null);
@@ -207,6 +230,10 @@ export function AvatarApp() {
     () => onCue((cue) => cue.kind === "mic" && setMic({ state: cue.state, level: cue.level })),
     [],
   );
+  // 足元の声の輪は、聞いている間マイクの音量で伸びる(ADR 0128 PR2)
+  useEffect(() => {
+    if (stageRef.current) stageRef.current.micLevel = mic.state === "listening" ? mic.level : 0;
+  }, [mic]);
 
   const [renderStats, setRenderStats] = useState<AvatarStage["stats"] | null>(null);
   useEffect(() => {
@@ -255,6 +282,8 @@ export function AvatarApp() {
       page.classList.toggle("bubble-pinned", y < BUBBLE_MIN_ROOM);
     };
     stageRef.current = stage;
+    // テーマの色・声の輪のオンオフを、作った舞台にも当てる(上の useEffect は舞台より先に走るため)
+    ringSync.current(stage);
     if (import.meta.env.DEV) {
       (window as Window & { __avatarStage?: AvatarStage }).__avatarStage = stage;
     }
@@ -575,6 +604,12 @@ export function AvatarApp() {
         ) : (
           <Bubble view={behavior.bubble} onOpenChat={IN_TAURI ? openChat : undefined} />
         ))}
+      {/* 顔・胸から上の構図では足元の輪が写らないので、窓の下のふちに細い弧を出す(ADR 0128 PR2) */}
+      {status.kind === "ready" &&
+        shell.avatarVoiceRing &&
+        toCameraPreset(shell.avatarCameraPreset) !== "full" && (
+          <VoiceArc state={behavior.state} level={mic.state === "listening" ? mic.level : 0} />
+        )}
       {status.kind === "ready" && mic.state !== "idle" && (
         <div className="avatar-mic" role="status">
           <MicIcon size={14} />

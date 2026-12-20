@@ -32,6 +32,23 @@ export const HUD_MOTION_OPTIONS: readonly { value: HudMotion; label: string }[] 
   { value: "off", label: "止める" },
 ];
 
+/** アバターの吹き出しとメニューの見た目(ADR 0128 PR2) */
+export type BubbleStyle = "hud" | "paper";
+export const BUBBLE_STYLE_OPTIONS: readonly { value: BubbleStyle; label: string }[] = [
+  { value: "hud", label: "HUD(暗い板に光る枠)" },
+  { value: "paper", label: "白い紙(これまでどおり)" },
+];
+export function toBubbleStyle(v: string | null | undefined): BubbleStyle {
+  return v === "paper" ? "paper" : "hud";
+}
+/**
+ * 実際に使う吹き出しの見た目。いつものテーマでは白い紙のまま
+ * (HUD の板は HUD の色の変数を使うので、いつものテーマでは色がそろわないため)
+ */
+export function bubbleStyleIn(view: ThemeView, setting: string | null | undefined): BubbleStyle {
+  return view.theme === "hud" ? toBubbleStyle(setting) : "paper";
+}
+
 /** 設定の文字列を知っている値に読み替える。知らない値は既定(Rust の normalize_theme と同じ考え) */
 export function toTheme(v: string | null | undefined): Theme {
   return v === "classic" ? "classic" : "hud";

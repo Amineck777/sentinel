@@ -1,0 +1,103 @@
+/* アバター窓の HUD(ADR 0128 PR2)。avatar.css から読み込む。
+   - 吹き出し・右クリックメニュー・マイクの印は --paper 系の変数で塗っているので、
+     <html data-avatar-bubble="hud"> のときだけ変数を「暗い半透明の板」に差し替える
+   - 角の括弧は背景の線(linear-gradient)で描く。::after は吹き出しのしっぽが使っているため
+   - 窓の下のふちの弧(VoiceArc.tsx)。顔・胸から上の構図で、足元の声の輪の代わりに出す */
+
+:root[data-avatar-bubble="hud"] {
+  --paper: rgba(5, 10, 16, 0.86); /* 壁紙が透けすぎない濃さ。白い文字との差は十分 */
+  --paper-ink: #e8f1f4;
+  --paper-dim: #9fb3c4;
+  --paper-danger: #ff9a8f;
+  --paper-line: var(--hud-line);
+}
+/* 左上と右下の L 字の括弧(2px × 14px の線を 4 本)。中身の背景はその下に --paper */
+[data-avatar-bubble="hud"] .avatar-bubble,
+[data-avatar-bubble="hud"] .avatar-menu {
+  border: 1px solid var(--hud-line);
+  border-radius: var(--radius-m);
+  box-shadow: var(--hud-glow);
+  background:
+    linear-gradient(var(--trail), var(--trail)) left top / 14px 2px no-repeat,
+    linear-gradient(var(--trail), var(--trail)) left top / 2px 14px no-repeat,
+    linear-gradient(var(--trail), var(--trail)) right bottom / 14px 2px no-repeat,
+    linear-gradient(var(--trail), var(--trail)) right bottom / 2px 14px no-repeat,
+    var(--paper);
+}
+[data-avatar-bubble="hud"] .avatar-bubble__btn:focus-visible {
+  outline-color: var(--trail);
+}
+[data-avatar-bubble="hud"] .avatar-mic {
+  border: 1px solid var(--hud-line);
+  border-radius: var(--radius-m);
+}
+
+/* --- 窓の下のふちの弧(VoiceArc.tsx) --- */
+.avatar-voice-arc {
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  bottom: 2px;
+  height: 22px;
+  pointer-events: none;
+  color: var(--accent);
+  opacity: 0.3;
+  /* 聞いている間はマイクの音量(--lv、0〜1)で少し上へ伸びる。動かすのは transform だけ */
+  transform-origin: 50% 100%;
+  transform: scaleY(calc(0.7 + var(--lv, 0) * 0.9));
+  transition:
+    opacity 0.3s,
+    transform 0.08s linear;
+}
+.avatar-voice-arc svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.avatar-voice-arc__line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.avatar-voice-arc__glow {
+  fill: none;
+  stroke: var(--trail);
+  stroke-width: 3;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.6;
+}
+.avatar-voice-arc--speaking,
+.avatar-voice-arc--listening {
+  opacity: 0.95;
+}
+.avatar-voice-arc--speaking {
+  animation: avatar-arc-pulse 0.9s ease-in-out infinite;
+}
+.avatar-voice-arc--thinking {
+  opacity: 0.7;
+  animation: avatar-arc-pulse 1.6s ease-in-out infinite;
+}
+.avatar-voice-arc--error {
+  color: var(--warn);
+  opacity: 0.8;
+}
+.avatar-voice-arc--sleeping,
+.avatar-voice-arc--drowsy {
+  opacity: 0.12;
+}
+@keyframes avatar-arc-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+[data-hud-motion="off"] .avatar-voice-arc {
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .avatar-voice-arc {
+    animation: none !important;
+  }
+}

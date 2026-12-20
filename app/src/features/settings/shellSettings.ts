@@ -81,6 +81,10 @@ export type ShellSettings = {
   hudColor: string;
   /** HUD の動き: "normal" / "low" / "off"。使う側で toHudMotion で読み替える */
   hudMotion: string;
+  /** アバターの吹き出しとメニュー: "hud" / "paper"(白い紙)。HUD テーマのときだけ効く。toBubbleStyle で読み替える */
+  avatarBubbleStyle: string;
+  /** アバターの足元に声の輪を出す(ADR 0128 PR2) */
+  avatarVoiceRing: boolean;
   /** どこでも効くキー(ADR 0126)。空文字はオフ。変えるのは setHotkey だけ(hotkeys.ts) */
   hotkeys: { chat: string; voice: string; avatar: string };
 };

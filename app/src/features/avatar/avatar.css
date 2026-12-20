@@ -3,6 +3,9 @@
    以前は OS の明暗に合わせて白か黒に切り替えていたが、やめた: 透明窓の上の吹き出しは
    どんな壁紙でも読めるよう常に白い面(--paper)にし、調整パネルは他の画面と同じ紺にそろえる */
 @import "../../theme/tokens.css";
+/* HUD テーマ(ADR 0128)。変数の差し替えはチャット窓と同じ hud.css、アバター窓だけの飾りは avatarHud.css */
+@import "../../theme/hud.css";
+@import "./avatarHud.css";
 /* エヴァの言葉(吹き出し)だけは丸みのある Zen Maru Gothic(デザイン案どおり) */
 @import "@fontsource/zen-maru-gothic/500.css";
 @import "@fontsource/zen-maru-gothic/700.css";

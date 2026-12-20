@@ -1,7 +1,15 @@
 // テーマ(ADR 0128)の読み替えと <html> への印の付け方
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SHELL_SETTINGS } from "../features/settings/shellSettings";
-import { applyTheme, themeView, toHudColor, toHudMotion, toTheme } from "./theme";
+import {
+  applyTheme,
+  bubbleStyleIn,
+  themeView,
+  toBubbleStyle,
+  toHudColor,
+  toHudMotion,
+  toTheme,
+} from "./theme";
 
 describe("テーマの読み替え", () => {
   it("知らない値は既定(HUD・シアン・ふつう)に戻す", () => {
@@ -34,5 +42,14 @@ describe("テーマの読み替え", () => {
     expect(el.dataset.theme).toBe("hud");
     expect(el.dataset.hudColor).toBe("amber");
     expect(el.dataset.hudMotion).toBe("off");
+  });
+
+  it("アバターの吹き出しは HUD テーマのときだけ HUD の板になる", () => {
+    const hud = themeView(null);
+    const classic = themeView(null, "?theme=classic");
+    expect(toBubbleStyle("glass")).toBe("hud");
+    expect(bubbleStyleIn(hud, "hud")).toBe("hud");
+    expect(bubbleStyleIn(hud, "paper")).toBe("paper");
+    expect(bubbleStyleIn(classic, "hud")).toBe("paper");
   });
 });
