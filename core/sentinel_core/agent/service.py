@@ -427,6 +427,27 @@ class ChatService:
         pack = self._characters.active_pack()
         return (pack.model if pack else None) or self._default_model
 
+    async def warm_up(self) -> str:
+        """起動画面の間に、今のキャラのモデルと人格の文を LLM に先読みさせる(startup.py)。
+
+        送るのは人格の文と短い合図だけ。ふだんの返事でも system は人格の文から始まるので、
+        Ollama が覚えた文の頭がそのまま最初の返事で使える。記憶・内面メモは送らない
+        (起動直後は内面メモが返事ごとに変わるので、合わせても次で外れるだけ)。
+        戻り値は LLM の warm_up と同じ。先読みできない LLM(テストの偽物など)は "unsupported"。
+        """
+        warm = getattr(self._llm, "warm_up", None)
+        if warm is None:
+            return "unsupported"
+        if not await self._llm.is_reachable():
+            return "unreachable"  # Ollama が起きていなければ、待たずにすぐ諦める
+        pack = self._characters.active_pack()
+        persona = build_system(pack, self._characters.active_fragment())
+        messages: list[dict[str, str]] = []
+        if persona is not None:
+            messages.append({"role": "system", "content": persona})
+        messages.append({"role": "user", "content": "。"})
+        return str(await warm(messages, model=self.active_model()))
+
     async def _generate_turn(
         self, session_id: str, cue: str | None = None, force_search: bool = False
     ) -> None:

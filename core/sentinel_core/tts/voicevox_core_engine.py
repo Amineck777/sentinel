@@ -211,6 +211,20 @@ class VoicevoxCoreEngine:
             await self._synth.load_voice_model(model)
             self._loaded.add(model.id)
 
+    async def warm_up(self, style: int | None) -> bool:
+        """起動画面の間の先読み: 準備(辞書・.vvm を開く)と、その声のモデルの読み込みを済ませる。
+
+        ふだんは設定画面などが初めて声を使うときまで準備しないので、ここで先に済ませておく。
+        失敗しても話すときにもう一度試して通知が出るので、ここでは False を返すだけにする。
+        """
+        try:
+            await self._ensure()
+            if style is not None:
+                await self._load_for(style)
+        except TTSUnavailableError:
+            return False
+        return True
+
     # --- TTSEngine の形 ---
 
     async def is_available(self) -> bool:

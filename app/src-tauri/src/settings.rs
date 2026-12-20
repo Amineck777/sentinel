@@ -84,6 +84,8 @@ pub struct ShellSettings {
     pub avatar_room_colors: Vec<String>,
     /// 背景のファイル(画像・.hdr・.glb)。git の外(persona_private\backgrounds\ など)。読むのは room.rs
     pub avatar_room_file: Option<String>,
+    /// 起動画面(ADR 0127)を出すか。オフなら今までどおり、すぐアバターとチャットを出す
+    pub startup_splash: bool,
     /// どこでも効くキー(ADR 0126)。変えるのは hotkeys.rs の set_hotkey だけ
     /// (登録し直しが要るので、update_settings では変えない)
     pub hotkeys: HotkeySettings,
@@ -199,6 +201,7 @@ impl Default for ShellSettings {
             avatar_room_kind: "gradient".to_string(),
             avatar_room_colors: vec!["#dfe6f0".to_string(), "#8e9bb3".to_string()],
             avatar_room_file: None,
+            startup_splash: true,
             hotkeys: HotkeySettings::default(),
         }
     }

@@ -1,0 +1,242 @@
+/* 起動画面(ADR 0127)。色は theme/tokens.css の変数を使う(青緑 --accent・明るい青緑 --trail・赤 --danger)。
+   窓そのものは透明で、角丸の黒い板(.splash)を描いて「黒い窓」に見せる(枠なしの窓は角を丸められないため) */
+@import "../../theme/tokens.css";
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  user-select: none;
+}
+
+.splash {
+  position: relative;
+  box-sizing: border-box;
+  height: 100%;
+  border-radius: var(--radius-l);
+  background: var(--splash-bg);
+  box-shadow: inset 0 0 0 1px var(--splash-edge);
+  color: var(--text);
+  font-family: var(--font-ui);
+  overflow: hidden;
+  transition:
+    opacity 0.5s ease,
+    transform 0.5s ease;
+}
+/* 中央がほのかに光る */
+.splash::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 42%, var(--splash-glow), transparent 55%);
+  pointer-events: none;
+}
+.splash--gone {
+  opacity: 0;
+  transform: scale(1.04);
+}
+
+/* --- リング --- */
+.splash__rings,
+.splash__center {
+  position: absolute;
+  top: 8%;
+  left: 18%;
+  width: 64%;
+  aspect-ratio: 1;
+}
+.splash__rings {
+  overflow: visible;
+}
+.splash__line {
+  fill: none;
+  stroke: var(--accent);
+}
+.splash__bright {
+  stroke: var(--trail);
+}
+.splash__track {
+  fill: none;
+  stroke: var(--splash-track);
+}
+.splash__core {
+  fill: var(--splash-core);
+  stroke: var(--splash-core-line);
+  stroke-width: 1;
+}
+.splash__progress {
+  transition: stroke-dasharray 0.7s ease;
+  filter: drop-shadow(0 0 4px var(--splash-shine));
+}
+.splash__spin {
+  transform-origin: 200px 200px;
+  animation: splash-spin 20s linear infinite;
+}
+.splash__spin--rev {
+  animation-direction: reverse;
+}
+@keyframes splash-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* --- 中央の文字 --- */
+.splash__center {
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.splash__logo {
+  font-weight: 600;
+  font-size: 32px;
+  letter-spacing: 0.32em;
+  padding-left: 0.32em; /* 字間の分だけ右へずれるのを戻す */
+  color: var(--splash-logo);
+  text-shadow: 0 0 14px var(--splash-shine);
+}
+.splash--done .splash__logo {
+  animation: splash-glow 0.6s ease;
+}
+@keyframes splash-glow {
+  50% {
+    text-shadow:
+      0 0 28px var(--trail),
+      0 0 4px var(--on-desktop-text);
+  }
+}
+
+/* --- 下の段階表示 --- */
+.splash__status {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 5%;
+  padding: 0 16px;
+  text-align: center;
+}
+.splash__msg {
+  font-size: 14px;
+  min-height: 21px;
+}
+.splash__sub {
+  font-size: 13px;
+  color: var(--text-dim);
+  min-height: 20px;
+  margin-top: 2px;
+}
+.splash__steps {
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--splash-dim);
+}
+.splash__steps span::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+.splash__steps .on {
+  color: var(--trail);
+}
+.splash__steps .on::before {
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+  animation: splash-pulse 1s ease-in-out infinite;
+}
+.splash__steps .ok {
+  color: var(--accent);
+}
+.splash__steps .ok::before {
+  background: currentColor;
+}
+.splash__steps .skip {
+  color: var(--text-dim);
+}
+.splash__steps .ng {
+  color: var(--danger);
+}
+.splash__steps .ng::before {
+  background: currentColor;
+}
+@keyframes splash-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.splash__acts {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.splash__acts button {
+  font: inherit;
+  font-size: 13px;
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--line);
+  background: var(--splash-button);
+  color: var(--text);
+  cursor: pointer;
+}
+.splash__acts button:hover {
+  border-color: var(--accent);
+}
+.splash__acts button:focus-visible {
+  outline: 2px solid var(--trail);
+  outline-offset: 2px;
+}
+
+/* 「詳しく見る」: コアが最後に書いた行。リングの上に重ねて出す */
+.splash__log {
+  position: absolute;
+  inset: 12px 12px 120px;
+  margin: 0;
+  padding: 10px;
+  border-radius: var(--radius-s);
+  background: var(--splash-bg);
+  border: 1px solid var(--line);
+  color: var(--text-dim);
+  font: 11px/1.45 var(--font-mono);
+  white-space: pre-wrap;
+  overflow: auto;
+  user-select: text;
+}
+
+/* --- 失敗したとき: リングを赤にして止める --- */
+.splash--failed .splash__line {
+  stroke: var(--danger);
+}
+.splash--failed .splash__logo {
+  color: var(--splash-logo-ng);
+  text-shadow: 0 0 12px var(--danger-line);
+}
+.splash--failed .splash__spin {
+  animation-play-state: paused;
+}
+
+/* Windows の「アニメーション効果」をオフにしているときは回さない(段階の表示だけにする) */
+@media (prefers-reduced-motion: reduce) {
+  .splash__spin,
+  .splash__steps .on::before,
+  .splash--done .splash__logo {
+    animation: none;
+  }
+  .splash,
+  .splash__progress {
+    transition: none;
+  }
+}

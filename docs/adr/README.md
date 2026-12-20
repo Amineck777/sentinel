@@ -30,6 +30,7 @@
 | [0124](0124-proactive-talk.md) | エヴァから話しかける:いつ話すかはコードの決まりで決め、LLM は言葉を作るときだけ使う | Accepted |
 | [0125](0125-voice-input-stt.md) | 音声入力:聞き取りは CPU の sherpa-onnx で行い、マイクは聞いている間だけ開く | Accepted |
 | [0126](0126-keyboard-shortcuts-and-settings-tabs.md) | キー操作と歯車画面:どこでも効くキーは3つに絞り、歯車はタブで分ける | Accepted |
+| [0127](0127-startup-splash-and-warmup.md) | 起動画面とエヴァの先読み:待ち時間に起動画面を出し、その間に LLM と声を読み込んでおく | Accepted |
 
 Proposed はロードマップで決めた方針で、作者の確認後に Accepted に変える。
 0102〜0104 はまだ着手していない(作るときに中身を確かめて Accepted にする)。

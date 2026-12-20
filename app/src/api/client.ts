@@ -114,6 +114,17 @@ async function tauriCoreInfo(): Promise<CoreInfo> {
   throw new Error("core handshake timeout");
 }
 
+/**
+ * コアの場所を1回だけ聞く(待たない)。まだ分からなければ null。
+ * 起動画面(ADR 0127)は自分で間隔を決めて何度も聞くので、resolveCore の「最大10秒待つ」を使わない。
+ */
+export async function tryCoreInfo(): Promise<CoreInfo | null> {
+  if (!isTauri()) return resolveCore();
+  const { invoke } = await import("@tauri-apps/api/core");
+  const info = await invoke<{ port: number; token: string } | null>("get_core_info");
+  return info ? { baseUrl: `http://127.0.0.1:${info.port}`, token: info.token } : null;
+}
+
 export async function resolveCore(): Promise<CoreInfo> {
   if (isTauri()) return tauriCoreInfo();
   return {

@@ -7,6 +7,7 @@
 //!   保険として kill も送る(二重化)。
 
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
@@ -26,6 +27,23 @@ pub struct CoreInfo {
 pub struct CoreState {
     pub info: Mutex<Option<CoreInfo>>,
     pub child: Mutex<Option<CommandChild>>,
+    /// コアが stderr に書いた最後の数十行(起動画面の「詳しく見る」で出す。ADR 0127)。
+    /// 配布版は窓だけのアプリでコンソールが無く、コアが起動に失敗した理由をほかに見る場所が無いため
+    pub log_tail: Mutex<VecDeque<String>>,
+}
+
+/// log_tail に残す行数。起動の失敗(import エラーの Traceback など)が収まる程度
+#[cfg_attr(debug_assertions, allow(dead_code))]
+const LOG_TAIL_LINES: usize = 40;
+
+/// コアの出力を1行、log_tail に足す(古い行から捨てる)。開発中は sidecar を起動しないので使わない
+#[cfg_attr(debug_assertions, allow(dead_code))]
+pub fn push_log(state: &CoreState, line: String) {
+    let mut tail = state.log_tail.lock().unwrap();
+    if tail.len() >= LOG_TAIL_LINES {
+        tail.pop_front();
+    }
+    tail.push_back(line);
 }
 
 /// フロントエンドが接続先を取得するコマンド(app/src/api/client.ts が呼ぶ)
@@ -84,11 +102,17 @@ pub fn spawn_core(app: &AppHandle) -> tauri::Result<()> {
                     // handshake以外のstdout行はログ扱い(トークンを含む行は上で消費済み)
                 }
                 CommandEvent::Stderr(line) => {
-                    eprintln!("[core] {}", String::from_utf8_lossy(&line));
+                    let text = String::from_utf8_lossy(&line).trim_end().to_string();
+                    eprintln!("[core] {text}");
+                    push_log(&app_handle.state::<CoreState>(), text);
                 }
                 CommandEvent::Terminated(status) => {
                     eprintln!("[core] terminated: {:?}", status.code);
                     let state = app_handle.state::<CoreState>();
+                    push_log(
+                        &state,
+                        format!("(コアが終了しました: 終了コード {:?})", status.code),
+                    );
                     *state.info.lock().unwrap() = None; // UIのステータスレールがOFFLINE表示に
                     break;
                 }

@@ -45,6 +45,23 @@
         "minWidth": 420,
         "minHeight": 360,
         "visible": false
+      },
+      {
+        "label": "splash",
+        "title": "SENTINEL 起動中",
+        "url": "splash.html",
+        "width": 440,
+        "height": 440,
+        "resizable": false,
+        "center": true,
+        "transparent": true,
+        "decorations": false,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "focus": true,
+        "dragDropEnabled": false
       }
     ],
     "security": {

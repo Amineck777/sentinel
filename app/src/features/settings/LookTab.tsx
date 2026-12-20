@@ -1,5 +1,5 @@
 /**
- * 歯車の「見た目」タブ(ADR 0126 PR1)。アバターを出すか・モデル・衣装・カメラと照明・背景。
+ * 歯車の「見た目」タブ(ADR 0126 PR1)。アバターを出すか・モデル・衣装・カメラと照明・背景・起動画面。
  * 以前は「アバター」欄の前半にあったもの。値と保存のしかたは変えていない(シェルの設定 settings.rs が正)。
  */
 import { BackgroundSection } from "./BackgroundSection";
@@ -71,6 +71,22 @@ export function LookTab(props: {
       <section>
         <h2>背景</h2>
         <BackgroundSection settings={settings} change={change} />
+      </section>
+
+      {/* 起動画面(ADR 0127)。先読みのオンオフはコアの設定なので「行動」タブに置く */}
+      <section>
+        <h2>起動画面</h2>
+        <ToggleRow
+          label="起動画面を出す"
+          checked={settings.startupSplash}
+          onChange={(on) => void change({ startupSplash: on })}
+          hint={
+            <>
+              起動してから話せるようになるまでの間、回るリングと「E.V.A.」の画面を出します。
+              オフにすると、すぐアバターとチャットを出します(つながるまでは「接続中」の表示)。次の起動から効きます。
+            </>
+          }
+        />
       </section>
     </>
   );
