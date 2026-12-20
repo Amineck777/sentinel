@@ -150,7 +150,11 @@ class CoreConversation:
         )
         if model:
             override_pack_model(self._tmp / "characters" / pack_id, model)
-        data = _merge(settings_data, {"character": {"active": pack_id}})
+        # 起動時の先読み(ADR 0127)はケースごとに走らせない。1ケースごとにコアを起こすので、
+        # 毎回 LLM へ余分な1往復が増えるだけになる
+        data = _merge(
+            settings_data, {"character": {"active": pack_id}, "startup": {"warmup": False}}
+        )
         settings = Settings(data=data, data_dir=self._tmp)
         self._pack_id = pack_id
         self._app = create_app(settings, token=uuid.uuid4().hex, llm=llm)

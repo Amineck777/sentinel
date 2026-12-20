@@ -53,6 +53,7 @@ from sentinel_core.proactive.config import ProactiveConfig
 from sentinel_core.proactive.reminders import SetReminderTool
 from sentinel_core.proactive.service import ProactiveService
 from sentinel_core.settings import Settings
+from sentinel_core.startup import StartupConfig, StartupService
 from sentinel_core.stt.base import Audio, STTEngine
 from sentinel_core.stt.detector import SileroDetector, SpeechDetector
 from sentinel_core.stt.factory import make_stt_engine
@@ -119,6 +120,7 @@ def create_app(
     _wire_tools(app, settings, search_provider, search_fetcher)
     _wire_proactive(app, settings)
     _wire_stt(app, settings, stt, stt_mic, stt_detector)
+    _wire_startup(app, settings)
     _include_routers(app, token)
     return app
 
@@ -131,7 +133,10 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
         app.state.memory.start()  # 少し待ってから、前回の記憶づくりの積み残しを処理する
         app.state.mood.start()  # 1分ごとに気分(脳波モード)を画面へ知らせる
         app.state.proactive.start()  # 30秒ごとに、話しかけるきっかけがあるか見回る
+        app.state.startup.memory_ready()  # 起動画面の「記憶」の段階を済みにする
+        app.state.startup.start()  # 裏でエヴァ(LLM と声)の先読みを始める。待たない
         yield
+        await app.state.startup.aclose()  # 先読みの途中なら取りやめる
         await app.state.proactive.aclose()
         app.state.timers.cancel_all()  # 動いているタイマーは閉じるときに捨てる(覚えておかない)
         await app.state.mood.aclose()
@@ -499,6 +504,16 @@ def _wire_stt(
         # 話しかけたら、エヴァの読み上げの残りを捨てる(さえぎったら黙る。ADR 0125)
         on_start=app.state.speech.interrupt,
         prefs=prefs,
+    )
+
+
+def _wire_startup(app: FastAPI, settings: Settings) -> None:
+    """起動の進み具合と先読みの係(起動画面。ADR 0127)。会話と声の係ができてから作る。"""
+    app.state.startup = StartupService(
+        app.state.store,
+        StartupConfig.from_dict(settings.data["startup"]),
+        warm_llm=app.state.chat.warm_up,
+        warm_voice=app.state.speech.warm_up,
     )
 
 

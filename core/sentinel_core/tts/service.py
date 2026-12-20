@@ -366,6 +366,21 @@ class SpeechService:
             if timer:
                 timer.mark("first_audio")  # 最初の声を画面へ送れた時刻(2文目からは変わらない)
 
+    async def warm_up(self) -> str:
+        """起動画面の間に、今の声のモデルを読み込んでおく(sentinel_core/startup.py)。
+
+        読み上げがオフ・エンジンなしなら何もしない("off")。CORE はエンジンの warm_up で
+        今の声の .vvm まで読む。HTTP の VOICEVOX は「使えるか」を聞くだけ
+        (読み込みはアプリ側の仕事)。
+        戻り値: "ok" / "off" / "failed"
+        """
+        if not (self._engine and self.enabled):
+            return "off"
+        warm = getattr(self._engine, "warm_up", None)
+        if warm is not None:
+            return "ok" if await warm(self.chosen_speaker()) else "failed"
+        return "ok" if await self._engine.is_available() else "failed"
+
     async def aclose(self) -> None:
         if self._worker:
             self._worker.cancel()

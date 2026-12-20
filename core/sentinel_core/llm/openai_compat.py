@@ -9,12 +9,15 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
 
 from sentinel_core.llm.client import LLMUnavailableError, Message
+
+log = logging.getLogger("sentinel.llm")
 
 OFFLINE_NOTICE = (
     "(オフライン応答)推論サーバーに接続できませんでした。"
@@ -142,6 +145,38 @@ class OpenAICompatClient:
             ) from e
         except (KeyError, IndexError, TypeError, ValueError) as e:  # 応答の形が想定外
             raise LLMUnavailableError(f"推論サーバーの応答を読めませんでした: {e}") from e
+
+    async def warm_up(self, messages: list[Message], *, model: str | None = None) -> str:
+        """モデルを読み込ませ、人格の文まで先に読ませておく(起動画面の間の先読み)。
+
+        1文字だけ書かせる(max_tokens=1)ので、返事はすぐ終わる。会話と同じ口
+        (/chat/completions)・同じ指定で送るのが大事: num_ctx などが違うと、Ollama は会話のときに
+        モデルを読み込み直してしまい、先読みが無駄になる。keep_alive も会話と同じく送らない。
+        Ollama は直前に読んだ文の頭(人格の文)を覚えておくので、最初の返事でその分の計算が省ける。
+        戻り値: "ok" / "unreachable"(つながらない)/ "failed"(エラーを返した)
+        """
+        url = f"{self._endpoint}/chat/completions"
+        payload: dict[str, Any] = {
+            "model": model or self._model,
+            "messages": messages,
+            "stream": False,
+            "max_tokens": 1,
+        }
+        if self._send_reasoning_off:
+            payload["reasoning_effort"] = "none"
+        try:
+            resp = await self._client.post(url, json=payload)
+            if resp.status_code == 400 and "reasoning_effort" in payload:
+                # 思考オフの指定を受け付けないサーバー。外して1回だけやり直す
+                payload.pop("reasoning_effort")
+                resp = await self._client.post(url, json=payload)
+            resp.raise_for_status()
+        except httpx.TransportError:
+            return "unreachable"
+        except httpx.HTTPStatusError as e:
+            log.warning("先読みで推論サーバーがエラーを返しました: HTTP %s", e.response.status_code)
+            return "failed"
+        return "ok"
 
     async def model_status(self, model: str | None = None) -> dict[str, Any] | None:
         """今そのモデルが読み込まれているか・GPU にどれだけ載っているか(返事の遅さの計測用)。
