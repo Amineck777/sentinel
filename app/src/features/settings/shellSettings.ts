@@ -73,6 +73,8 @@ export type ShellSettings = {
   avatarRoomColors: string[];
   /** 背景のファイル(画像・HDRI・glTF。git の外)。null ならまだ選んでいない */
   avatarRoomFile: string | null;
+  /** 起動画面(ADR 0127)を出す。オフなら起動してすぐアバターとチャットを出す */
+  startupSplash: boolean;
   /** どこでも効くキー(ADR 0126)。空文字はオフ。変えるのは setHotkey だけ(hotkeys.ts) */
   hotkeys: { chat: string; voice: string; avatar: string };
 };

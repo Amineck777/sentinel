@@ -83,11 +83,12 @@ export default defineConfig(({ mode }) => {
     clearScreen: false,
     build: {
       rollupOptions: {
-        // チャット画面・アバター窓・記憶の窓の3ページ構成
+        // チャット画面・アバター窓・記憶の窓・起動画面(ADR 0127)の4ページ構成
         input: {
           main: fileURLToPath(new URL("index.html", import.meta.url)),
           avatar: fileURLToPath(new URL("avatar.html", import.meta.url)),
           memory: fileURLToPath(new URL("memory.html", import.meta.url)),
+          splash: fileURLToPath(new URL("splash.html", import.meta.url)),
         },
       },
     },

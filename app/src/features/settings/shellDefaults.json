@@ -38,6 +38,7 @@
   "avatarRoomKind": "gradient",
   "avatarRoomColors": ["#dfe6f0", "#8e9bb3"],
   "avatarRoomFile": null,
+  "startupSplash": true,
   "hotkeys": {
     "chat": "Alt+Space",
     "voice": "Alt+Q",

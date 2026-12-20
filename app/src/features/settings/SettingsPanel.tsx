@@ -19,6 +19,7 @@ import { InfoTab } from "./InfoTab";
 import { KeysTab } from "./KeysTab";
 import { LookTab } from "./LookTab";
 import { MotionTab } from "./MotionTab";
+import { StartupSection } from "./StartupSection";
 import { isTauri, useShellSettings } from "./shellSettings";
 import {
   loadLastTab,
@@ -145,6 +146,8 @@ export function SettingsPanel(props: {
                 <ProactiveSection />
                 <SearchSection />
                 <ToolsSection />
+                {/* 起動時の先読み(ADR 0127) */}
+                <StartupSection characterName={characterName} />
                 {/* 取り返しのつかない操作なので一番下に置く */}
                 <AffectResetSection characterName={characterName} />
               </>

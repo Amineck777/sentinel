@@ -14,6 +14,7 @@ mod presence;
 mod room;
 mod settings;
 mod sidecar;
+mod splash;
 
 use tauri::{
     menu::{Menu, MenuItem},
@@ -114,6 +115,10 @@ fn main() {
             avatar_menu,
             links::open_external,
             presence::get_presence,
+            splash::splash_done,
+            splash::splash_retry,
+            splash::core_log_tail,
+            splash::splash_quit,
         ])
         .setup(|app| {
             // --- sidecar起動(リリースビルドのみ。devは make core-dev に接続) ---
@@ -125,10 +130,10 @@ fn main() {
             *app.state::<settings::SettingsState>().0.lock().unwrap() = loaded.clone();
             // 窓を見せる前に、覚えた位置と大きさへ戻す(見えてから跳ぶのを防ぐ)
             layout::restore(app.handle());
-            settings::apply(app.handle(), &loaded);
-            // アバターが見えてから、チャットをその横に置いて見せる。
-            // チャット窓は tauri.conf.json で最初は隠してあり、ここで初めて見せる
-            layout::after_shown(app.handle());
+            // 起動画面(ADR 0127)がオンなら、まず起動画面だけを出す。アバターとチャットは
+            // 準備ができてから(splash_done)。オフなら今までどおり、ここでアバターを出し、
+            // チャットをその横に置いて見せる(チャット窓は tauri.conf.json で最初は隠してある)
+            splash::begin(app.handle(), loaded.startup_splash);
 
             // --- トレイ常駐(EX-05) ---
             let show = MenuItem::with_id(app, "show", "SENTINELを表示", true, None::<&str>)?;
@@ -164,7 +169,10 @@ fn main() {
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                if window.label() == settings::AVATAR_WINDOW {
+                if window.label() == splash::SPLASH_WINDOW {
+                    // 起動画面を Alt+F4 で閉じたら「先に開く」と同じ扱い(隠すだけだと何も出ないまま残る)
+                    splash::splash_done(window.app_handle().clone());
+                } else if window.label() == settings::AVATAR_WINDOW {
                     // Alt+F4 などで閉じたら「非表示」として設定にも残す(次回起動で勝手に出ないように)
                     settings::hide_avatar(window.app_handle());
                 } else {

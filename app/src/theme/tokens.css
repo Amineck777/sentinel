@@ -58,4 +58,17 @@
   --trail: #7fe3ee; /* 参照履歴で光らせる道すじ(--accent より明るい青緑) */
   --milestone: #f4f1ff; /* 気持ちの節目の印 */
   --hover-tint: rgba(255, 255, 255, 0.03); /* 一覧の行にマウスを置いたときの薄い明るみ */
+
+  /* --- 起動画面(ADR 0127)。黒い板の上に青緑のリング --- */
+  --splash-bg: #05070b; /* 黒い板 */
+  --splash-edge: #121826; /* 板のふち */
+  --splash-glow: rgba(76, 201, 198, 0.13); /* 中央のほのかな光(--accent を薄く) */
+  --splash-track: #12303a; /* 進み具合の輪のまだ伸びていない所 */
+  --splash-core: #071016; /* 中央の暗い円 */
+  --splash-core-line: #163b44; /* 中央の円のふち */
+  --splash-shine: rgba(127, 227, 238, 0.75); /* 文字と輪の光(--trail を少し透かす) */
+  --splash-logo: #eafcfc; /* 中央の「E.V.A.」 */
+  --splash-logo-ng: #ffe3df; /* 失敗したときの文字 */
+  --splash-dim: #56627a; /* まだの段階の印 */
+  --splash-button: #111827; /* 失敗したときのボタン */
 }
