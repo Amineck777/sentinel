@@ -3,6 +3,8 @@
    上の帯は「計器盤」の名残で、英語の等幅ラベルのまま(2026-12-01 悠斗の決定)。
    青緑(--accent)は「つながっている・押せる主ボタン」、琥珀(--warn)は警告・オフライン専用 */
 @import "./theme/tokens.css";
+/* HUD テーマ(ADR 0128)。<html data-theme="hud"> のときだけ tokens の値を差し替え、飾りを足す */
+@import "./theme/hud.css";
 
 * {
   box-sizing: border-box;
@@ -43,6 +45,61 @@ body {
   color: var(--text);
   font-weight: 600;
   letter-spacing: 0.2em;
+}
+/* 左上の声のアイコン(ADR 0128。VoiceCore.tsx)。棒の長さは JS が書き換え、色と回る弧だけ CSS で決める。
+   いつものテーマでも出す(声が出ているかが一目で分かるので) */
+.voice-core {
+  display: inline-flex;
+  flex: none;
+  color: var(--accent);
+  margin: -4px 0; /* 帯の高さを増やさない */
+}
+.voice-core--error {
+  color: var(--warn);
+}
+.voice-core--idle {
+  color: var(--text-dim);
+}
+.voice-core__ring {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+  opacity: 0.45;
+}
+.voice-core__arc {
+  fill: none;
+  stroke: var(--trail);
+  stroke-width: 2.2;
+  opacity: 0;
+}
+.voice-core__bar {
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+.voice-core__dot {
+  fill: currentColor;
+}
+/* 考え中だけ、外の弧が回る(transform だけを動かす。起動画面のリングと同じ回り方) */
+.voice-core__spin {
+  transform-origin: 20px 20px;
+}
+.voice-core--thinking .voice-core__arc {
+  opacity: 1;
+}
+.voice-core--thinking .voice-core__spin {
+  animation: voice-core-spin 1.6s linear infinite;
+}
+@keyframes voice-core-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-core__spin {
+    animation: none !important;
+  }
 }
 .link {
   display: inline-flex;

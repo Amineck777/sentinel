@@ -86,6 +86,13 @@ pub struct ShellSettings {
     pub avatar_room_file: Option<String>,
     /// 起動画面(ADR 0127)を出すか。オフなら今までどおり、すぐアバターとチャットを出す
     pub startup_splash: bool,
+    /// 画面のテーマ(ADR 0128): "hud"(JARVIS 風。暗い地にシアンの細線)/ "classic"(いつもの)。
+    /// 知らない値は normalize_theme で既定に戻す
+    pub ui_theme: String,
+    /// HUD の線と光の色: "cyan" / "amber" / "white"。テーマが HUD のときだけ効く
+    pub hud_color: String,
+    /// HUD の動き: "normal" / "low"(少なめ)/ "off"(止める)。回る輪や声のアイコンの動きの量
+    pub hud_motion: String,
     /// どこでも効くキー(ADR 0126)。変えるのは hotkeys.rs の set_hotkey だけ
     /// (登録し直しが要るので、update_settings では変えない)
     pub hotkeys: HotkeySettings,
@@ -202,6 +209,9 @@ impl Default for ShellSettings {
             avatar_room_colors: vec!["#dfe6f0".to_string(), "#8e9bb3".to_string()],
             avatar_room_file: None,
             startup_splash: true,
+            ui_theme: "hud".to_string(),
+            hud_color: "cyan".to_string(),
+            hud_motion: "normal".to_string(),
             hotkeys: HotkeySettings::default(),
         }
     }
@@ -326,11 +336,36 @@ pub fn update_settings(
     settings.avatar_emotion_strength = settings.avatar_emotion_strength.clamp(0.0, 1.0);
     settings.avatar_bubble_seconds = settings.avatar_bubble_seconds.clamp(1, 60);
     settings.avatar_sleep_minutes = settings.avatar_sleep_minutes.min(240);
+    normalize_theme(&mut settings);
     // 何も隠していないモデルの項目は消して、設定ファイルを小さく保つ
     settings
         .avatar_hidden_parts
         .retain(|_, parts| !parts.is_empty());
     replace(&app, settings)
+}
+
+/// テーマの値(ADR 0128)を知っている選択肢に収める。手で書き換えた設定ファイルや
+/// 古い版の値が来ても、画面が「どのテーマでもない」状態にならないようにする
+fn normalize_theme(settings: &mut ShellSettings) {
+    let d = ShellSettings::default();
+    let keep = |v: &str, ok: &[&str], fallback: &str| {
+        if ok.contains(&v) {
+            v.to_string()
+        } else {
+            fallback.to_string()
+        }
+    };
+    settings.ui_theme = keep(&settings.ui_theme, &["hud", "classic"], &d.ui_theme);
+    settings.hud_color = keep(
+        &settings.hud_color,
+        &["cyan", "amber", "white"],
+        &d.hud_color,
+    );
+    settings.hud_motion = keep(
+        &settings.hud_motion,
+        &["normal", "low", "off"],
+        &d.hud_motion,
+    );
 }
 
 /// 設定されたモデルファイルの中身を返す。
@@ -354,6 +389,21 @@ pub fn read_avatar_model(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 知らないテーマの値は既定に戻り、知っている値はそのまま残る
+    #[test]
+    fn theme_values_are_normalized() {
+        let mut s = ShellSettings {
+            ui_theme: "neon".into(),
+            hud_color: "amber".into(),
+            hud_motion: "".into(),
+            ..ShellSettings::default()
+        };
+        normalize_theme(&mut s);
+        assert_eq!(s.ui_theme, "hud");
+        assert_eq!(s.hud_color, "amber");
+        assert_eq!(s.hud_motion, "normal");
+    }
 
     /// フロントの既定値の写し(shellDefaults.json)が、Rust の既定値と同じか。
     /// 値を変えるときは両方を直す(設計の健康診断 2026-11-30 の M5)

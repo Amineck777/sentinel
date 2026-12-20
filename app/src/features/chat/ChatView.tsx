@@ -21,6 +21,9 @@ import { useSplashFinished } from "../splash/useSplashFinished";
 import { KeyHelp } from "../keys/KeyHelp";
 import { useWindowKeys } from "../keys/useWindowKeys";
 import { saveLastTab } from "../settings/tabs";
+import { VoiceCore } from "./VoiceCore";
+import type { CueState } from "../avatar/cueChannel";
+import { useAppliedTheme } from "../../theme/theme";
 
 /** チャット画面。状態は useCore(接続・キャラ)と useChat(会話)に分離。 */
 export function ChatView() {
@@ -73,6 +76,21 @@ export function ChatView() {
     [player, director, follower],
   );
   useEffect(() => () => director.dispose(), [director]);
+
+  // テーマ(ADR 0128)。歯車で変えると、この窓の <html> の印がすぐ付け替わる
+  const theme = useAppliedTheme();
+  // 左上の声のアイコン: 状態は演出係(アバターと同じ判定)から、声の大きさは
+  // 話している間は鳴らしている音から、聞いている間はマイクの音量から取る
+  const [evaState, setEvaState] = useState<CueState>("idle");
+  useEffect(() => director.onState(setEvaState), [director]);
+  const micLevelRef = useRef(0);
+  useEffect(() => {
+    micLevelRef.current = mic.state === "listening" ? mic.level : 0;
+  }, [mic]);
+  const voiceLevel = useCallback(
+    () => (evaState === "listening" ? micLevelRef.current : player.level()),
+    [evaState, player],
+  );
 
   // 繋がらないときはアバターが「困り」の顔をする
   const connectionError =
@@ -201,6 +219,7 @@ export function ChatView() {
         voice={voice.status}
         onToggleVoice={() => voice.status && void voice.setEnabled(!voice.status.enabled)}
         searching={!!searching}
+        icon={<VoiceCore state={evaState} level={voiceLevel} motion={theme.motion} />}
       />
       <MessageLog msgs={msgs} searching={searching} />
       {approval && (

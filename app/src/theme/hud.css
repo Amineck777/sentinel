@@ -1,0 +1,155 @@
+/* HUD テーマ(ADR 0128)。<html data-theme="hud"> のときだけ効く。
+   1) tokens.css の変数を HUD の値に差し替える(画面の部品はそのまま HUD 色になる)
+   2) HUD らしさの飾り(細い線・角の括弧・ほのかな光)を、決まった所にだけ足す
+   軽さの約束(設計 v0.1「軽さの決まり」): 動かすのは transform と opacity だけ、
+   ぼかし(backdrop-filter・filter: blur)は使わない、光は box-shadow 1 本まで。 */
+
+/* --- 1) 変数の差し替え。色は起動画面(--splash-*)とそろえる --- */
+:root[data-theme="hud"] {
+  --bg-deep: #03050a; /* 入力欄など、一段沈んだ所 */
+  --bg: #05070b; /* 窓の地(起動画面の黒い板と同じ) */
+  --surface: #0a1019; /* 上の帯・パネル */
+  --surface-2: #0f1a26; /* 選んだ行・カード */
+  --line: #163b44; /* 区切り線(起動画面の中央の円のふちと同じ) */
+  --text: #e8f1f4;
+  --text-dim: #8fa3b8; /* 地 #05070b の上で明るさの差 7:1 以上 */
+  --backdrop: rgba(2, 4, 8, 0.7);
+  --shadow: 0 0 0 1px var(--hud-line), 0 18px 40px rgba(0, 0, 0, 0.55);
+
+  /* 角は四角く。押す物の高さ(--hit)は変えない */
+  --radius-s: 2px;
+  --radius-m: 3px;
+
+  /* --- HUD だけの変数。色を変えるときは下の data-hud-color の組と一緒に直す --- */
+  --accent: #4cc9c6;
+  --accent-ink: #04201f;
+  --trail: #7fe3ee; /* 強調の線・角の括弧 */
+  --user-bubble: #0c2229; /* マスターの吹き出し(地に青緑を少し) */
+  --hud-line: rgba(76, 201, 198, 0.4); /* 枠の細い線 */
+  --hud-line-soft: rgba(76, 201, 198, 0.18); /* さらに控えめな線 */
+  --hud-glow: 0 0 16px rgba(76, 201, 198, 0.14); /* 枠の外のほのかな光(1 本だけ) */
+}
+/* 琥珀。注意の色(--warn)と見分けがつくよう、注意は朱色寄りにずらす */
+:root[data-theme="hud"][data-hud-color="amber"] {
+  --accent: #f0b45a;
+  --accent-ink: #2a1a04;
+  --trail: #ffd08a;
+  --line: #3a2e18;
+  --user-bubble: #241b0e;
+  --hud-line: rgba(240, 180, 90, 0.4);
+  --hud-line-soft: rgba(240, 180, 90, 0.18);
+  --hud-glow: 0 0 16px rgba(240, 180, 90, 0.13);
+  --warn: #ff8a5c;
+}
+/* 白。色の少ない落ち着いた HUD */
+:root[data-theme="hud"][data-hud-color="white"] {
+  --accent: #d9e6f2;
+  --accent-ink: #0b1220;
+  --trail: #ffffff;
+  --line: #26303d;
+  --user-bubble: #141c27;
+  --hud-line: rgba(217, 230, 242, 0.35);
+  --hud-line-soft: rgba(217, 230, 242, 0.15);
+  --hud-glow: 0 0 16px rgba(217, 230, 242, 0.1);
+}
+
+/* --- 2) 飾り --- */
+
+/* 上の帯: 下に光る細線。帯の地は少し沈める */
+[data-theme="hud"] .rail {
+  background: #070b12;
+  border-bottom-color: var(--hud-line);
+}
+[data-theme="hud"][data-hud-color="amber"] .rail,
+[data-theme="hud"][data-hud-color="white"] .rail {
+  background: var(--bg-deep);
+}
+[data-theme="hud"] .brand {
+  color: var(--trail);
+}
+
+/* 吹き出し: エヴァは左に光る縦線、マスターは細い枠。角は四角 */
+[data-theme="hud"] .msg--assistant .bubble {
+  border: none;
+  border-left: 2px solid var(--accent);
+  background: var(--surface);
+}
+[data-theme="hud"] .msg--user .bubble {
+  border: 1px solid var(--hud-line);
+}
+
+/* 入力欄: 地に溶かし、枠は細線。打っている間は線が光る */
+[data-theme="hud"] .composer {
+  background: var(--bg);
+  border-top-color: var(--hud-line-soft);
+}
+[data-theme="hud"] .composer textarea {
+  background: var(--bg-deep);
+  border-color: var(--hud-line-soft);
+}
+[data-theme="hud"] .composer textarea:focus {
+  box-shadow: var(--hud-glow);
+}
+
+/* 枠の四隅の括弧。パネル(承認カード・歯車・キー一覧)に付ける。
+   ::before が左上、::after が右下。中身の邪魔をしないよう pointer-events: none */
+[data-theme="hud"] .approval,
+[data-theme="hud"] .keyhelp,
+[data-theme="hud"] .settings {
+  position: relative;
+  box-shadow: var(--hud-glow);
+}
+[data-theme="hud"] .approval::before,
+[data-theme="hud"] .approval::after,
+[data-theme="hud"] .keyhelp::before,
+[data-theme="hud"] .keyhelp::after,
+[data-theme="hud"] .settings::before,
+[data-theme="hud"] .settings::after {
+  content: "";
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  border-color: var(--trail);
+  border-style: solid;
+  border-width: 0;
+}
+[data-theme="hud"] .approval::before,
+[data-theme="hud"] .keyhelp::before,
+[data-theme="hud"] .settings::before {
+  left: -1px;
+  top: -1px;
+  border-left-width: 2px;
+  border-top-width: 2px;
+}
+[data-theme="hud"] .approval::after,
+[data-theme="hud"] .keyhelp::after,
+[data-theme="hud"] .settings::after {
+  right: -1px;
+  bottom: -1px;
+  border-right-width: 2px;
+  border-bottom-width: 2px;
+}
+[data-theme="hud"] .approval {
+  background: var(--surface);
+}
+[data-theme="hud"] .keyhelp {
+  border-color: var(--hud-line);
+}
+[data-theme="hud"] .settings {
+  border-left-color: var(--hud-line);
+}
+/* 歯車の左タブ: 選んだタブは光る縦線 */
+[data-theme="hud"] .settings__tab--on {
+  border-left-color: var(--trail);
+  background: var(--surface-2);
+}
+
+/* 動きの量。「止める」は HUD の回る輪・点滅をすべて止める(声のアイコンは JS 側で止める) */
+[data-hud-motion="off"] .dot,
+[data-hud-motion="off"] .voice-core__spin {
+  animation: none !important;
+}
+[data-hud-motion="low"] .voice-core__spin {
+  animation: none !important;
+}

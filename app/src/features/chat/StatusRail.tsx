@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { VoiceStatus } from "../voice/useVoice";
 import { Character, Health } from "./types";
 
@@ -17,6 +18,8 @@ export function StatusRail(props: {
   onToggleVoice: () => void;
   /** ネット検索の最中か(ADR 0119)。最中は LLM の欄に SEARCHING を出す */
   searching?: boolean;
+  /** 左上の声のアイコン(ADR 0128。VoiceCore)。ブランド名の左に置く */
+  icon?: ReactNode;
 }) {
   const { coreState, health, characters, active, onSwitchCharacter, onOpenSettings } = props;
   const { onOpenMemory } = props;
@@ -25,6 +28,7 @@ export function StatusRail(props: {
   const voiceState = !voice?.enabled ? "connecting" : voice.available ? "linked" : "offline";
   return (
     <header className="rail">
+      {props.icon}
       <span className="brand">SENTINEL</span>
       <span className={`link link--${coreState}`}>
         <i className="dot" /> CORE {coreState === "linked" ? "LINK" : coreState.toUpperCase()}
