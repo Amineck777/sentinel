@@ -974,6 +974,7 @@ sense-voice 0.1秒・+0.4GB(正確さは落ちる)。i5-14400F ではもっと�
 - 窓は `tauri.conf.json` の `splash`(440×440、枠なし・透明・最前面)。画面は `app/src/features/splash/`、閉じてアバターを出すのは `src-tauri/src/splash.rs`
 - 見せ方の決まり(何秒で何を出すか)は `splashFlow.ts` の `decide()` だけにある。コアが起きないと見なすのは配布版 30 秒・開発中 90 秒(`CORE_TIMEOUT_MS`)
 - Esc か「先に開く」でいつでも開く。Alt+F4 で閉じても「先に開く」と同じ扱い
+- 起動のあいさつは起動画面が終わってから始める(Rust の `splash://finished` を `useSplashFinished` が待つ)。起動画面をオフにしているときは、今までどおりコアにつながった時点で始める
 - コアが起きないときの「詳しく見る」は、シェルが覚えているコアの出力の最後の 40 行(`sidecar.rs` の `LOG_TAIL_LINES`)。開発中はコアを別に起動するので、起動のしかたを出す
 - ブラウザで見た目だけ確かめる: `cd app; npm run dev` → http://localhost:5173/splash.html(コアを起動すると段階が進む)
 

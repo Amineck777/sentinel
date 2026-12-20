@@ -17,6 +17,7 @@ import { StatusRail } from "./StatusRail";
 import { useChat } from "./useChat";
 import { useCore } from "./useCore";
 import { usePresence } from "./usePresence";
+import { useSplashFinished } from "../splash/useSplashFinished";
 
 /** チャット画面。状態は useCore(接続・キャラ)と useChat(会話)に分離。 */
 export function ChatView() {
@@ -100,13 +101,15 @@ export function ChatView() {
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // 起動したら、キャラから先に挨拶する(1回だけ。汎用モードではコアが何もしない)
+  // 起動したら、キャラから先に挨拶する(1回だけ。汎用モードではコアが何もしない)。
+  // 起動画面(ADR 0127)を出している間は待ち、アバターとチャットが出てから話し始める
+  const splashFinished = useSplashFinished();
   const greetedRef = useRef(false);
   useEffect(() => {
-    if (!ready || greetedRef.current) return;
+    if (!ready || !splashFinished || greetedRef.current) return;
     greetedRef.current = true;
     void greet();
-  }, [ready, greet]);
+  }, [ready, splashFinished, greet]);
 
   // トレイの「設定…」からも開けるようにする
   useEffect(() => {

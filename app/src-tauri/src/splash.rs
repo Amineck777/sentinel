@@ -9,11 +9,14 @@
 //! アバターが出ないことが無いように)。
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{layout, settings, sidecar};
 
 pub const SPLASH_WINDOW: &str = "splash";
+/// アバターとチャットを出したことを全窓へ知らせるイベント。チャット窓はこれを待ってから
+/// 起動のあいさつを始める(起動画面の裏でしゃべり出さないように)
+pub const FINISHED_EVENT: &str = "splash://finished";
 
 /// アバターとチャットを出したか。splash_done が2回呼ばれても(Esc と自動の重なりなど)1回だけ出す
 static REVEALED: AtomicBool = AtomicBool::new(false);
@@ -47,6 +50,14 @@ fn reveal(app: &AppHandle) {
     settings::apply(app, &current);
     // アバターが見えてから、チャットをその横に置いて見せる(layout.rs)
     layout::after_shown(app);
+    let _ = app.emit(FINISHED_EVENT, ());
+}
+
+/// 起動画面が終わったか(アバターとチャットを出したか)。起動画面がオフのときは起動直後から true。
+/// チャット窓は、読み込みがイベントより遅れたときのために、まずこれを聞く
+#[tauri::command]
+pub fn splash_finished() -> bool {
+    REVEALED.load(Ordering::SeqCst)
 }
 
 /// 起動画面が「準備ができた・先に開く・時間切れ」で消え終わったときに呼ぶ
