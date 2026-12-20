@@ -26,6 +26,9 @@ dependencies = [
     "pypdf>=5.0",
     # 道具 system.get_info(ADR 0123 PR5)。電池・CPU・メモリの使い方を OS に聞く
     "psutil>=5.9",
+    # PC の様子(ADR 0128 PR3)。NVIDIA の GPU 使用率と VRAM を読む公式ライブラリ(pynvml)。
+    # 純 Python(ドライバの DLL を呼ぶだけ)。NVIDIA でない PC でも入れてよい(読めないだけ)
+    "nvidia-ml-py>=12.535",
 ]
 
 [project.optional-dependencies]
@@ -71,6 +74,11 @@ files = ["sentinel_core"]
 # voicevox_core は任意(scripts/setup_voicevox_core.py で入れる)。CI には無いので型を探さない
 [[tool.mypy.overrides]]
 module = ["voicevox_core", "voicevox_core.*"]
+ignore_missing_imports = true
+
+# nvidia-ml-py(pynvml)は型の情報を持たない
+[[tool.mypy.overrides]]
+module = ["pynvml"]
 ignore_missing_imports = true
 
 # anthropic は任意(評価セットの外部審査だけで使う。pip install anthropic)。CI には無いので型を探さない

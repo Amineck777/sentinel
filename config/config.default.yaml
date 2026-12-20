@@ -151,5 +151,12 @@ startup:                              # 起動画面と先読み(docs/adr/0127)�
   open_after_sec: 40                  # 起動画面が待つのをやめて開くまでの秒数(先読みは裏で続く)
   min_show_sec: 1.2                   # 早く終わっても起動画面を見せる最短の秒数(チラつき防止)
 
+vitals:                               # PC の様子(チャット窓のリング。docs/adr/0128)。出す・出さないは歯車 → 見た目
+  poll_sec: 2                         # 画面が見に来る間隔(秒)。窓が隠れている間は見に来ない
+  warn_percent: 80                    # これ以上でリングを琥珀色にする
+  speed_turns: 5                      # 返事の速さを、直近いくつの返事の中央値で出すか
+  gpu: true                           # NVIDIA の GPU を読む(nvidia-ml-py)。false なら GPU・VRAM は「—」
+  min_interval_sec: 1.0               # この間に何度聞かれても、作り直さず前の答えを返す
+
 app:
   language: "ja"

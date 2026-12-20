@@ -271,6 +271,15 @@ DEFAULTS: dict[str, Any] = {
         "open_after_sec": 40,  # 起動画面が待つのをやめて開くまでの秒数(先読みは裏で続く)
         "min_show_sec": 1.2,  # 早く終わっても起動画面を見せる最短の秒数(チラつき防止)
     },
+    # PC の様子(チャット窓の上のリング。ADR 0128 PR3)。意味は MAINTENANCE.md「HUD テーマ」。
+    # 出す・出さないは画面(歯車 → 見た目)で変える
+    "vitals": {
+        "poll_sec": 2,  # 画面が見に来る間隔(秒)。窓が隠れている間は見に来ない
+        "warn_percent": 80,  # これ以上でリングを琥珀色にする
+        "speed_turns": 5,  # 返事の速さを、直近いくつの返事の中央値で出すか
+        "gpu": True,  # NVIDIA の GPU を読む(nvidia-ml-py)。オフなら GPU・VRAM のリングは「—」
+        "min_interval_sec": 1.0,  # この間に何度聞かれても、作り直さず前の答えを返す
+    },
     "app": {"language": "ja"},
 }
 

@@ -48,6 +48,8 @@ def main() -> None:
     extra += ["--collect-submodules", "ddgs", "--collect-all", "keyring"]
     # ファイルの道具(ADR 0123)。send2trash は OS ごとの部品(win / mac)を実行時に選ぶので、全部入れる
     extra += ["--collect-submodules", "send2trash"]
+    # PC の様子(ADR 0128 PR3)。pynvml は関数の中で import するので、見落とされないよう明示する
+    extra += ["--hidden-import", "pynvml"]
     if importlib.util.find_spec("voicevox_core") is not None:
         extra += ["--collect-all", "voicevox_core"]
         print("voicevox_core を同梱します")

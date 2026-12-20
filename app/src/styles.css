@@ -101,6 +101,55 @@ body {
     animation: none !important;
   }
 }
+/* PC の様子(ADR 0128 PR3。VitalsRings.tsx)。CPU・RAM・GPU・VRAM の小さなリングと返事の速さ。
+   塗りの長さ(stroke-dashoffset)は2秒に1回変わるだけ。transition もかけない(軽さの約束) */
+.vitals {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin: -4px 0; /* 帯の高さを増やさない */
+  cursor: default;
+}
+.vitals__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+  --vitals-color: var(--accent);
+}
+.vitals__item--warn {
+  --vitals-color: var(--warn);
+}
+.vitals__item--spill {
+  --vitals-color: var(--danger); /* モデルが CPU にはみ出している = 返事が遅くなる */
+}
+.vitals__item--none {
+  --vitals-color: var(--text-dim);
+}
+.vitals__track {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 2;
+}
+.vitals__fill {
+  fill: none;
+  stroke: var(--vitals-color);
+  stroke-width: 2;
+  stroke-linecap: butt;
+}
+.vitals__label {
+  color: var(--text-dim);
+}
+.vitals__value {
+  min-width: 2ch; /* 数字の桁が変わっても横に揺れない */
+  color: var(--vitals-color);
+  font-variant-numeric: tabular-nums;
+}
+.vitals__speed {
+  white-space: nowrap; /* 「6 t/s」を2行に割らない */
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
 .link {
   display: inline-flex;
   align-items: center;
@@ -308,6 +357,11 @@ body {
     padding: 8px 10px;
   }
   .rail .spacer {
+    display: none;
+  }
+  /* 細い窓では PC の様子の名前を省き、リングと数字だけにする */
+  .vitals__label,
+  .vitals__speed {
     display: none;
   }
   .char {

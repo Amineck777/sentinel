@@ -987,7 +987,7 @@ sense-voice 0.1秒・+0.4GB(正確さは落ちる)。i5-14400F ではもっと�
 - コアが起きないときの「詳しく見る」は、シェルが覚えているコアの出力の最後の 40 行(`sidecar.rs` の `LOG_TAIL_LINES`)。開発中はコアを別に起動するので、起動のしかたを出す
 - ブラウザで見た目だけ確かめる: `cd app; npm run dev` → http://localhost:5173/splash.html(コアを起動すると段階が進む)
 
-## HUD テーマ(ADR 0128。PR1 = テーマの土台・チャット窓・歯車・記憶の窓・左上の声のアイコン、PR2 = アバター窓の吹き出しと声の輪)
+## HUD テーマ(ADR 0128。PR1 = テーマの土台・チャット窓・歯車・記憶の窓・左上の声のアイコン、PR2 = アバター窓の吹き出しと声の輪、PR3 = PC の様子のリング)
 
 歯車 →「見た目」→「テーマ」で、HUD(既定)といつものを切り替える。HUD のときだけ「HUD の色」「HUD の動き」が出る。
 値はシェルの設定(`app/src-tauri/src/settings.rs` の `ui_theme`・`hud_color`・`hud_motion`)が正。
@@ -1024,6 +1024,23 @@ sense-voice 0.1秒・+0.4GB(正確さは落ちる)。i5-14400F ではもっと�
 
 - 輪は全身の構図のときだけ。顔・胸から上では窓の下のふちの弧(`VoiceArc.tsx`)に替わる
 - 輪の色はテーマの `--accent`(つながらないときは `--warn`)を、テーマを付けた直後に読んで three.js に渡している
+
+### PC の様子のリング(PR3。`core/sentinel_core/vitals.py`・`app/src/features/vitals/`)
+チャット窓の上の帯に CPU・RAM・GPU・VRAM の小さなリングと、返事の速さ(t/s)を出す。マウスを乗せると、
+エヴァのモデルが GPU に何割載っているかと、最初の字までの秒数が出る。出す・出さないは歯車 →「見た目」→「PC の様子を出す」。
+画面はコアの `GET /v1/system/vitals` を読む(窓が隠れている間は読まない)。
+
+| 値(`config.yaml` の `vitals:`) | 今 | 意味 |
+|---|---|---|
+| `poll_sec` | 2 | 画面が読みに来る間隔(秒)。短くすると数字はなめらかだが、コアの仕事が増える |
+| `warn_percent` | 80 | これ以上でリングを琥珀色にする |
+| `speed_turns` | 5 | 返事の速さを、直近いくつの返事の**中央値**で出すか(読み込み直しの1回に引っぱられないよう中央値) |
+| `gpu` | true | NVIDIA の GPU を読む(`nvidia-ml-py`)。false なら GPU・VRAM は「—」 |
+| `min_interval_sec` | 1.0 | この間に何度聞かれても作り直さない(窓が増えても重くならない) |
+
+- **VRAM が赤** = エヴァのモデルが VRAM に載り切らず、一部が CPU で動いている(Ollama の `/api/ps` の `size_vram < size`)。返事が目に見えて遅くなる。ブラウザやゲームを閉じるか、`num_ctx` を下げる(「返事の速さ」の節)
+- GPU が「—」のとき: マウスを乗せると理由が出る。「部品が入っていません」なら `core\.venv\Scripts\pip install nvidia-ml-py`(`pip install -e .` でも入る)
+- 返事の速さは観測ログ(`turn_logs.timings`)から読む。`t/s` = 出した字の数 ÷ (LLM の最後の字 − 最初の字)
 
 ### 確かめ方
 - ブラウザ開発(`npm run dev`)では、アドレスに `?theme=classic`・`?hudColor=amber`・`?hudMotion=off` を付けると、シェルの設定なしで見た目を試せる

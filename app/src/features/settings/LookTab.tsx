@@ -76,6 +76,12 @@ export function LookTab(props: {
           onChange={(on) => void change({ avatarVoiceRing: on })}
           hint="話す・聞くに合わせて脈打ち、考え中は弧が回ります。顔や胸から上の構図では、窓の下のふちに細い弧で出します。いつものテーマでも出せます。"
         />
+        <ToggleRow
+          label="PC の様子を出す"
+          checked={settings.vitalsVisible}
+          onChange={(on) => void change({ vitalsVisible: on })}
+          hint="チャット窓の上の帯に CPU・RAM・GPU・VRAM の小さなリングを出します。8割を超えると琥珀色、エヴァのモデルが GPU に載り切らず遅くなっているときは VRAM が赤になります。マウスを乗せると詳しく出ます。"
+        />
       </section>
 
       <section>
