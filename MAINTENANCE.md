@@ -41,7 +41,8 @@
 | 声で話す | Alt+Q | Ctrl+Alt+Q → Ctrl+Shift+Q |
 | アバターを出す・隠す | Alt+Shift+Space | Ctrl+Alt+A |
 
-- 設定はシェルの設定ファイル(`%APPDATA%\dev.yuto.sentinel\shell-settings.json`)の `hotkeys`。空文字はオフ。歯車から変える(PR3)。手で書き換えたら再起動で読み直す
+- 設定はシェルの設定ファイル(`%APPDATA%\dev.yuto.sentinel\shell-settings.json`)の `hotkeys`。空文字はオフ。歯車の「キー操作と窓」で「変える」を押してからキーを押すと変わる(PR3。オフ・既定に戻すもそこ)。手で書き換えたら再起動で読み直す
+- 「変える」の最中も、ほかの動きに使っているキーはシェルが先に受け取るので選べない(重ねないため。そのまま「ほかの操作に使っています」になる)
 - 受け付けないキー: 修飾キー(Alt・Ctrl・Win)無し、Ctrl+Space(日本語入力)、Alt+F4・Alt+Tab・Alt+Esc・Ctrl+Esc・Win+L・Win+D・Alt+半角/全角
 - 環境変数 `SENTINEL_HOTKEY`・`SENTINEL_VOICE_HOTKEY` は廃止した(2026-12-20)。設定していた人は消してよい
 - 4つ目は空けておく(FUTURE_IDEAS「キー操作・歯車画面」)
