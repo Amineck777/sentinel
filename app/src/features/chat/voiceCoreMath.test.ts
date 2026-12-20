@@ -9,7 +9,7 @@ import {
   barLength,
   smoothLevel,
   wavesIn,
-} from "./voiceCore";
+} from "./voiceCoreMath";
 
 describe("声のアイコン", () => {
   it("波打つのは話す・聞く間だけ", () => {

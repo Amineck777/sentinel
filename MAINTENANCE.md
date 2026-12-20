@@ -998,7 +998,7 @@ sense-voice 0.1秒・+0.4GB(正確さは落ちる)。i5-14400F ではもっと�
 - 文字の明るさの差は地 `#05070b` に対して 4.5:1 以上を守る(`--text-dim` は 7:1 ほど)
 - 飾り(角の括弧・光)を付ける所は `.approval`・`.keyhelp`・`.settings` だけ。増やすときは「軽さの約束」(ADR 0128)を守る
 
-### 左上の声のアイコン(`app/src/features/chat/voiceCore.ts`・`VoiceCore.tsx`)
+### 左上の声のアイコン(`app/src/features/chat/voiceCoreMath.ts`・`VoiceCore.tsx`)
 | 値 | 今 | 意味 |
 |---|---|---|
 | `BARS` | 24 | 棒の本数。増やすと細かく波打つが、1 回に書き換える属性も増える |

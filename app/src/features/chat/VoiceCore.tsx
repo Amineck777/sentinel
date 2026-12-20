@@ -22,7 +22,7 @@ import {
   barLength,
   smoothLevel,
   wavesIn,
-} from "./voiceCore";
+} from "./voiceCoreMath";
 
 /** 状態ごとの読み上げ用の名前(画面読み上げソフト向け。見た目には出さない) */
 const STATE_LABEL: Record<CueState, string> = {
