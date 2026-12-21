@@ -24,6 +24,9 @@ import { saveLastTab } from "../settings/tabs";
 import { VoiceCore } from "./VoiceCore";
 import type { CueState } from "../avatar/cueChannel";
 import { useAppliedTheme } from "../../theme/theme";
+import { DEFAULT_SHELL_SETTINGS, useShellSettings } from "../settings/shellSettings";
+import { useVitals } from "../vitals/useVitals";
+import { VitalsRings } from "../vitals/VitalsRings";
 
 /** チャット画面。状態は useCore(接続・キャラ)と useChat(会話)に分離。 */
 export function ChatView() {
@@ -79,6 +82,10 @@ export function ChatView() {
 
   // テーマ(ADR 0128)。歯車で変えると、この窓の <html> の印がすぐ付け替わる
   const theme = useAppliedTheme();
+  // PC の様子(ADR 0128 PR3)。歯車「見た目 → PC の様子を出す」がオンの間だけコアに聞く。
+  // ブラウザ開発(設定が届かない)では既定値(オン)で動く
+  const { settings: shell } = useShellSettings();
+  const vitals = useVitals(core, (shell ?? DEFAULT_SHELL_SETTINGS).vitalsVisible);
   // 左上の声のアイコン: 状態は演出係(アバターと同じ判定)から、声の大きさは
   // 話している間は鳴らしている音から、聞いている間はマイクの音量から取る
   const [evaState, setEvaState] = useState<CueState>("idle");
@@ -220,6 +227,7 @@ export function ChatView() {
         onToggleVoice={() => voice.status && void voice.setEnabled(!voice.status.enabled)}
         searching={!!searching}
         icon={<VoiceCore state={evaState} level={voiceLevel} motion={theme.motion} />}
+        vitals={vitals && <VitalsRings vitals={vitals} />}
       />
       <MessageLog msgs={msgs} searching={searching} />
       {approval && (

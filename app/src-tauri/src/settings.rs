@@ -98,6 +98,9 @@ pub struct ShellSettings {
     pub avatar_bubble_style: String,
     /// アバターの足元に声の輪を出すか(話す・聞くに合わせて脈打つ)。いつものテーマでも効く
     pub avatar_voice_ring: bool,
+    /// チャット窓の上の帯に PC の様子(CPU・RAM・GPU・VRAM のリング)を出すか(ADR 0128 PR3)。
+    /// オンの間だけ、コアの GET /v1/system/vitals を見に行く(窓が隠れている間は見に行かない)
+    pub vitals_visible: bool,
     /// どこでも効くキー(ADR 0126)。変えるのは hotkeys.rs の set_hotkey だけ
     /// (登録し直しが要るので、update_settings では変えない)
     pub hotkeys: HotkeySettings,
@@ -219,6 +222,7 @@ impl Default for ShellSettings {
             hud_motion: "normal".to_string(),
             avatar_bubble_style: "hud".to_string(),
             avatar_voice_ring: true,
+            vitals_visible: true,
             hotkeys: HotkeySettings::default(),
         }
     }

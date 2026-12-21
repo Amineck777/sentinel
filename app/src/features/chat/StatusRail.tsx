@@ -20,6 +20,8 @@ export function StatusRail(props: {
   searching?: boolean;
   /** 左上の声のアイコン(ADR 0128。VoiceCore)。ブランド名の左に置く */
   icon?: ReactNode;
+  /** PC の様子のリング(ADR 0128 PR3。VitalsRings)。VOICE の右に置く。歯車でオフなら渡さない */
+  vitals?: ReactNode;
 }) {
   const { coreState, health, characters, active, onSwitchCharacter, onOpenSettings } = props;
   const { onOpenMemory } = props;
@@ -48,6 +50,7 @@ export function StatusRail(props: {
           {!voice.enabled ? "OFF" : voice.available ? "ON" : "NO ENGINE"}
         </button>
       )}
+      {props.vitals}
       <span className="spacer" />
       <label className="char">
         <span>character</span>

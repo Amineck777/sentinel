@@ -42,3 +42,12 @@ async def patch_startup_settings(request: Request, body: StartupSettingsIn) -> d
     # 次の起動から効く(今の起動の先読みはもう済んでいるか、走っている)
     request.app.state.startup.set_warmup(body.warmup)
     return request.app.state.startup.settings_json()  # type: ignore[no-any-return]
+
+
+@router.get("/system/vitals")
+async def vitals(request: Request) -> dict[str, Any]:
+    """PC の様子(CPU・RAM・GPU・VRAM・モデルの GPU 載り・返事の速さ)。ADR 0128 PR3。
+
+    チャット窓が2秒ごとに見に来る。読めない項目は null(NVIDIA でない PC の GPU など)。
+    """
+    return await request.app.state.vitals.snapshot()  # type: ignore[no-any-return]

@@ -78,6 +78,7 @@ from sentinel_core.touch.service import TouchConfig, TouchService
 from sentinel_core.tts.base import TTSEngine
 from sentinel_core.tts.factory import make_engine
 from sentinel_core.tts.service import SpeechService
+from sentinel_core.vitals import VitalsConfig, VitalsService
 
 log = logging.getLogger("sentinel.memory")
 
@@ -121,6 +122,7 @@ def create_app(
     _wire_proactive(app, settings)
     _wire_stt(app, settings, stt, stt_mic, stt_detector)
     _wire_startup(app, settings)
+    _wire_vitals(app, settings)
     _include_routers(app, token)
     return app
 
@@ -148,6 +150,7 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
         await app.state.listener.aclose()  # マイクを閉じ、音声認識のモデルを外す
         await app.state.search_tool.provider.aclose()
         await app.state.search_fetcher.aclose()
+        app.state.vitals.close()  # GPU のライブラリ(NVML)を閉じる
         emb_close = getattr(app.state.embedder, "aclose", None)  # テスト用の偽物は持たなくてよい
         if emb_close:
             await emb_close()
@@ -514,6 +517,18 @@ def _wire_startup(app: FastAPI, settings: Settings) -> None:
         StartupConfig.from_dict(settings.data["startup"]),
         warm_llm=app.state.chat.warm_up,
         warm_voice=app.state.speech.warm_up,
+    )
+
+
+def _wire_vitals(app: FastAPI, settings: Settings) -> None:
+    """PC の様子(チャット窓のリング。ADR 0128 PR3)。会話の係ができてから作る。"""
+    # テスト用のモック LLM は model_status を持たなくてよい(そのときモデルのリングは出ない)
+    model_status = getattr(app.state.llm, "model_status", None)
+    app.state.vitals = VitalsService(
+        VitalsConfig.from_dict(settings.data["vitals"]),
+        model_status=model_status,
+        active_model=app.state.chat.active_model,
+        recent_timings=app.state.store.recent_timings,
     )
 
 

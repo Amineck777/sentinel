@@ -67,6 +67,10 @@
 [data-theme="hud"] .brand {
   color: var(--trail);
 }
+/* PC の様子のリング(PR3): まだ埋まっていない所は控えめな HUD の線で */
+[data-theme="hud"] .vitals__track {
+  stroke: var(--hud-line-soft);
+}
 
 /* 吹き出し: エヴァは左に光る縦線、マスターは細い枠。角は四角 */
 [data-theme="hud"] .msg--assistant .bubble {

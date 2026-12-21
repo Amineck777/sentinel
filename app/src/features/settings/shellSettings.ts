@@ -85,6 +85,8 @@ export type ShellSettings = {
   avatarBubbleStyle: string;
   /** アバターの足元に声の輪を出す(ADR 0128 PR2) */
   avatarVoiceRing: boolean;
+  /** チャット窓の上の帯に PC の様子のリングを出す(ADR 0128 PR3)。オンの間だけコアに聞きに行く */
+  vitalsVisible: boolean;
   /** どこでも効くキー(ADR 0126)。空文字はオフ。変えるのは setHotkey だけ(hotkeys.ts) */
   hotkeys: { chat: string; voice: string; avatar: string };
 };
