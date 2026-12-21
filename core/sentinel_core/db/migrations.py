@@ -584,6 +584,89 @@ CREATE TABLE IF NOT EXISTS reminders (
 CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders(status, due_at)
 """
 
+# 版25: 夜の振り返り(ADR 0129)。どれも振り返り係(sentinel_core/reflection/)だけが書く
+# - reflection_runs: 振り返り1回 = 1行(自己観測ログの始まり。E.V.A. 補足資料 §5 の A)。
+#   day はその夜の「日」(朝5時で区切る。YYYY-MM-DD)、trigger は night / catchup / manual、
+#   status は running / paused(話しかけられて止めた)/ done / failed。
+#   covered_from〜covered_to は読み返した発言の範囲(次の回はこの続きから読む)。
+#   steps は手順ごとの結果 {手順: done / skipped / failed}、stats は数字(JSON)。
+#   elapsed_ms は止めたり続けたりした分も足した、かかった時間の合計
+# - reflection_notes: 自分への申し送り(翌日の返事に入れる短い注意書き)。kind はぶれの項目、
+#   before/after は小テストの前後の点。status は active / expired / removed(マスターが消した)/
+#   rejected(試したが良くならなかった)
+# - reflection_proposals: 人格の文の手直し提案。書き換えはしない(マスターが決める)。
+#   status は pending / accepted / rejected / held
+# - lora_candidates: 学習データの候補。kind は good(よい返事)/ rewrite(書き直した返事)。
+#   messages は学習の形の会話(JSON)、rejected は書き直す前の返事(悪い例)。
+#   status は pending / accepted / rejected / exported(書き出し済み)
+_V25 = """
+CREATE TABLE IF NOT EXISTS reflection_runs (
+  id TEXT PRIMARY KEY,
+  character_id TEXT,
+  day TEXT NOT NULL,
+  trigger TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'running',
+  covered_from TEXT,
+  covered_to TEXT NOT NULL,
+  steps TEXT NOT NULL DEFAULT '{}',
+  stats TEXT NOT NULL DEFAULT '{}',
+  elapsed_ms INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  finished_at TEXT,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_reflection_runs_day ON reflection_runs(character_id, day);
+CREATE TABLE IF NOT EXISTS reflection_notes (
+  id TEXT PRIMARY KEY,
+  character_id TEXT,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  run_id TEXT,
+  before_score REAL,
+  after_score REAL,
+  status TEXT NOT NULL DEFAULT 'active',
+  renewals INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reflection_notes_char ON reflection_notes(character_id, status);
+CREATE TABLE IF NOT EXISTS reflection_proposals (
+  id TEXT PRIMARY KEY,
+  character_id TEXT,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  run_ids TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL,
+  decided_at TEXT
+);
+CREATE TABLE IF NOT EXISTS lora_candidates (
+  id TEXT PRIMARY KEY,
+  character_id TEXT,
+  run_id TEXT,
+  kind TEXT NOT NULL,
+  messages TEXT NOT NULL,
+  rejected TEXT,
+  situation TEXT NOT NULL DEFAULT '',
+  emotion TEXT NOT NULL DEFAULT '',
+  persona_hash TEXT,
+  model TEXT,
+  message_id TEXT,
+  score REAL,
+  reason TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  edited INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  decided_at TEXT,
+  exported_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_lora_candidates_status ON lora_candidates(status, created_at)
+"""
+
 MIGRATIONS: list[str] = [
     _V1,
     _V2,
@@ -609,6 +692,7 @@ MIGRATIONS: list[str] = [
     _V22,
     _V23,
     _V24,
+    _V25,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 

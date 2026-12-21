@@ -130,6 +130,8 @@ class MemoryScheduler:
         self._index_task: asyncio.Task[tuple[int, int]] | None = None
         self._affect: AffectEngine | None = None  # 疑似感情の係。attach_affect でつなぐ
         self._organizer: Organizer | None = None  # 記憶の整理係(段階5)。attach_organizer でつなぐ
+        # 話しかけられたことを一緒に知らせる先(夜の振り返り。ADR 0129)
+        self._activity_listeners: list[Callable[[], None]] = []
 
     @property
     def lock(self) -> asyncio.Lock:
@@ -142,6 +144,10 @@ class MemoryScheduler:
 
     def attach_organizer(self, organizer: Organizer) -> None:
         self._organizer = organizer
+
+    def add_activity_listener(self, fn: Callable[[], None]) -> None:
+        """話しかけられたとき一緒に呼ぶ関数を足す(夜の振り返りを止めるため。ADR 0129)。"""
+        self._activity_listeners.append(fn)
 
     # --- 合図(ChatService / app.py から呼ぶ) ---
     def start(self) -> None:
@@ -158,6 +164,8 @@ class MemoryScheduler:
             self._job.cancel()  # GPU を会話に譲る。結果は書かれずに捨てられる
         if self._organizer:
             self._organizer.on_user_activity()
+        for fn in self._activity_listeners:
+            fn()
 
     def on_turn_finished(self) -> None:
         """返答が終わった。ここから idle_seconds 何も無ければ記憶を作る。"""
