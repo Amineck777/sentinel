@@ -996,3 +996,39 @@
 .aff-history td:first-child {
   white-space: nowrap;
 }
+
+/* --- 夜の振り返り(ADR 0129) --- */
+.refl-h {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  color: var(--trail);
+}
+.refl-diary {
+  white-space: pre-line;
+  padding: 6px 10px;
+  border-left: 2px solid var(--accent);
+}
+.refl-list {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+.refl-talk {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 6px 0;
+}
+.refl-rejected {
+  color: var(--trail);
+  text-decoration: line-through;
+}
+.refl-edit {
+  width: 100%;
+  min-height: 60px;
+  font: inherit;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  padding: 6px;
+}

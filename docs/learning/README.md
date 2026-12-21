@@ -64,6 +64,7 @@
 | 54 | [起動画面とエヴァの先読み](54-startup-splash-warmup.md) | 3段階(core/memory/eva)、先読みは会話と同じ指定で「人格の文+1文字」(num_ctx 等を変えると読み直し・prefix の KV キャッシュ)、LLM は GPU・声は CPU で同時・結果は LLM だけで決める、先読みは create_task で lifespan を止めない、Alt+F4 と REVEALED の swap、stderr 末尾40行、透明窓+角丸の板、SVG+CSS、decide は純粋関数(実機は未確認) | 52, 53 |
 | 55 | [キー操作と歯車画面の整理](55-keyboard-shortcuts-and-settings-tabs.md) | どこでも効くキーは3つ+空き1つ(横取りを減らす)、変更は set_hotkey だけ(登録と保存を一緒に・失敗は元に戻す)、主キーは e.code、normalize と Super、窓の中のキーは keymap.ts の1表(一覧と処理が同じ表)、承認に一発キーなし、Esc の順と capture 段階、配布版だけ WebView のキーを止める、歯車は6タブ(値は変えない・未接続の知らせは1つ)(実機は未確認) | 53, 54 |
 | 56 | [HUD テーマ:声のアイコン・声の輪・PC の様子・浮かぶパネル](56-hud-theme-vitals-panels.md) | data-theme と CSS 変数だけで切り替える(部品は倍にしない)、軽さの約束(transform・opacity・SVG 属性だけ・隠れたら止める)、rAF で SVG を直接書き換え・AnalyserNode の RMS、輪の濃さは HIT_ALPHA より下、vitals(cpu_percent の空打ち・中央値・答えが返ってから次を予約)、PanelBoard と tool_result(中身は送らない)、TS1261・ホバーの白・focus と hover・縦割れ(PR4 は未マージ・実機は未確認) | 54, 43 |
+| 57 | [夜の振り返り](57-nightly-reflection.md) | 手順はコードが固定の6つ(LLM に考えさせない)・手順ごとに DB 保存して続きから、話しかけで別タスクを cancel(終了の cancel は握りつぶさず上げ直す)、申し送りは人格の文の直後(KV キャッシュ)・persona_hash に含めない、小テストは dev だけ・前後比較で採用、審査役は土台モデル、書き出しだけ名前を伏せる(situation の漏れ)(実機は未確認) | 15, 54, 56 |
 
 ## ノートの書き方(自分用ルール)
 
@@ -217,3 +218,8 @@ Claude Code では `/learn-note` で下書きを作れます(`.claude/skills/lea
 | InstancedMesh | 同じ形を 1 回の描画命令でたくさん描く three.js の仕組み。声の輪の棒 48 本 |
 | HIT_ALPHA | クリック透過で「体の上」と見なす画素の不透明度(120/255)。足元の輪はこれより薄くする |
 | PanelBoard | 浮かぶパネルを一度に 1 枚にする純粋なクラス。時刻を引数で渡す。`panels/panelBoard.ts` |
+| 申し送り | 夜の振り返りで作る、翌日の返事の system に入れる短い注意(最大3行・期限3日)。人格の文のすぐ後ろ。`reflection/notes.py`。ノート 57 |
+| 小テスト(probe) | 夜に評価セットの dev から12件を流して口調のぶれを測ること。申し送りの前後比較に使う。test は使わない |
+| 審査役(judge) | 返事を採点する LLM。人格を焼き込んだ eva ではなく土台の gemma4:e4b(`eval.judge.ollama_model`)。自分で自分を採点しない |
+| 伏せ字(〇〇) | 学習データの JSONL を書き出すときだけ、記憶にある人の名前を「〇〇」に置き換えること。DB は元の文のまま |
+| _pause_requested | 「話しかけで止めた」cancel と「終了処理の cancel」を見分ける印。後者は CancelledError を上げ直す |

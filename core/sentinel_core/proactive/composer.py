@@ -32,7 +32,15 @@ def describe(cand: Candidate, quiet_start: str) -> str:
     """きっかけを、LLM に渡す「なぜ今話すのか」の1文にする。"""
     info = cand.info
     if cand.trigger == "day_start":
-        return "今日はじめてマスターが PC の前に来ました。朝の挨拶をしてください"
+        text = "今日はじめてマスターが PC の前に来ました。朝の挨拶をしてください"
+        note = info.get("reflection")
+        if note:
+            # 夜の振り返り(ADR 0129)。必ず触れさせると毎朝同じ形になるので「触れてもよい」にとどめる
+            first = str(note).splitlines()[0][:80]
+            text += (
+                f"。昨夜あなたは「{first}」と振り返りました。自然なら一言だけ触れてもかまいません"
+            )
+        return text
     if cand.trigger == "day_end":
         return f"もうすぐ{quiet_start}で、マスターが休む時間です。まだ PC の前にいらっしゃいます"
     if cand.trigger == "welcome_back":

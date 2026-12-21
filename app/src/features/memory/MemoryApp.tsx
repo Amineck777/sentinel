@@ -9,6 +9,7 @@ import { call, post, type Done, type Item, type ItemType, type StatusFilter } fr
 import { ProblemsView } from "./ProblemsView";
 import { ProposalsView } from "./ProposalsView";
 import { TraceView } from "./TraceView";
+import { ReflectionView } from "../reflection/ReflectionView";
 import { useAppliedTheme } from "../../theme/theme";
 
 /**
@@ -19,8 +20,10 @@ import { useAppliedTheme } from "../../theme/theme";
  * 段階4: 参照履歴(返答ごとに、何を・なぜ思い出したか。グラフで道すじを光らせる)。
  * 段階5: 提案(整理係が見つけた重複・食い違いを、マスターが決める)。
  * 疑似感情 PR6: 気持ち(ホルモンの線・今の気持ち・信頼と親しさ・判定の取り消し)。
+ * 夜の振り返り(ADR 0129): 振り返り(夜ごとの結果・申し送り・手直しの提案・学習データの候補)。
  */
-type Tab = "list" | "graph" | "traces" | "proposals" | "feelings" | "changes" | "problems";
+type Tab =
+  "list" | "graph" | "traces" | "proposals" | "feelings" | "reflection" | "changes" | "problems";
 
 /** 直したあとに下に出す知らせ。batch があれば「元に戻す」を押せる */
 type Toast = { text: string; batch?: string; error?: boolean };
@@ -130,6 +133,9 @@ export function MemoryApp() {
           <TabButton current={tab} value="feelings" onPick={setTab}>
             気持ち
           </TabButton>
+          <TabButton current={tab} value="reflection" onPick={setTab}>
+            振り返り
+          </TabButton>
           <TabButton current={tab} value="changes" onPick={setTab}>
             変更の記録
           </TabButton>
@@ -201,6 +207,7 @@ export function MemoryApp() {
         />
       )}
       {tab === "feelings" && <FeelingsView core={core} version={version} />}
+      {tab === "reflection" && <ReflectionView core={core} />}
       {tab === "changes" && <ChangesView core={core} version={version} onUndo={undo} />}
       {tab === "problems" && <ProblemsView core={core} />}
 

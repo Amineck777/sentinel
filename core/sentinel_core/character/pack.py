@@ -46,6 +46,9 @@ class CharacterPack:
     # 会話の仕草(ADR 0121)。character.yaml の motion: 欄そのまま(書かなければ空 = 標準の値)。
     # 中身の意味は gesture.py の guesser_from(使う仕草の一覧と、手がかりの言葉の上書き)
     motion: dict[str, Any] = field(default_factory=dict)
+    # Pack のフォルダ(夜の振り返りが evals/ の口調ルールと評価ケースを読むのに使う。ADR 0129)。
+    # 読み込みに失敗した Pack や、テストで手で作った Pack では None
+    root: Path | None = None
 
 
 # character.yaml の llm.system_prompt に書ける値
@@ -96,6 +99,7 @@ def load_pack(root: Path) -> CharacterPack:
             # 書き間違い(知らない部位・長すぎる文)は不正 Pack にして理由を出す
             touch=load_touch_lines(root),
             motion=dict(motion),
+            root=root,
         )
     except Exception as e:  # 不正Packでも起動は止めない(§16.3)
         return CharacterPack(id=root.name, display_name=root.name, valid=False, error=str(e))

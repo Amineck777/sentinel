@@ -215,6 +215,8 @@ class ChatService:
         self._tool_followup: set[str] = set()
         # 今日の触れ合いの1行を作る関数(touch/log.py。ADR 0120 PR4)。None なら入れない
         self._touch_note: Callable[[], str | None] | None = None
+        # 夜の振り返りの申し送りの欄を作る関数(ADR 0129)。None なら入れない
+        self._notes: Callable[[], str | None] | None = None
         # マスターが話しかけたことを知らせる先(声かけの係。ADR 0124)。返事か「黙って」かを記録する
         self._on_user_turn: Callable[[str], None] | None = None
         # 声で話しかけたターンの計測(セッションごと。次の返事づくりで観測ログへ移す)
@@ -244,6 +246,25 @@ class ChatService:
     def attach_touch_note(self, note: Callable[[], str | None]) -> None:
         """今日の触れ合いを1行にする関数をつなぐ(アバターに触れる機能。ADR 0120 PR4)。"""
         self._touch_note = note
+
+    def attach_notes(self, notes: Callable[[], str | None]) -> None:
+        """夜の振り返りの申し送り(最大3行)を作る関数をつなぐ(ADR 0129)。"""
+        self._notes = notes
+
+    def _with_notes(self, persona: str | None, pack: CharacterPack | None) -> str | None:
+        """人格の文のすぐ後ろに申し送りを足す。
+
+        内面メモや記憶より前に置くのは、申し送りが一晩変わらないため。毎ターン変わる欄より前に
+        あれば、Ollama が前のターンの計算(KV キャッシュ)をそのまま使える。
+        """
+        if self._notes is None or persona is None or pack is None:
+            return persona
+        try:
+            block = self._notes()
+        except Exception:  # 申し送りの失敗で返事を止めない
+            log.exception("申し送りを作れませんでした(申し送りなしで返答します)")
+            return persona
+        return persona + "\n\n" + block if block else persona
 
     def attach_user_turn_listener(self, fn: Callable[[str], None]) -> None:
         """マスターが話しかけるたびに呼ぶ関数をつなぐ(声かけの係。ADR 0124)。"""
@@ -385,7 +406,8 @@ class ChatService:
         pack = self._characters.active_pack()
         if pack is None:
             return None
-        persona = build_system(pack, self._characters.active_fragment())
+        # 申し送り(ADR 0129)も、ふだんの返事と同じく人格の文のすぐ後ろに入れる
+        persona = self._with_notes(build_system(pack, self._characters.active_fragment()), pack)
         system, _ = self._with_affect(self._with_touch(persona, persona), persona, pack)
         messages: list[dict[str, str]] = []
         if system is not None:
@@ -441,7 +463,8 @@ class ChatService:
         if not await self._llm.is_reachable():
             return "unreachable"  # Ollama が起きていなければ、待たずにすぐ諦める
         pack = self._characters.active_pack()
-        persona = build_system(pack, self._characters.active_fragment())
+        # 申し送りも入れておく(ふだんの返事と同じ頭の文にして、温めた計算をそのまま使わせる)
+        persona = self._with_notes(build_system(pack, self._characters.active_fragment()), pack)
         messages: list[dict[str, str]] = []
         if persona is not None:
             messages.append({"role": "system", "content": persona})
@@ -721,7 +744,9 @@ class ChatService:
         timer = timer or TurnTimer()  # 計測を渡されないとき(テストなど)は捨てる計測で測る
         messages: list[dict[str, str]] = []
         # 人格の文(None なら system を送らない)。決め方は prompts.build_system
-        persona = build_system(pack, self._characters.active_fragment())
+        raw_persona = build_system(pack, self._characters.active_fragment())
+        # 夜の振り返りの申し送り(ADR 0129)。以降はこれも「人格の文」として扱い、その後ろに足していく
+        persona = self._with_notes(raw_persona, pack)
         # 短期記憶: 直近の会話を、トークン数の上限まで新しい順に(db/store.py)
         with timer.span("history"):
             history = self._store.recent_history_rows(session_id, self._short_term_tokens)
@@ -776,7 +801,8 @@ class ChatService:
             }
         if cue:  # 保存しない合図(挨拶など)。履歴の最後に user として足す
             messages.append({"role": "user", "content": cue})
-        return _Prompt(messages, persona, recalled, query_id, affect_log)
+        # 観測ログの人格の版は、申し送りを含まない人格の文で数える(版が毎晩変わらないように)
+        return _Prompt(messages, raw_persona, recalled, query_id, affect_log)
 
     async def _stream_reply(
         self,

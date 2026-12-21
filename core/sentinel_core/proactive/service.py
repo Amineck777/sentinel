@@ -15,7 +15,7 @@ import contextlib
 import logging
 import unicodedata
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
@@ -132,6 +132,8 @@ class ProactiveService:
         self._presence = PresenceTracker(cfg.away_min, cfg.presence_stale_min)
         self._task: asyncio.Task[None] | None = None
         self._last_reason = "starting"  # 最後の見回りで黙った理由(画面の様子に出す)
+        # 昨夜の振り返りの文を返す関数(夜の振り返り。ADR 0129)。朝の挨拶で1回だけ触れてよい
+        self._morning_note: Callable[[], str | None] | None = None
 
     # --- 起動と終了 ---
 
@@ -155,6 +157,18 @@ class ProactiveService:
                 log.exception("声かけの見回りで予期しないエラー")
 
     # --- 外からの知らせ ---
+
+    def attach_morning_note(self, fn: Callable[[], str | None]) -> None:
+        """昨夜の振り返りの文を返す関数をつなぐ(夜の振り返り。ADR 0129)。"""
+        self._morning_note = fn
+
+    def idle_minutes(self, now: datetime) -> float | None:
+        """シェルの知らせから見た「最後に操作してから何分」。知らせが無い・古ければ None。
+
+        夜の振り返り(ADR 0129)が「PC を触っていないか」を見るのに使う。
+        """
+        view = self._presence.view(now)
+        return view.idle_min if view.known else None
 
     def on_presence(self, report: PresenceReport) -> None:
         """シェルからの様子(POST /v1/presence)。"""
@@ -319,6 +333,15 @@ class ProactiveService:
 
     async def _compose(self, cand: triggers.Candidate) -> Composed:
         pack = self._characters.active_pack()
+        if cand.trigger == "day_start" and self._morning_note is not None:
+            # 朝の挨拶は一日1回なので、昨夜の振り返りに触れるのも1回だけになる
+            try:
+                note = self._morning_note()
+            except Exception:  # 振り返りが読めなくても挨拶はする
+                log.exception("昨夜の振り返りを読めませんでした")
+                note = None
+            if note:
+                cand = replace(cand, info={**cand.info, "reflection": note})
         fixed = proactive_line(pack.lines if pack else None, cand.line_key, cand.summary)
         return await compose(
             cand,

@@ -27,6 +27,7 @@ from sentinel_core.api.http import (
     memory,
     memory_window,
     proactive,
+    reflection,
     search,
     stt,
     system,
@@ -52,6 +53,8 @@ from sentinel_core.memory.scheduler import MemoryScheduler
 from sentinel_core.proactive.config import ProactiveConfig
 from sentinel_core.proactive.reminders import SetReminderTool
 from sentinel_core.proactive.service import ProactiveService
+from sentinel_core.reflection.config import ReflectionConfig
+from sentinel_core.reflection.service import ReflectionService
 from sentinel_core.settings import Settings
 from sentinel_core.startup import StartupConfig, StartupService
 from sentinel_core.stt.base import Audio, STTEngine
@@ -120,6 +123,7 @@ def create_app(
     _wire_affect(app, settings)
     _wire_tools(app, settings, search_provider, search_fetcher)
     _wire_proactive(app, settings)
+    _wire_reflection(app, settings)
     _wire_stt(app, settings, stt, stt_mic, stt_detector)
     _wire_startup(app, settings)
     _wire_vitals(app, settings)
@@ -135,11 +139,15 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
         app.state.memory.start()  # 少し待ってから、前回の記憶づくりの積み残しを処理する
         app.state.mood.start()  # 1分ごとに気分(脳波モード)を画面へ知らせる
         app.state.proactive.start()  # 30秒ごとに、話しかけるきっかけがあるか見回る
+        app.state.reflection.start()  # 1分ごとに、夜の振り返りを始めてよいか見る
         app.state.startup.memory_ready()  # 起動画面の「記憶」の段階を済みにする
         app.state.startup.start()  # 裏でエヴァ(LLM と声)の先読みを始める。待たない
         yield
         await app.state.startup.aclose()  # 先読みの途中なら取りやめる
         await app.state.proactive.aclose()
+        for task in list(app.state.reflection_tasks):  # 「今すぐ振り返る」の途中なら止める
+            task.cancel()
+        await app.state.reflection.aclose()  # 途中の回は paused で残り、次に空いたとき続ける
         app.state.timers.cancel_all()  # 動いているタイマーは閉じるときに捨てる(覚えておかない)
         await app.state.mood.aclose()
         # 終了時: 残りの記憶づくりを時間を区切って試みる(間に合わなければ次の起動時に作る)
@@ -557,6 +565,37 @@ def _wire_proactive(app: FastAPI, settings: Settings) -> None:
     app.state.chat.attach_user_turn_listener(app.state.proactive.on_user_turn)
 
 
+def _wire_reflection(app: FastAPI, settings: Settings) -> None:
+    """夜の振り返りの係(ADR 0129)。記憶・感情・声かけの係ができてから作る。"""
+    affect_cfg = settings.data["affect"]
+    proactive: ProactiveService = app.state.proactive
+    app.state.reflection = ReflectionService(
+        app.state.store,
+        app.state.characters,
+        app.state.chat,
+        app.state.memory,
+        app.state.llm,
+        ReflectionConfig.from_dict(settings.data["reflection"]),
+        data_dir=settings.data_dir,
+        organizer=app.state.organizer,
+        hub=app.state.hub,
+        # PC を触っていないか(シェルの知らせ。声かけの係が持っている)
+        presence_idle=proactive.idle_minutes,
+        # 夜の時間帯は疑似感情の生活リズムと同じ
+        wake_time=str(affect_cfg["wake_time"]),
+        bed_time=str(affect_cfg["bed_time"]),
+        # 審査役は評価セットと同じ土台のモデル(自分で自分を採点しない)
+        judge_model=str(settings.data["eval"]["judge"]["ollama_model"]) or None,
+    )
+    # 「今すぐ振り返る」で裏に作ったタスク(終了時に止めるため持っておく)
+    app.state.reflection_tasks = set()
+    # 話しかけられたら止める(記憶づくりの係が受けている合図をそのまま回してもらう)
+    app.state.memory.add_activity_listener(app.state.reflection.on_user_activity)
+    # 翌日の申し送りを返事に入れ、朝の挨拶で昨夜の振り返りに触れてよいことにする
+    app.state.chat.attach_notes(app.state.reflection.note_block)
+    proactive.attach_morning_note(app.state.reflection.morning_note)
+
+
 def _approval_announcer(
     app: FastAPI,
 ) -> Callable[[PendingApproval, ToolContext], str | None]:
@@ -632,4 +671,5 @@ def _include_routers(app: FastAPI, token: str) -> None:
     app.include_router(tools.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(touch.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(proactive.router, prefix="/v1", dependencies=[Depends(guard)])
+    app.include_router(reflection.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(stream.router, prefix="/v1")  # WSはハンドラ内でトークン検証
