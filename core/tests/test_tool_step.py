@@ -194,6 +194,32 @@ def test_fixed_lines_for_declined_and_timeout():
     assert step.fixed_line(ok, None) is None
 
 
+def test_result_event_for_floating_panel():
+    """アバター窓の浮かぶパネル(ADR 0128 PR4)へ送る知らせ。中身は送らず、何をしたかだけ。"""
+    step = _step(RouterLLM({}))
+    choice = ToolChoice(NOTE_SPEC, {"name": "買い物", "text": "牛乳"})
+    ev = step.result_event(ToolOutcome(choice, ToolResult(ok=True, data={"x": "秘密"})), "s1")
+    assert ev == {
+        "type": "tool_result",
+        "session_id": "s1",
+        "tool": "test.write_note",
+        "what": "『買い物』というメモを作ります",
+        "ok": True,
+        "timer": None,
+    }
+    assert "秘密" not in json.dumps(ev, ensure_ascii=False)
+    failed = step.result_event(ToolOutcome(choice, ToolResult(ok=False, error="x")), "s1")
+    assert failed is not None and failed["ok"] is False
+    # 聞き返した・やめたときは何もしていないので出さない
+    assert step.result_event(ToolOutcome(choice), "s1") is None
+    declined = ToolOutcome(choice, ToolResult(ok=False, status="declined"))
+    assert step.result_event(declined, "s1") is None
+    # タイマーは残り時間を数えるため、id・名前・長さ(秒)を添える
+    timer = ToolResult(ok=True, summary={"minutes": 3, "label": "お茶", "timer_id": "t1"})
+    ev = step.result_event(ToolOutcome(choice, timer), "s1")
+    assert ev is not None and ev["timer"] == {"id": "t1", "label": "お茶", "seconds": 180}
+
+
 # --- 会話のターン全体 ---
 
 
@@ -226,6 +252,9 @@ def test_read_tool_result_reaches_the_reply(tmp_path: Path):
     assert "".join(e["delta"] for e in events if e["type"] == "token") == "結果ありです。"
     assert "明日は歯医者" in llm.chats[-1][-1]["content"]
     assert app.state.store.tool_calls()[0]["tainted"] is True
+    # 浮かぶパネルへの知らせも届く(ADR 0128 PR4)
+    results = [e for e in events if e["type"] == "tool_result"]
+    assert [r["what"] for r in results] == ["『予定.txt』を読みます"]
 
 
 def test_plain_chat_does_not_call_router(tmp_path: Path):

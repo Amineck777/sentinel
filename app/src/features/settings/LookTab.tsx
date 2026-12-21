@@ -77,6 +77,12 @@ export function LookTab(props: {
           hint="話す・聞くに合わせて脈打ち、考え中は弧が回ります。顔や胸から上の構図では、窓の下のふちに細い弧で出します。いつものテーマでも出せます。"
         />
         <ToggleRow
+          label="アバターの横に浮かぶパネルを出す"
+          checked={settings.avatarPanels}
+          onChange={(on) => void change({ avatarPanels: on })}
+          hint="調べものの出典・道具でしたこと・動いているタイマーの残り時間を、アバターの左下に小さく出します。一度に1枚で、しばらくすると消えます(タイマーは鳴るまで)。"
+        />
+        <ToggleRow
           label="PC の様子を出す"
           checked={settings.vitalsVisible}
           onChange={(on) => void change({ vitalsVisible: on })}

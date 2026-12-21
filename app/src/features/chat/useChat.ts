@@ -162,9 +162,11 @@ export function useChat(
         // 検索を始めた。決まった一言をアバターの吹き出しへ(声がオンならコアが読み上げる)
         setSearching({ query: e.query, url: e.url });
         director.searching(e.say);
+        director.panelSearchStarted(e.tool_id, e.query, e.url);
       } else if (e.type === "tool_finished") {
         if (sessionRef.current && e.session_id !== sessionRef.current) return;
         setSearching(null);
+        director.panelSearchFinished(e.tool_id, e.status === "ok");
         if (e.status === "error") {
           // 失敗の理由は小さなお知らせで。エヴァ自身も返答で「調べられなかった」と言う
           setMsgs((prev) => [
@@ -176,6 +178,7 @@ export function useChat(
         if (sessionRef.current && e.session_id !== sessionRef.current) return;
         // 出典は返答の文字が流れ終わったあと・message_done の前に届く。いま流している返答に付ける
         const set = { query: e.query, tool_id: e.tool_id, sources: e.sources };
+        director.panelSources(e.tool_id, e.sources);
         setMsgs((prev) => {
           const i = prev.length - 1;
           if (prev[i]?.role !== "assistant") return prev;
@@ -196,6 +199,11 @@ export function useChat(
         // タイマーの知らせ。エヴァの発言としてチャットに残し、声で読まないときは吹き出しにも出す
         setMsgs((prev) => [...prev, { role: "assistant", text: e.line }]);
         director.touchReply(e.line, null, e.spoke);
+        director.panelTimerDone(e.timer_id);
+      } else if (e.type === "tool_result") {
+        // 道具を使った。アバター窓の浮かぶパネルに「何をしたか」を出す(タイマーは残り時間)
+        if (sessionRef.current && e.session_id !== sessionRef.current) return;
+        director.panelToolResult(e.what, e.ok, e.timer);
       } else if (e.type === "proactive") {
         // エヴァから話しかけた(ADR 0124)。コアが会話に保存済みなので、チャットに足し、
         // アバターには表情と「返事する」「あとで」つきの吹き出しを出す

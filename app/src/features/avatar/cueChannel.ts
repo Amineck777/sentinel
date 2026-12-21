@@ -54,7 +54,14 @@ export type AvatarCue =
    * 声で話す(ADR 0125)。マイクで聞いている・文字にしている間、アバター窓に小さなマイクの印と
    * 音量を出す。idle なら消す。level は 0〜1(0.1秒ごと)
    */
-  | { kind: "mic"; state: "idle" | "listening" | "transcribing"; level: number };
+  | { kind: "mic"; state: "idle" | "listening" | "transcribing"; level: number }
+  /**
+   * 浮かぶパネル(ADR 0128 PR4)。調べもの・道具の結果・タイマーのうち、いま出す1枚。null なら消す。
+   * どれを出すかはチャット窓の PanelBoard(features/panels/panelBoard.ts)が決める
+   */
+  | { kind: "panel"; panel: AvatarPanel | null };
+
+import type { AvatarPanel } from "../panels/panelBoard";
 
 /** アバター窓の吹き出しに出す声かけ。logId は「あとで」をどの声かけに付けるか(試しのときは null) */
 export type AvatarProactive = { logId: string | null; say: string };
