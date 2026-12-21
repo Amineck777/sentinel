@@ -52,24 +52,27 @@ export function StatusRail(props: {
       )}
       {props.vitals}
       <span className="spacer" />
-      <label className="char">
-        <span>character</span>
-        <select value={active} onChange={(e) => onSwitchCharacter(e.target.value)}>
-          <option value="none">汎用モード</option>
-          {characters.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.display_name}
-            </option>
-          ))}
-        </select>
-      </label>
-      {/* 記憶の窓(キャラと設定の間。記憶の一覧・編集・元に戻す) */}
-      <button className="rail__memory" onClick={onOpenMemory} title="記憶の窓を開く">
-        <MemoryIcon /> 記憶
-      </button>
-      <button className="gear" onClick={onOpenSettings} aria-label="設定" title="設定">
-        <GearIcon />
-      </button>
+      {/* 右のまとまり(キャラ・記憶・歯車)。幅が足りないときは3つ一緒に次の行の右へ折り返す */}
+      <span className="rail__right">
+        <label className="char">
+          <span>character</span>
+          <select value={active} onChange={(e) => onSwitchCharacter(e.target.value)}>
+            <option value="none">汎用モード</option>
+            {characters.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.display_name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {/* 記憶の窓(キャラと設定の間。記憶の一覧・編集・元に戻す) */}
+        <button className="rail__memory" onClick={onOpenMemory} title="記憶の窓を開く">
+          <MemoryIcon /> 記憶
+        </button>
+        <button className="gear" onClick={onOpenSettings} aria-label="設定" title="設定">
+          <GearIcon />
+        </button>
+      </span>
     </header>
   );
 }

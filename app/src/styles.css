@@ -30,6 +30,8 @@ body {
 /* --- ステータスレール(署名要素)。マウスで使う帯なので高さは詰めたまま --- */
 .rail {
   display: flex;
+  flex-wrap: wrap; /* 入り切らない幅では、はみ出さずに2行目へ折り返す(縮めると文字が縦に割れる) */
+  row-gap: 8px;
   align-items: center;
   gap: 16px;
   padding: 8px 14px;
@@ -192,8 +194,16 @@ body {
 .spacer {
   flex: 1;
 }
+.rail__right {
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+  margin-left: auto;
+}
 .char {
   display: inline-flex;
+  flex: none;
+  white-space: nowrap;
   align-items: center;
   gap: 8px;
 }
@@ -349,6 +359,14 @@ body {
   text-decoration: underline;
 }
 
+/* 中くらいの幅では PC の様子の名前と速さを省き、リングと数字だけにする(帯を1行に収める) */
+@media (max-width: 1180px) {
+  .vitals__label,
+  .vitals__speed {
+    display: none;
+  }
+}
+
 /* --- 細い窓(アバターの横に出すチャットパネル)。レールを折り返し、余白を詰める --- */
 @media (max-width: 560px) {
   .rail {
@@ -359,11 +377,6 @@ body {
   .rail .spacer {
     display: none;
   }
-  /* 細い窓では PC の様子の名前を省き、リングと数字だけにする */
-  .vitals__label,
-  .vitals__speed {
-    display: none;
-  }
   .char {
     margin-left: auto;
   }
@@ -372,6 +385,8 @@ body {
 /* レールの「記憶」ボタン(キャラと設定の間)。設定の歯車と同じ枠で、文字つき */
 .rail__memory {
   display: inline-flex;
+  flex: none; /* 帯が混んでも縮めない(縮むと「記憶」が縦1文字ずつに割れる) */
+  white-space: nowrap;
   align-items: center;
   gap: 6px;
   height: 28px;
