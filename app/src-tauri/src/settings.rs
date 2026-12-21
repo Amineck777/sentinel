@@ -101,6 +101,8 @@ pub struct ShellSettings {
     /// チャット窓の上の帯に PC の様子(CPU・RAM・GPU・VRAM のリング)を出すか(ADR 0128 PR3)。
     /// オンの間だけ、コアの GET /v1/system/vitals を見に行く(窓が隠れている間は見に行かない)
     pub vitals_visible: bool,
+    /// アバター窓の浮かぶパネル(調べもの・道具の結果・タイマー。ADR 0128 PR4)を出すか
+    pub avatar_panels: bool,
     /// どこでも効くキー(ADR 0126)。変えるのは hotkeys.rs の set_hotkey だけ
     /// (登録し直しが要るので、update_settings では変えない)
     pub hotkeys: HotkeySettings,
@@ -223,6 +225,7 @@ impl Default for ShellSettings {
             avatar_bubble_style: "hud".to_string(),
             avatar_voice_ring: true,
             vitals_visible: true,
+            avatar_panels: true,
             hotkeys: HotkeySettings::default(),
         }
     }

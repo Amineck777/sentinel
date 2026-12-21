@@ -987,7 +987,7 @@ sense-voice 0.1秒・+0.4GB(正確さは落ちる)。i5-14400F ではもっと�
 - コアが起きないときの「詳しく見る」は、シェルが覚えているコアの出力の最後の 40 行(`sidecar.rs` の `LOG_TAIL_LINES`)。開発中はコアを別に起動するので、起動のしかたを出す
 - ブラウザで見た目だけ確かめる: `cd app; npm run dev` → http://localhost:5173/splash.html(コアを起動すると段階が進む)
 
-## HUD テーマ(ADR 0128。PR1 = テーマの土台・チャット窓・歯車・記憶の窓・左上の声のアイコン、PR2 = アバター窓の吹き出しと声の輪、PR3 = PC の様子のリング)
+## HUD テーマ(ADR 0128。PR1 = テーマの土台・チャット窓・歯車・記憶の窓・左上の声のアイコン、PR2 = アバター窓の吹き出しと声の輪、PR3 = PC の様子のリング、PR4 = アバター窓の浮かぶパネル)
 
 歯車 →「見た目」→「テーマ」で、HUD(既定)といつものを切り替える。HUD のときだけ「HUD の色」「HUD の動き」が出る。
 値はシェルの設定(`app/src-tauri/src/settings.rs` の `ui_theme`・`hud_color`・`hud_motion`)が正。
@@ -1041,6 +1041,23 @@ sense-voice 0.1秒・+0.4GB(正確さは落ちる)。i5-14400F ではもっと�
 - **VRAM が赤** = エヴァのモデルが VRAM に載り切らず、一部が CPU で動いている(Ollama の `/api/ps` の `size_vram < size`)。返事が目に見えて遅くなる。ブラウザやゲームを閉じるか、`num_ctx` を下げる(「返事の速さ」の節)
 - GPU が「—」のとき: マウスを乗せると理由が出る。「部品が入っていません」なら `core\.venv\Scripts\pip install nvidia-ml-py`(`pip install -e .` でも入る)
 - 返事の速さは観測ログ(`turn_logs.timings`)から読む。`t/s` = 出した字の数 ÷ (LLM の最後の字 − 最初の字)
+
+### 浮かぶパネル(PR4。`app/src/features/panels/panelBoard.ts`・`avatar/FloatingPanel.tsx`)
+アバターの左下に、調べもの(検索語と出典5件)・道具でしたこと・動いているタイマーの残りを、一度に1枚だけ出す。
+出す・出さないは歯車 →「見た目」→「アバターの横に浮かぶパネルを出す」。どれを出すかはチャット窓の `PanelBoard` が決める。
+
+| 値(`panelBoard.ts`) | 今 | 意味 |
+|---|---|---|
+| `SHOW_MS.searching` | 60 秒 | 調べている札の上限(終わりの知らせが来なくても消す) |
+| `SHOW_MS.searchDone` | 20 秒 | 調べ終わって出典を出しておく長さ |
+| `SHOW_MS.tool` | 10 秒 | 道具の結果・調べられなかった札の長さ |
+| `TIMER_GRACE_MS` | 5 秒 | 時間が来たのに鳴った知らせが来ないタイマー(歯車で止めたなど)を捨てるまでの余裕 |
+| 出典の数 | 5 件 | `sources()` の `slice(0, 5)`。窓が小さいので |
+
+- 決まり: 調べもの・道具の結果は新しいものが前のものを置きかえる。タイマーは出来事の札が無い間だけ、いちばん早く鳴るものを出す
+- 道具の札の文は、承認カードと同じ道具の決まった文(`render_summary`)。道具が返した中身(ファイルの本文など)は画面へ送らない
+- 位置は `avatarHud.css` の `.float-panel`(左下 `bottom: 22%`)。足元の輪と重なるなら `bottom` を上げる
+- コアの知らせは WS の `tool_result`(`agent/tool_step.py` の `result_event`)。調べものは今までの `tool_started`・`tool_finished`・`sources` を使う
 
 ### 確かめ方
 - ブラウザ開発(`npm run dev`)では、アドレスに `?theme=classic`・`?hudColor=amber`・`?hudMotion=off` を付けると、シェルの設定なしで見た目を試せる

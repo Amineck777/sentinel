@@ -695,6 +695,10 @@ class ChatService:
             log.exception("道具を使えませんでした(道具なしで返答します)")
             return None, True
         outcome.elapsed_ms = int((time.monotonic() - t0) * 1000)
+        # アバター窓の浮かぶパネル(ADR 0128 PR4)へ「何をしたか」を知らせる。返事は待たせない
+        event = self._tools.result_event(outcome, session_id)
+        if event is not None:
+            await self._hub.publish(event)
         # 道具を使った・聞き返したターンの次も聞く(「〜って書いて」「はい、それで」など)
         self._tool_followup.add(session_id)
         return outcome, True

@@ -45,6 +45,7 @@
   "avatarBubbleStyle": "hud",
   "avatarVoiceRing": true,
   "vitalsVisible": true,
+  "avatarPanels": true,
   "hotkeys": {
     "chat": "Alt+Space",
     "voice": "Alt+Q",

@@ -114,3 +114,167 @@
     animation: none !important;
   }
 }
+
+/* --- 浮かぶパネル(PR4。FloatingPanel.tsx)。アバターの左下に小さく1枚。
+   色は吹き出しと同じ --paper 系なので、いつものテーマでは白い紙、HUD では暗い板になる --- */
+.float-panel {
+  position: absolute;
+  left: 8px;
+  bottom: 22%;
+  width: min(220px, 56vw);
+  padding: 6px 10px 8px;
+  border: 1px solid var(--paper-line);
+  border-radius: var(--radius-m);
+  background: var(--paper);
+  color: var(--paper-ink);
+  font: 12px/1.45 var(--font-ui);
+  box-shadow: var(--shadow);
+  /* 出るときだけ少し浮き上がる(opacity と transform だけ。軽さの約束) */
+  animation: float-panel-in 0.25s ease-out;
+}
+@keyframes float-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+[data-avatar-bubble="hud"] .float-panel {
+  border-color: var(--hud-line);
+  box-shadow: var(--hud-glow);
+  /* 左上の L 字の括弧(吹き出しと同じ描き方) */
+  background:
+    linear-gradient(var(--trail), var(--trail)) left top / 12px 2px no-repeat,
+    linear-gradient(var(--trail), var(--trail)) left top / 2px 12px no-repeat,
+    var(--paper);
+}
+.float-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 2px;
+}
+.float-panel__kind {
+  font: 10px var(--font-mono);
+  letter-spacing: 0.12em;
+  color: var(--paper-dim);
+}
+[data-avatar-bubble="hud"] .float-panel__kind {
+  color: var(--accent);
+}
+.float-panel__close {
+  border: none;
+  background: transparent;
+  color: var(--paper-dim);
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+.float-panel__close:hover,
+.float-panel__close:focus-visible {
+  color: var(--paper-ink);
+}
+.float-panel__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin: 0;
+}
+.float-panel__line--bad {
+  color: var(--paper-danger);
+}
+.float-panel__mark {
+  color: var(--accent);
+  font-weight: 700;
+}
+.float-panel__line--bad .float-panel__mark {
+  color: var(--paper-danger);
+}
+.float-panel__query {
+  font-weight: 600;
+  word-break: break-all;
+}
+.float-panel__note {
+  color: var(--paper-dim);
+  font-size: 11px;
+}
+/* 調べている間の小さな回る印(transform だけ) */
+.float-panel__spin {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--accent);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: float-panel-spin 0.9s linear infinite;
+}
+@keyframes float-panel-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.float-panel__sources {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+.float-panel__source {
+  display: grid;
+  grid-template-columns: 14px 1fr;
+  width: 100%;
+  padding: 3px 4px;
+  border: none;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.float-panel__source:hover,
+.float-panel__source:focus-visible {
+  background: var(--accent-soft);
+  outline: none;
+}
+.float-panel__n {
+  grid-row: span 2;
+  font: 10px var(--font-mono);
+  color: var(--accent);
+}
+.float-panel__title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.float-panel__domain {
+  font-size: 10px;
+  color: var(--paper-dim);
+}
+.float-panel__timer {
+  gap: 8px;
+}
+.float-panel__left {
+  font: 600 20px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+[data-avatar-bubble="hud"] .float-panel__left {
+  color: var(--trail);
+}
+[data-hud-motion="off"] .float-panel,
+[data-hud-motion="off"] .float-panel__spin {
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .float-panel,
+  .float-panel__spin {
+    animation: none !important;
+  }
+}
+/* 白い紙(いつものテーマ・白い紙を選んだとき)では、青緑のままだと文字が薄いので墨を混ぜて濃くする */
+:root:not([data-avatar-bubble="hud"]) .float-panel__left,
+:root:not([data-avatar-bubble="hud"]) .float-panel__n,
+:root:not([data-avatar-bubble="hud"]) .float-panel__mark,
+:root:not([data-avatar-bubble="hud"]) .float-panel__kind {
+  color: color-mix(in srgb, var(--accent) 55%, var(--paper-ink));
+}

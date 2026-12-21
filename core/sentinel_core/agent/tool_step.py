@@ -326,6 +326,36 @@ class ToolStep:
             )
         return "\n".join(rules) + f"\n<{FRAME_TAG} k={key}>\n{body}\n</{FRAME_TAG} k={key}>"
 
+    def result_event(self, outcome: ToolOutcome, session_id: str) -> dict[str, Any] | None:
+        """画面へ送る「道具を使った」の知らせ(アバター窓の浮かぶパネル。ADR 0128 PR4)。
+
+        出すのは「何をしたか」の決まった文(承認カードと同じ render_summary)と、うまくいったかだけ。
+        道具が返した中身(ファイルの本文・ページ)は送らない(画面に長い外部の文を出さないため)。
+        タイマーだけは、残り時間を数えて見せるために id・名前・長さを添える。
+        聞き返した(引数が足りない)・やめた・時間切れのターンは出さない(何もしていないので)。
+        """
+        if outcome.result is None or outcome.status in ("declined", "cancelled", "timeout"):
+            return None
+        spec = outcome.choice.spec
+        result = outcome.result
+        event: dict[str, Any] = {
+            "type": "tool_result",
+            "session_id": session_id,
+            "tool": spec.id,
+            "what": render_summary(spec, outcome.choice.args),
+            "ok": result.ok,
+            "timer": None,
+        }
+        timer_id = result.summary.get("timer_id")
+        if result.ok and timer_id:
+            minutes = float(result.summary.get("minutes") or 0)
+            event["timer"] = {
+                "id": str(timer_id),
+                "label": str(result.summary.get("label") or ""),
+                "seconds": round(minutes * 60),
+            }
+        return event
+
     async def _ask_json(self, messages: list[dict[str, str]], model: str | None) -> Any:
         complete_json = getattr(self._llm, "complete_json", None)
         try:

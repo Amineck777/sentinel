@@ -63,6 +63,7 @@
 | 53 | [音声入力 PR2〜PR5:聞く流れ・Alt+Q・画面・会話モード](53-voice-input-listen-key-ui.md) | 録音はコア・キーはシェルが知らせるだけ・指示は画面、長押し/短押しは hold で始め 0.4 秒で toggle に切替(Promise の列で順序)、時間は受け取った音の長さ、小さいマイクの持ち上げ(最大30倍)と音量下限 0.001、interrupt はターン番号を進めるだけ、声のターンだけ VOICE_SYSTEM_NOTE、会話モードは message_done+audio_done+再生停止から 0.6 秒、react-hooks lint との付き合い | 52 |
 | 54 | [起動画面とエヴァの先読み](54-startup-splash-warmup.md) | 3段階(core/memory/eva)、先読みは会話と同じ指定で「人格の文+1文字」(num_ctx 等を変えると読み直し・prefix の KV キャッシュ)、LLM は GPU・声は CPU で同時・結果は LLM だけで決める、先読みは create_task で lifespan を止めない、Alt+F4 と REVEALED の swap、stderr 末尾40行、透明窓+角丸の板、SVG+CSS、decide は純粋関数(実機は未確認) | 52, 53 |
 | 55 | [キー操作と歯車画面の整理](55-keyboard-shortcuts-and-settings-tabs.md) | どこでも効くキーは3つ+空き1つ(横取りを減らす)、変更は set_hotkey だけ(登録と保存を一緒に・失敗は元に戻す)、主キーは e.code、normalize と Super、窓の中のキーは keymap.ts の1表(一覧と処理が同じ表)、承認に一発キーなし、Esc の順と capture 段階、配布版だけ WebView のキーを止める、歯車は6タブ(値は変えない・未接続の知らせは1つ)(実機は未確認) | 53, 54 |
+| 56 | [HUD テーマ:声のアイコン・声の輪・PC の様子・浮かぶパネル](56-hud-theme-vitals-panels.md) | data-theme と CSS 変数だけで切り替える(部品は倍にしない)、軽さの約束(transform・opacity・SVG 属性だけ・隠れたら止める)、rAF で SVG を直接書き換え・AnalyserNode の RMS、輪の濃さは HIT_ALPHA より下、vitals(cpu_percent の空打ち・中央値・答えが返ってから次を予約)、PanelBoard と tool_result(中身は送らない)、TS1261・ホバーの白・focus と hover・縦割れ(PR4 は未マージ・実機は未確認) | 54, 43 |
 
 ## ノートの書き方(自分用ルール)
 
@@ -210,3 +211,9 @@ Claude Code では `/learn-note` で下書きを作れます(`.claude/skills/lea
 | keep_alive | Ollama がモデルをメモリに置いておく時間の指定。先読みで別の値を送ると、外れる時刻が会話のときと変わる(既定5分のまま) |
 | AtomicBool | スレッド間で安全に読み書きできる真偽値(Rust)。`swap` で「最初の1回だけ」を作れる。`REVEALED` |
 | 純粋関数 | 同じ入力なら同じ出力で、時計や画面に触れない関数。テストが書きやすい。`decide` |
+| HUD テーマ | `<html data-theme="hud">` と CSS 変数の上書きで見た目を替える仕組み。`app/src/theme/`。ノート 56 |
+| AnalyserNode | Web Audio の部品。流れている音の波形・周波数をくれる。声のアイコンの音量(RMS×4)に使う。`voicePlayer.ts` |
+| RMS | 二乗平均の平方根。波形から音の大きさを 1 つの数にする |
+| InstancedMesh | 同じ形を 1 回の描画命令でたくさん描く three.js の仕組み。声の輪の棒 48 本 |
+| HIT_ALPHA | クリック透過で「体の上」と見なす画素の不透明度(120/255)。足元の輪はこれより薄くする |
+| PanelBoard | 浮かぶパネルを一度に 1 枚にする純粋なクラス。時刻を引数で渡す。`panels/panelBoard.ts` |

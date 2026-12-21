@@ -54,6 +54,8 @@ import {
 } from "./cueChannel";
 import { useAvatarBehavior } from "./useAvatarBehavior";
 import { HIT_CLASS, useClickThrough } from "./useClickThrough";
+import { FloatingPanel } from "./FloatingPanel";
+import type { AvatarPanel } from "../panels/panelBoard";
 import { cursorCss, hoverCursor, pettingCursor, type HandCursor } from "./touchCursor";
 import { GESTURE, GestureTracker } from "./touchGesture";
 import { PART_LABEL, STROKEABLE } from "./touchParts";
@@ -224,6 +226,9 @@ export function AvatarApp() {
   // エヴァからの声かけ(ADR 0124)。答える・話しかける・しばらくたつと null が届く
   const [proactive, setProactive] = useState<AvatarProactive | null>(null);
   useEffect(() => onCue((cue) => cue.kind === "proactive" && setProactive(cue.proactive)), []);
+  // 浮かぶパネル(ADR 0128 PR4)。調べもの・道具の結果・タイマーのうち、チャット窓が決めた1枚
+  const [panel, setPanel] = useState<AvatarPanel | null>(null);
+  useEffect(() => onCue((cue) => cue.kind === "panel" && setPanel(cue.panel)), []);
   // マイクで聞いている様子(声で話す。ADR 0125)。足もとに小さな印と音量を出す
   const [mic, setMic] = useState<{ state: string; level: number }>({ state: "idle", level: 0 });
   useEffect(
@@ -610,6 +615,8 @@ export function AvatarApp() {
         toCameraPreset(shell.avatarCameraPreset) !== "full" && (
           <VoiceArc state={behavior.state} level={mic.state === "listening" ? mic.level : 0} />
         )}
+      {/* 浮かぶパネル(ADR 0128 PR4)。歯車「見た目 → 浮かぶパネルを出す」でオフにできる */}
+      {status.kind === "ready" && shell.avatarPanels && <FloatingPanel panel={panel} />}
       {status.kind === "ready" && mic.state !== "idle" && (
         <div className="avatar-mic" role="status">
           <MicIcon size={14} />

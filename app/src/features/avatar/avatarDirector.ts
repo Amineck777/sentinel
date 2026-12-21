@@ -21,7 +21,8 @@ import {
   type CueState,
   type MoodState,
 } from "./cueChannel";
-import { stripCitations } from "../search/sources";
+import { stripCitations, type Source } from "../search/sources";
+import { PanelBoard, type AvatarPanel } from "../panels/panelBoard";
 import { MIC_IDLE, nextMic, type MicView, type SttEvent } from "../voice/voiceInput";
 
 type BaseState = CueState;
@@ -52,6 +53,10 @@ export class AvatarDirector {
   private readonly unlisten: () => void;
   // 状態が変わったら知らせる相手(チャット窓左上の声のアイコン。ADR 0128)
   private readonly stateListeners = new Set<(state: BaseState) => void>();
+  // 浮かぶパネル(ADR 0128 PR4)。どれを出すかは PanelBoard が決め、変わったときだけ送る
+  private readonly panels = new PanelBoard();
+  private panelSent: AvatarPanel | null = null;
+  private panelTimer: number | undefined;
 
   constructor() {
     // アバター窓が開き直したら、今の状態を送り直す
@@ -62,6 +67,7 @@ export class AvatarDirector {
       if (this.approvalView) sendCue({ kind: "approval", approval: this.approvalView });
       if (this.proactiveView) sendCue({ kind: "proactive", proactive: this.proactiveView });
       if (this.micView.state !== "idle") this.sendMic();
+      if (this.panelSent) sendCue({ kind: "panel", panel: this.panelSent });
     });
   }
 
@@ -77,7 +83,60 @@ export class AvatarDirector {
   dispose(): void {
     this.unlisten();
     window.clearTimeout(this.bubbleTimer);
+    window.clearTimeout(this.panelTimer);
     window.clearTimeout(this.proactiveTimer);
+  }
+
+  // --- 浮かぶパネル(ADR 0128 PR4) ---
+
+  /** 調べものを始めた(tool_started) */
+  panelSearchStarted(id: string, query: string | null, url: string | null): void {
+    this.panels.searchStarted(id, query, url, Date.now());
+    this.syncPanel();
+  }
+
+  /** 調べものが終わった(tool_finished) */
+  panelSearchFinished(id: string, ok: boolean): void {
+    this.panels.searchFinished(id, ok, Date.now());
+    this.syncPanel();
+  }
+
+  /** 返事の出典(sources) */
+  panelSources(id: string, sources: Source[]): void {
+    const list = sources.map((s) => ({ n: s.n, title: s.title, domain: s.domain, url: s.url }));
+    this.panels.sources(id, list, Date.now());
+    this.syncPanel();
+  }
+
+  /** 道具を使った(tool_result) */
+  panelToolResult(
+    what: string,
+    ok: boolean,
+    timer: { id: string; label: string; seconds: number } | null,
+  ): void {
+    this.panels.toolResult(what, ok, timer, Date.now());
+    this.syncPanel();
+  }
+
+  /** タイマーが鳴った(timer_done) */
+  panelTimerDone(id: string): void {
+    this.panels.timerDone(id);
+    this.syncPanel();
+  }
+
+  /** いま出すパネルが変わっていればアバター窓へ送り、次に変わりうる時刻に見直しを予約する */
+  private syncPanel(): void {
+    const now = Date.now();
+    const panel = this.panels.current(now);
+    if (panel !== this.panelSent) {
+      this.panelSent = panel;
+      sendCue({ kind: "panel", panel });
+    }
+    window.clearTimeout(this.panelTimer);
+    const next = this.panels.nextChangeAt();
+    if (next != null) {
+      this.panelTimer = window.setTimeout(() => this.syncPanel(), Math.max(50, next - now));
+    }
   }
 
   /**

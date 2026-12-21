@@ -85,6 +85,16 @@ export type StreamEvent =
   | { type: "approval_resolved"; approval_id: string; decision: string }
   // タイマーの時間が来た(ADR 0123 PR5)。決まったセリフ。声で読んだなら spoke=true
   | { type: "timer_done"; timer_id: string; label: string; line: string; spoke: boolean }
+  // 道具を使った(ADR 0128 PR4。アバター窓の浮かぶパネル)。what は「何をしたか」の決まった文。
+  // 道具の中身(ファイルの本文など)は来ない。タイマーをかけたときだけ timer が入る
+  | {
+      type: "tool_result";
+      session_id: string;
+      tool: string;
+      what: string;
+      ok: boolean;
+      timer: { id: string; label: string; seconds: number } | null;
+    }
   // エヴァから話しかけた(ADR 0124)。log_id は「あとで」ボタン(PR3)で使う。試しのときは null
   | {
       type: "proactive";
