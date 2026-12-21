@@ -122,6 +122,14 @@ export function ContextMenu(props: {
     };
   }, [onClose]);
 
+  // マウスを乗せた項目へフォーカスも移す。開いたときに最初の項目へ置いたフォーカスが残ると、
+  // 「チャットを開く」とマウスの下の項目の2つが塗られて見えるため(2026-12-21 悠斗の指摘)。
+  // 矢印キーもマウスで選んだ所から続けて動ける
+  const onPointerMove = (e: React.PointerEvent) => {
+    const btn = (e.target as HTMLElement).closest("button");
+    if (btn && btn !== document.activeElement) btn.focus({ preventScroll: true });
+  };
+
   // 上下の矢印で項目を移る(メニューらしい操作)
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -140,6 +148,7 @@ export function ContextMenu(props: {
       aria-label="アバターのメニュー"
       style={{ left: pos.left, top: pos.top }}
       onKeyDown={onKeyDown}
+      onPointerMove={onPointerMove}
       onContextMenu={(e) => e.preventDefault()}
     >
       {ITEMS.map((item, i) =>
