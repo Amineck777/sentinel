@@ -212,6 +212,7 @@ export const ACTOR_LABEL: Record<string, string> = {
   dedup: "重複のまとめ",
   inferrer: "関係の推測",
   organizer: "整理係",
+  reflection: "夜の振り返り",
   system: "システム",
 };
 

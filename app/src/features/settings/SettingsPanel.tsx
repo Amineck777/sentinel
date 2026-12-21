@@ -12,6 +12,7 @@ import type { Health } from "../chat/types";
 import { SearchSection } from "../search/SearchSection";
 import { ToolsSection } from "../tools/ToolsSection";
 import { ProactiveSection } from "../proactive/ProactiveSection";
+import { ReflectionSection } from "../reflection/ReflectionSection";
 import { VoiceSection } from "../voice/VoiceSection";
 import { VoiceInputSection } from "../voice/VoiceInputSection";
 import type { Voice } from "../voice/useVoice";
@@ -139,6 +140,8 @@ export function SettingsPanel(props: {
             {tab === "behavior" && !coreOffline && (
               <>
                 <ProactiveSection />
+                {/* 夜の振り返り(ADR 0129) */}
+                <ReflectionSection characterName={characterName} />
                 <SearchSection />
                 <ToolsSection />
                 {/* 起動時の先読み(ADR 0127) */}
