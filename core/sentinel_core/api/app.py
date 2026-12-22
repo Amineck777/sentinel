@@ -25,6 +25,7 @@ from sentinel_core.api.http import (
     characters,
     chat,
     memory,
+    memory_export,
     memory_window,
     proactive,
     reflection,
@@ -45,6 +46,7 @@ from sentinel_core.events import EventHub
 from sentinel_core.llm.client import LLMClient
 from sentinel_core.llm.openai_compat import OpenAICompatClient
 from sentinel_core.memory.embedder import Embedder, OllamaEmbedder, ollama_base
+from sentinel_core.memory.export import MemoryExporter
 from sentinel_core.memory.graph import MemoryGraph
 from sentinel_core.memory.longterm import LongTermStore
 from sentinel_core.memory.organizer import Organizer
@@ -123,6 +125,7 @@ def create_app(
     _wire_affect(app, settings)
     _wire_tools(app, settings, search_provider, search_fetcher)
     _wire_proactive(app, settings)
+    _wire_export(app)
     _wire_reflection(app, settings)
     _wire_stt(app, settings, stt, stt_mic, stt_detector)
     _wire_startup(app, settings)
@@ -553,6 +556,21 @@ def _wire_proactive(app: FastAPI, settings: Settings) -> None:
     app.state.chat.attach_user_turn_listener(app.state.proactive.on_user_turn)
 
 
+def _wire_export(app: FastAPI) -> None:
+    """記憶を Markdown のフォルダへ書き出す係。夜の振り返りからも呼ぶので、その前に作る。"""
+    registry: CharacterRegistry = app.state.characters
+
+    def active_name() -> str:
+        pack = registry.active_pack()
+        return pack.display_name if pack else "SENTINEL"
+
+    app.state.memory_export = MemoryExporter(
+        app.state.store,
+        lambda: {p.id: p.display_name for p in registry.list()},
+        active_name,
+    )
+
+
 def _wire_reflection(app: FastAPI, settings: Settings) -> None:
     """夜の振り返りの係(ADR 0129)。記憶・感情・声かけの係ができてから作る。"""
     affect_cfg = settings.data["affect"]
@@ -566,6 +584,7 @@ def _wire_reflection(app: FastAPI, settings: Settings) -> None:
         ReflectionConfig.from_dict(settings.data["reflection"]),
         data_dir=settings.data_dir,
         organizer=app.state.organizer,
+        exporter=app.state.memory_export,
         hub=app.state.hub,
         # PC を触っていないか(シェルの知らせ。声かけの係が持っている)
         presence_idle=proactive.idle_minutes,
@@ -653,6 +672,7 @@ def _include_routers(app: FastAPI, token: str) -> None:
     app.include_router(stt.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(memory.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(memory_window.router, prefix="/v1", dependencies=[Depends(guard)])
+    app.include_router(memory_export.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(affect.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(search.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(approvals.router, prefix="/v1", dependencies=[Depends(guard)])
