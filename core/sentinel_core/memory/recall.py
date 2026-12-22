@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any
@@ -244,6 +244,33 @@ class Recaller:
         # しまった記憶(段階5)の検索の点に掛ける数。0 にすると、しまった記憶は思い出さない
         self._archived_weight = archived_weight
 
+    @classmethod
+    def from_config(
+        cls,
+        longterm: LongTermStore,
+        embedder: Embedder | None,
+        cfg: Mapping[str, Any],
+        *,
+        timeout_sec: float | None = None,
+    ) -> Recaller:
+        """設定(memory: の欄)から作る。アプリと思い出しテスト(scripts/recall_test.py)で共通。
+
+        別々に組み立てると、テストだけ違う値で動いて、測った数字が当てにならなくなるため。
+        """
+        return cls(
+            longterm,
+            embedder,
+            fixed_tokens=int(cfg["fixed_tokens"]),
+            recall_tokens=int(cfg["recall_tokens"]),
+            max_distance=float(cfg["recall_max_distance"]),
+            timeout_sec=timeout_sec if timeout_sec is not None else float(cfg["embed_timeout_sec"]),
+            follow_relations=bool(cfg["recall_follow_relations"]),
+            related_max=int(cfg["recall_related_max"]),
+            related_min_score=float(cfg["recall_related_min_score"]),
+            inferred_weight=float(cfg["recall_inferred_weight"]),
+            archived_weight=float(cfg["recall_archived_weight"]),
+        )
+
     async def recall(
         self,
         query: str | None,
@@ -276,11 +303,9 @@ class Recaller:
         fixed: list[dict[str, Any]] = []
         used = 0
         for f in self._lt.active_facts(limit=40):
-            if not (f["pinned"] or float(f["importance"]) >= FIXED_IMPORTANCE):
+            if not wants_fixed(f, today):
                 continue
-            if _expired(f, today) or f.get("archived_at"):
-                continue  # しまった記憶(段階5)は、話題が合ったときだけ思い出す
-            cost = estimate_tokens(f["content"]) + 2
+            cost = fixed_cost(f)
             if used + cost > self._fixed_tokens:
                 break
             fixed.append(f)
@@ -523,6 +548,19 @@ class Recaller:
         ranked = sorted((k for k in scores if scores[k] > 0), key=lambda k: scores[k], reverse=True)
         top = scores[ranked[0]] if ranked else 1.0
         return [(k, scores[k] / top) for k in ranked]
+
+
+def wants_fixed(fact: dict[str, Any], today: date) -> bool:
+    """固定枠に入れたい事実か(枠に収まるかは別)。画面で固定したもの・とても大事なもの。"""
+    if not (fact["pinned"] or float(fact["importance"]) >= FIXED_IMPORTANCE):
+        return False
+    # しまった記憶(段階5)は、話題が合ったときだけ思い出す
+    return not _expired(fact, today) and not fact.get("archived_at")
+
+
+def fixed_cost(fact: dict[str, Any]) -> int:
+    """固定枠で、この事実が使うトークン数の見積もり。"""
+    return estimate_tokens(fact["content"]) + 2
 
 
 def format_block(

@@ -17,10 +17,23 @@ from typing import Protocol
 
 import httpx
 
-# embeddinggemma は、用途ごとの決まった前置きを付けると精度が上がる(モデルの説明書きの推奨)。
-# 探す側(会話の一言)と、探される側(記憶の文)で前置きが違う
-QUERY_PREFIX = "task: search result | query: "
-DOCUMENT_PREFIX = "title: none | text: "
+# モデルごとの決まった前置き(探す側 = 会話の一言, 探される側 = 記憶の文)。どれもモデルの説明書きの
+# 推奨どおり。合わない前置きを付けると精度が落ちるので、ここに無いモデル(bge-m3 など、前置きが
+# 要らないもの)には何も付けない。名前の前の方が一致すれば使う(「:0.6b」などのタグは問わない)
+PREFIXES: dict[str, tuple[str, str]] = {
+    "embeddinggemma": ("task: search result | query: ", "title: none | text: "),
+    # Qwen3 の指示文は、日本語で使うときも英語で書くよう勧められている。記憶の側には付けない
+    "qwen3-embedding": (
+        "Instruct: Given a remark in a conversation, retrieve memories about the user "
+        "that are relevant to it\nQuery:",
+        "",
+    ),
+}
+
+
+def prefixes(model: str) -> tuple[str, str]:
+    """モデル名から (探す側の前置き, 探される側の前置き)。"""
+    return next((p for name, p in PREFIXES.items() if model.startswith(name)), ("", ""))
 
 
 class EmbedError(RuntimeError):
@@ -80,7 +93,7 @@ class OllamaEmbedder:
         """
         if not texts:
             return []
-        prefix = QUERY_PREFIX if query else DOCUMENT_PREFIX
+        prefix = prefixes(self._model)[0 if query else 1]
         payload: dict[str, object] = {
             "model": self._model,
             "input": [prefix + t for t in texts],

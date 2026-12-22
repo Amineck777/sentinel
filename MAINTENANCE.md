@@ -49,7 +49,7 @@
 
 ### 窓の中のキーとキー一覧(ADR 0126 PR4。`app/src/features/keys/`)
 
-- どの窓でどのキーが何をするかは `keys/keymap.ts` の `WINDOW_KEYS` 1か所。Ctrl+/(F1)のキー一覧と、キーを受け取る `useWindowKeys` の両方がこれを読む。キーを足すときは表に1行足し、受け取る側(ChatView・AvatarApp)に動きを書く
+- どの窓でどのキーが何をするかは `keys/keymap.ts` の `WINDOW_KEYS` 1か所。Ctrl+/(F1)のキー一覧と、キーを受け取る `useWindowKeys` の両方がこれを読む。キーを足すときは表に1行足し、受け取る側(ChatView・AvatarApp・MemoryApp)に動きを書く
 - 窓の中のキーは固定(変えられない)。承認カードには一発で許可するキーを付けない(`approval` の行は一覧に出すだけ)
 - Esc は「キー一覧 → 歯車 → 声を止める」の順に効く。窓は隠さない。日本語の変換中のキーには反応しない
 - 入力欄の ↑ / ↓ は、空のときだけ前に送った文を呼び戻す(この窓を開いている間の 50 件。保存しない。`keys/history.ts`)
@@ -89,13 +89,13 @@ $r.debug.vector_hits | Format-Table text, distance
 
 ### 条件がそろったら見直す
 
-- **埋め込みモデルの比較**: 今は embeddinggemma。記憶が数十件たまったら、日本語特化の ruri などと「探したいものが上位に来るか」で比べる。`embed_model` を替えると、埋め込みは自動で作り直される
+- **埋め込みモデルの比較**: 今は embeddinggemma。下の「記憶の調子を測る」の `recall_test.py models` で比べ、はっきり勝ったときだけ `embed_model` を替える(埋め込みは自動で作り直される)。モデルごとの前置きは `memory/embedder.py` の `PREFIXES`
 - **`num_ctx` を上げる**: 今は 8192(エヴァの Modelfile)。VRAM に余裕があるか測って、12000〜16000 へ。上げたら `short_term_tokens` と `recall_tokens` も増やす
 - **記憶づくりの指示を直したとき**: `POST /v1/memory/rebuild?confirm=yes` で作り直す(原文は消えない。記憶の窓で直した内容・固定の指定・記憶のグラフ・変更の記録は消える)
 - **その時だけの状態の見分け**: `core/sentinel_core/memory/extractor.py` の `_NOW_WORDS` / `_STATE_WORDS`。「今〜している」系の事実が残るようなら言葉を足す
 - **評価セットに記憶の問題を足す**: 記憶がたまってから(「前に話した〜を覚えてる?」など)
 
-### 掃除する記憶(記憶の窓の「一覧」で「忘れる」。2026-11-29 から使える)
+### 掃除する記憶(記憶の窓の「一覧」で記憶を選び、「…」→「忘れる」。2026-11-29 から使える)
 
 - 「マスターは疲労を感じている」(その時だけの状態)
 - 「アシスタントに『君の名前は?』と尋ねている」(事実ではない)
@@ -147,7 +147,7 @@ $r.debug.vector_hits | Format-Table text, distance
 | `recall_related_min_score` | 0.25 | たどった先の点(いちばん良い検索結果 = 1)の下限 | 関係ない記憶が混ざる → 0.35 へ。たどったものがほとんど出ない → 0.2 へ |
 | `recall_inferred_weight` | 0.5 | AI の推測の線(まだ確かめていない)の効き | 推測の線の先がよく合っている → 0.7 へ。外れが多い → 0.3 へ |
 
-- **混ざっていないかを見る**: 記憶の窓の「参照履歴」で「関係をたどって思い出した」を見る。関係ない記憶が来ていたら、どの線を通ったか(右の「← 〇〇 から」)を見て、その線を「違う」と却下するか、上の値を下げる。値を変えた前後は、観測ログの `prompt_version`(2026-11-29.2 から関係をたどる)で分けて比べられる
+- **混ざっていないかを見る**: 記憶の窓の「記録」→「参照履歴」で「関係をたどって思い出した」を見る。関係ない記憶が来ていたら、どの線を通ったか(右の「← 〇〇 から」)を見て、その線を「違う」と却下するか、上の値を下げる。値を変えた前後は、観測ログの `prompt_version`(2026-11-29.2 から関係をたどる)で分けて比べられる
 - **線の種類ごとの効き**: `core/sentinel_core/memory/recall.py` の `EDGE_FACTOR`・`HUB_FACTOR`・`RELATED_SEEDS`。時間の順(precedes)は試しで混ざったので通していない。「その前に何があった?」に答えたくなったら FUTURE_IDEAS の「前後の出来事をたどる」
 - **参照履歴の大きさ**: `recall_traces` は返答1回につき入れた記憶の数(10件前後)だけ増える。1年ほど使ったら件数と DB の大きさを見て、古い返答の道すじを消すか決める
 
@@ -162,7 +162,7 @@ $r.debug.vector_hits | Format-Table text, distance
 | `organize_fact_max_distance` | 0.3 | 重複・食い違いの候補にする事実どうしの距離 | 「別のもの」「両方正しい」ばかり → 0.25 へ。重複が見つからない → 0.35 へ |
 | `organize_entity_max_distance` | 0.25 | 同じ人・ものの候補にする距離(名前が含まれる組は距離によらず候補) | 別人の候補ばかり → 0.2 へ |
 
-- **提案の当たり具合**: 「提案」タブの「決めたもの」で、承認と却下の割合を見る。却下が多い種類があれば、`organizer.py` の `ORGANIZER_SYSTEM` の説明を直す
+- **提案の当たり具合**: 記憶の窓の「確認待ち」→「決めたもの」で、承認と却下の割合を見る。却下が多い種類があれば、`organizer.py` の `ORGANIZER_SYSTEM` の説明を直す
 - **聞き直したいとき**: 聞いた組は `mem_proposals` に残り(何もなしは status = clear)、二度と聞かない。モデルを替えたあと(PC 買い替え後など)に聞き直すなら、`DELETE FROM mem_proposals WHERE status='clear'` で「何もなし」の組だけ消す(決めた提案は残す)
 - **sqlite-vec が無い PC**: 候補探し(`close_pairs`)が Python で全部の組の距離を測るので、記憶が千件を超えると遅い。コアの窓(ログ)に「sqlite-vec を読み込めません」が出ていたら入れ直す
 
@@ -181,7 +181,7 @@ $r.debug.vector_hits | Format-Table text, distance
 | `organize_topic_min_size` | 4 | この数以上の記憶が集まったまとまりだけを話題にする | 小さな話題ばかり → 6 へ |
 | `organize_topic_max` | 12 | 名前を付ける話題の数(色は12色) | 色が足りない・見分けにくい → 8 へ |
 
-- **しまい込みの当たり具合**: 「変更の記録」で だれ = 整理係 の操作を見る。しまわれて困った記憶は「しまうのをやめる」で戻す(マスターが触った記憶は、その後1年しまわない)
+- **しまい込みの当たり具合**: 記憶の窓の「記録」→「変更の記録」で だれ = 整理係 の操作を見る。しまわれて困った記憶は「しまうのをやめる」で戻す(マスターが触った記憶は、その後1年しまわない)
 - **話題の名前を付け直したいとき**: 前回とメンバーが半分以上重なる話題は名前を使い続ける。全部付け直すなら `DELETE FROM mem_topics; DELETE FROM mem_topic_members;` のあと「今すぐ整理する」(話題は作り直せる二次記録)
 - **話題の分け方**: `topics.py` の `TOPIC_EDGE_WEIGHT`(線の種類ごとの重み)と Louvain 法の `SEED`。出来事 1つに話題が寄りすぎるなら、mentions の重みを 0.3 へ下げる
 
@@ -362,6 +362,51 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8765/v1/affect" -Headers $h | ConvertTo
 - タイマーはコアの中だけで数える(24 時間まで・同時に 10 個まで)。コアを閉じると消える。知らせのセリフは Pack の `lines: timer_done:` / `timer_done_plain:` で変えられる
 - 道具の選び方を測るときは評価セットの軸 F(`character_pack_template/evals/cases/tools.yaml` を Pack の `evals/cases/` に写す)。core モードだけで、返事は作らず道具も実行しない。`python scripts/eval_persona.py run --pack eva --axis F` のように軸を絞る
 - 承認のセリフは Pack の `lines: ask_approval / approval_declined / approval_timeout / approval_button_only`
+
+## 記憶の調子を測る(健康診断と思い出しテスト。2026-12-22〜)
+
+上の「会話の記憶」「記憶のグラフ」の値を直す前と後に回す。どちらも記憶を一時フォルダへ写してから測るので、本物の記憶は変わらない。アプリは起動したままでよい。
+
+**1. 健康診断**(数秒。LLM は使わない)
+
+```powershell
+core\.venv\Scripts\python.exe scripts\memory_report.py
+```
+
+件数・固定枠のあふれ・一度も思い出していない割合・提案と推測の承認率・混ざりものの疑い・重さを、数字だけで出す。疑いのある記憶の文を見たいときは `--details`(手元のファイルにだけ書き出す)。
+
+**2. 思い出しテスト**(Ollama を起動しておく)
+
+```powershell
+core\.venv\Scripts\python.exe scripts\recall_test.py make
+```
+```powershell
+core\.venv\Scripts\python.exe scripts\recall_test.py run
+```
+```powershell
+core\.venv\Scripts\python.exe scripts\recall_test.py run --set memory.recall_max_distance=0.5
+```
+
+- `make` は最初の1回だけ。実際の記憶から30件を選び、土台のモデル(`eval.judge.ollama_model`)に問いを書かせる。おかしい問いは `cases.yaml` で直すか消す
+- 採用の決まり: 「入った」が増え、「混ざりもの」が増えない値だけ採用する。30問なので1問で約3%動く。1〜2問の差は誤差とみる
+- 「混ざりもの」の判定(`judged.yaml`)が違っていたら `related` を直す。同じ組は二度と聞かない
+- 直した値は、この帳面の表に前後の数字と日付を添えて残す
+
+**3. 埋め込みモデルの比較**
+
+```powershell
+ollama pull qwen3-embedding:0.6b
+```
+```powershell
+ollama pull bge-m3
+```
+```powershell
+core\.venv\Scripts\python.exe scripts\recall_test.py models qwen3-embedding:0.6b bge-m3
+```
+
+同じ近さでも距離の値はモデルごとに違うので、距離の上限を4通りずつ試す(`--distances` で変えられる)。表の下の「探したい記憶まで」と「日常の一言にいちばん近い記憶」の距離が離れているモデルほど、線を引きやすい。モデルを替えるときは `recall_max_distance` だけでなく、`dedup_max_distance`・`similar_max_distance`・`infer_max_distance`・`organize_*_max_distance` も距離の値なので見直す。
+
+置き場所はどれも `{APP_DATA}\memory_check\` と `{APP_DATA}\recall_test\`。画面に出る数字の要約は貼ってよいが、この2つのフォルダの中身には記憶の文が入っている。
 
 ## 記憶の重さ(健康診断 H1、学習ノート 21)
 
@@ -623,7 +668,7 @@ Ollama の設定画面にはこの項目が無く、Windows の環境変数で�
 | `log_keep_days` | 30 | 触れた1回ずつの記録(touch_log)を残す日数。まとめた出来事は消えない | |
 | `summary_importance` | 0.2 | 前の日の触れ合いをまとめた出来事の大事さ(会話の出来事は 0.5 前後) | 触れ合いの話を思い出しすぎる → 下げる |
 
-- 触れ合いで起きた気持ち・ホルモンは `source = "touch"`。記憶の窓の「気持ち」で見分けられ、取り消しもできる
+- 触れ合いで起きた気持ち・ホルモンは `source = "touch"`。記憶の窓の「様子」→「気持ち」で見分けられ、取り消しもできる
 - 話している最中・返事を作っている最中に触れても、セリフは出さない(表情と動きだけ)。会話の履歴には残さない
 - LLM の一言への合図の文は `core/sentinel_core/touch/service.py` の `touch_cue`(押し方ごとの言い方は `_GESTURE_WORDS`)。人格の文・内面メモ・直近の会話を少し添えて `ChatService.quick_line` が作る。合図も答えも履歴には保存しない
 - 声がオンで LLM の一言を待つときは、確定してから読む(固定のセリフの文字はすぐ出る)
@@ -1069,7 +1114,7 @@ sense-voice 0.1秒・+0.4GB(正確さは落ちる)。i5-14400F ではもっと�
 
 毎日触る値(夜に振り返る・申し送りを入れる・候補を貯める・書き出し先・今すぐ振り返る)は歯車 → エヴァの行動 → 夜の振り返り。
 結果(夜ごとの手順・ぶれ・エヴァの3行の振り返り)、申し送り(外せる)、人格の文の手直しの提案、学習データの候補(採用・直して採用・却下・書き出し)は
-記憶の窓 →「振り返り」タブ。今の様子は `GET /v1/reflection`。進み具合は WS `reflection`(status running / paused / done / failed と step)。
+記憶の窓 →「〇〇の様子」→「夜の振り返り」(申し送りも同じタブ)。人格の手直しと学習データの候補は「確認待ち」に出る。今の様子は `GET /v1/reflection`。進み具合は WS `reflection`(status running / paused / done / failed と step)。
 
 いつ始めるか: 就寝時刻〜起床時刻(`affect.bed_time` / `affect.wake_time`。疑似感情の生活リズムと同じ)に、会話も PC の操作も
 `idle_minutes` 分無いとき。夜に動けなかった(PC を切っていた)日の分は、翌日 `catchup_idle_minutes` 分空いたときに前の日の分として行う。

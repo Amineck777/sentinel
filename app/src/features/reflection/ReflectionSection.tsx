@@ -2,7 +2,7 @@
  * 歯車 → エヴァの行動 →「夜の振り返り」(ADR 0129)。
  * 毎日触るもの(使う/使わない・申し送り・学習データの候補・書き出し先・今すぐ振り返る)だけを置く。
  * 何分さわらないと始めるか、などの調整値は config.yaml の reflection:(MAINTENANCE.md「夜の振り返り」)。
- * 結果の中身は記憶の窓の「振り返り」タブで見る。
+ * 結果の中身は記憶の窓の「〇〇の様子」で見る。
  */
 import { useCallback, useEffect, useState } from "react";
 import { api, errText, resolveCore } from "../../api/client";
@@ -97,7 +97,7 @@ export function ReflectionSection(props: { characterName: string }) {
       <h2>夜の振り返り</h2>
       <p className="settings__note">
         夜、{name}がその日の会話を読み返し、記憶を片付け、口調のぶれを測って翌日の申し送りにします。
-        中身は記憶の窓の「振り返り」タブで見られます。
+        中身は記憶の窓の「様子」→「夜の振り返り」で見られ、決めることは「確認待ち」に出ます。
       </p>
       <label className="settings__row">
         <span>夜に振り返る</span>

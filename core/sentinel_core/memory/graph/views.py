@@ -11,6 +11,7 @@ from sentinel_core.db import json_str_list
 from sentinel_core.memory.graph.base import (
     _ENTITY_IN,
     _PREVIEW_CHARS,
+    GraphError,
     NotFoundError,
     _check_type,
     _item_type_of,
@@ -20,6 +21,51 @@ from sentinel_core.memory.graph.base import (
 )
 from sentinel_core.memory.graph.dates import _period, _when_key
 from sentinel_core.memory.graph.revisions import snapshot
+from sentinel_core.memory.longterm.models import FACT_CATEGORIES
+
+# 分類で並べるときの順。英語の名前の ABC 順ではなく、画面の選択肢と同じ順にする
+_CATEGORY_ORDER = (
+    "CASE x.category "
+    + " ".join(f"WHEN '{name}' THEN {i}" for i, name in enumerate(FACT_CATEGORIES))
+    + f" ELSE {len(FACT_CATEGORIES)} END"
+)
+
+# 一覧の並べ替えに使える項目 → SQL の式。画面から来た文字はここで引くだけで、SQL には混ぜない。
+# それぞれ先頭が既定(事実・出来事は新しい順、ものは話に出た回数の順)
+SORTS: dict[str, dict[str, str]] = {
+    "fact": {
+        "created": "x.created_at",  # 覚えた日
+        "updated": "x.updated_at",  # 直した日
+        "valid_from": "x.valid_from",  # いつから正しいか(分からないものは空)
+        "importance": "x.importance",
+        "category": _CATEGORY_ORDER,
+    },
+    "episode": {
+        "created": "x.ended_at",  # 起きた日(会話が終わった時刻)
+        "importance": "x.importance",
+    },
+    "entity": {
+        "importance": "n.importance",  # 話に出た回数が多いほど高い
+        "created": "n.created_at",  # 初めて出た日
+        "updated": "n.updated_at",  # 最近出た日
+        "name": "n.label",
+    },
+}
+
+
+def _order_by(item_type: str, sort: str | None, desc: bool, alias: str) -> str:
+    """ORDER BY の中身。値が無いもの(いつからが分からない事実など)は、どちら向きでも最後に置く。
+
+    同じ値のときは新しい順。ただし日付で古い順にしたときは、同じ秒に覚えたものも古い順にする。
+    """
+    sorts = SORTS[item_type]
+    key = sort or next(iter(sorts))
+    if key not in sorts:
+        raise GraphError(f"{item_type} の並べ替えは {' / '.join(sorts)} のどれかです")
+    expr = sorts[key]
+    direction = "DESC" if desc else "ASC"
+    tie = direction if key in ("created", "updated") else "DESC"
+    return f"({expr}) IS NULL, {expr} {direction}, {alias}.rowid {tie}"
 
 
 class ViewsMixin:
@@ -90,18 +136,26 @@ class ViewsMixin:
 
     # --- 読む ---
     def list_items(
-        self, item_type: str, status: str = "active", limit: int = 500
+        self,
+        item_type: str,
+        status: str = "active",
+        limit: int = 500,
+        sort: str | None = None,
+        desc: bool = True,
     ) -> list[dict[str, Any]]:
-        """一覧(新しい順)。status は active / archived(しまった)/ forgotten / superseded / all。
+        """一覧。status は active / archived(しまった)/ forgotten / superseded / all。
 
-        entity(もの)は、話に出た回数が多い順(重要度)に、別名とつながりの数を付けて返す。
+        sort は SORTS の項目(None なら種類ごとの既定)、desc は大きい・新しい順か。
+        並べ替えを画面ではなくここで行うのは、limit で切る前に並べないと、件数が多いときに
+        「いちばん古い記憶」や「いちばん大事な記憶」が一覧から漏れるため。
+        entity(もの)は、別名とつながりの数を付けて返す。
         """
         if _check_type(item_type) == "entity":
-            return self._list_entities(status, limit)
+            return self._list_entities(status, limit, sort, desc)
         table = _table(item_type)
         # しまった記憶は行の status が active のままなので、ノードの status で絞る
         where = "" if status == "all" else "WHERE COALESCE(n.status, x.status)=:status"
-        order = "x.rowid DESC" if item_type == "fact" else "x.ended_at DESC, x.rowid DESC"
+        order = _order_by(item_type, sort, desc, "x")
         with connect(self._path) as c:
             rows = c.execute(
                 f"SELECT x.*, n.origin FROM {table} x LEFT JOIN mem_nodes n ON n.id=x.id "
@@ -110,7 +164,10 @@ class ViewsMixin:
             ).fetchall()
         return [dict(r) for r in rows]
 
-    def _list_entities(self, status: str, limit: int) -> list[dict[str, Any]]:
+    def _list_entities(
+        self, status: str, limit: int, sort: str | None = None, desc: bool = True
+    ) -> list[dict[str, Any]]:
+        order = _order_by("entity", sort, desc, "n")
         where = "" if status == "all" else "AND n.status=:status"
         with connect(self._path) as c:
             rows = [
@@ -119,7 +176,7 @@ class ViewsMixin:
                     "SELECT n.*, (SELECT COUNT(*) FROM mem_edges e WHERE e.status='active' "
                     "AND (e.src=n.id OR e.dst=n.id)) AS degree FROM mem_nodes n "
                     f"WHERE n.kind IN ({_ENTITY_IN}) {where} "
-                    "ORDER BY n.importance DESC, n.updated_at DESC LIMIT :limit",
+                    f"ORDER BY {order} LIMIT :limit",
                     {"status": status, "limit": limit},
                 )
             ]

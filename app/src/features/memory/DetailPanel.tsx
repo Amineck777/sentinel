@@ -25,13 +25,15 @@ import {
   type Fact,
   type ItemType,
 } from "./memoryApi";
+import { PopMenu } from "./PopMenu";
 import { PurgeDialog } from "./PurgeDialog";
 
 type Run = (label: string, action: () => Promise<Done | null>) => Promise<void>;
 
 /**
  * 選んだ記憶の詳細(右側)。中身・確かさ・出典・つながり・変更の記録を出し、
- * 直す・固定・確かめる・忘れる・完全に削除の操作を置く。
+ * 直す・固定・確かめるのボタンを置く。しまう・忘れる・完全に削除は、ふだんの操作と
+ * 押し間違えないよう「…」の中に入れる。項目も、よく見るもの以外は「くわしく」に畳む。
  * もの(人物・概念など。段階3)は、名前・種類・別名を直せる。
  */
 export function DetailPanel(props: {
@@ -113,22 +115,25 @@ export function DetailPanel(props: {
             <span className="mem-dim"> {Math.round(confidence * 100)}%</span>
           )}
         </dd>
-        <dt>状態</dt>
-        <dd>
-          {archived
-            ? `しまった(${localTime((item as Fact).archived_at)})`
-            : (STATUS_LABEL[item.status] ?? item.status)}
-          {archived && (
-            <span className="mem-dim mem-small">
-              {" "}
-              ふだんは思い出さず、話題がはっきり合ったときだけ思い出します
-            </span>
-          )}
-        </dd>
+        {/* 状態は、使っている記憶なら当たり前なので出さない */}
+        {(!active || archived) && (
+          <>
+            <dt>状態</dt>
+            <dd>
+              {archived
+                ? `しまった(${localTime((item as Fact).archived_at)})`
+                : (STATUS_LABEL[item.status] ?? item.status)}
+              {archived && (
+                <span className="mem-dim mem-small">
+                  {" "}
+                  ふだんは思い出さず、話題がはっきり合ったときだけ思い出します
+                </span>
+              )}
+            </dd>
+          </>
+        )}
         {fact && (
           <>
-            <dt>分類</dt>
-            <dd>{CATEGORY_LABEL[fact.category] ?? fact.category}</dd>
             <dt>いつから</dt>
             <dd>{fact.valid_from ? whenText(fact.valid_from) : "分からない"}</dd>
             {fact.valid_to && (
@@ -140,8 +145,13 @@ export function DetailPanel(props: {
                 </dd>
               </>
             )}
-            <dt>期限</dt>
-            <dd>{fact.expires_at ?? "なし"}</dd>
+            {/* 期限は、付いている記憶(予定など)でだけ大事なので、あるときだけ出す */}
+            {fact.expires_at && (
+              <>
+                <dt>期限</dt>
+                <dd>{fact.expires_at}</dd>
+              </>
+            )}
             <dt>固定</dt>
             <dd>{fact.pinned ? "いつも覚えておく" : "話題に合うときだけ"}</dd>
           </>
@@ -154,15 +164,32 @@ export function DetailPanel(props: {
             <dd>{entity.aliases.length > 0 ? entity.aliases.join("、") : "なし"}</dd>
           </>
         )}
-        <dt>重要度</dt>
-        <dd>{item.importance.toFixed(2)}</dd>
-        <dt>{fact ? "覚えた" : entity ? "初めて出た" : "会話"}</dt>
-        <dd>
-          {fact || entity
-            ? localTime((fact ?? entity)!.created_at)
-            : `${localTime((item as { started_at: string }).started_at)} 〜`}
-        </dd>
       </dl>
+      <details className="mem-fold">
+        <summary>くわしく</summary>
+        <dl className="mem-facts">
+          {fact && (
+            <>
+              <dt>分類</dt>
+              <dd>{CATEGORY_LABEL[fact.category] ?? fact.category}</dd>
+            </>
+          )}
+          <dt>重要度</dt>
+          <dd>{item.importance.toFixed(2)}</dd>
+          <dt>{fact ? "覚えた" : entity ? "初めて出た" : "会話"}</dt>
+          <dd>
+            {fact || entity
+              ? localTime((fact ?? entity)!.created_at)
+              : `${localTime((item as { started_at: string }).started_at)} 〜`}
+          </dd>
+          {(fact || entity) && (
+            <>
+              <dt>{fact ? "直した" : "最近出た"}</dt>
+              <dd>{localTime((fact ?? entity)!.updated_at)}</dd>
+            </>
+          )}
+        </dl>
+      </details>
 
       {!editing && (
         <div className="mem-actions">
@@ -190,33 +217,17 @@ export function DetailPanel(props: {
               合っている
             </button>
           )}
-          {active && itemType !== "entity" && (
+          {archived && (
             <button
-              title={
-                archived
-                  ? "ふだんどおり思い出すようにする"
-                  : "ふだんは思い出さず、話題がはっきり合ったときだけ思い出す"
-              }
+              title="ふだんどおり思い出すようにする"
               onClick={() =>
-                void run(archived ? "しまうのをやめました" : "しまいました", () =>
-                  call<Done>(core, `${path}/${archived ? "restore" : "archive"}`, post()),
-                )
+                void run("しまうのをやめました", () => call<Done>(core, `${path}/restore`, post()))
               }
             >
-              {archived ? "しまうのをやめる" : "しまう"}
+              しまうのをやめる
             </button>
           )}
-          {active ? (
-            <button
-              onClick={() =>
-                void run("忘れさせました(思い出さなくなります)", () =>
-                  call<Done>(core, `${path}/forget`, post()),
-                )
-              }
-            >
-              忘れる
-            </button>
-          ) : item.status === "forgotten" ? (
+          {item.status === "forgotten" && (
             <button
               onClick={() =>
                 void run("思い出すようにしました", () =>
@@ -226,10 +237,34 @@ export function DetailPanel(props: {
             >
               思い出す
             </button>
-          ) : null}
-          <button className="mem-danger" onClick={() => setPurging(true)}>
-            完全に削除
-          </button>
+          )}
+          <PopMenu label="…" title="ほかの操作" closeOnPick>
+            {active && !archived && itemType !== "entity" && (
+              <button
+                title="ふだんは思い出さず、話題がはっきり合ったときだけ思い出す"
+                onClick={() =>
+                  void run("しまいました", () => call<Done>(core, `${path}/archive`, post()))
+                }
+              >
+                しまう
+              </button>
+            )}
+            {active && (
+              <button
+                title="思い出さなくする(行も会話の原文も残り、あとで戻せる)"
+                onClick={() =>
+                  void run("忘れさせました(思い出さなくなります)", () =>
+                    call<Done>(core, `${path}/forget`, post()),
+                  )
+                }
+              >
+                忘れる
+              </button>
+            )}
+            <button className="mem-danger" onClick={() => setPurging(true)}>
+              完全に削除…
+            </button>
+          </PopMenu>
         </div>
       )}
 
@@ -320,25 +355,27 @@ export function DetailPanel(props: {
         </>
       )}
 
-      <h2>変更の記録</h2>
-      <ol className="mem-history">
-        {[...detail.history].reverse().map((h) => (
-          <li key={h.id}>
-            <span>
-              {ACTOR_LABEL[h.actor] ?? h.actor}が{ACTION_LABEL[h.action] ?? h.action}
-            </span>
-            <time className="mem-dim">{localTime(h.created_at)}</time>
-            {h.undone_by ? (
-              <span className="mem-dim">取り消し済み</span>
-            ) : (
-              <button className="mem-link" onClick={() => props.onUndo(h.batch_id)}>
-                元に戻す
-              </button>
-            )}
-          </li>
-        ))}
-        {detail.history.length === 0 && <li className="mem-dim">記録はありません</li>}
-      </ol>
+      <details className="mem-fold">
+        <summary>変更の記録({detail.history.length}件)</summary>
+        <ol className="mem-history">
+          {[...detail.history].reverse().map((h) => (
+            <li key={h.id}>
+              <span>
+                {ACTOR_LABEL[h.actor] ?? h.actor}が{ACTION_LABEL[h.action] ?? h.action}
+              </span>
+              <time className="mem-dim">{localTime(h.created_at)}</time>
+              {h.undone_by ? (
+                <span className="mem-dim">取り消し済み</span>
+              ) : (
+                <button className="mem-link" onClick={() => props.onUndo(h.batch_id)}>
+                  元に戻す
+                </button>
+              )}
+            </li>
+          ))}
+          {detail.history.length === 0 && <li className="mem-dim">記録はありません</li>}
+        </ol>
+      </details>
 
       {purging && (
         <PurgeDialog

@@ -20,7 +20,7 @@ import {
 } from "./memoryApi";
 
 /**
- * 提案(記憶のグラフ 段階5)。記憶の整理係が見つけた「同じことかも」「食い違っているかも」を、
+ * 確認待ちの「記憶の整理」(記憶のグラフ 段階5)。記憶の整理係が見つけた「同じことかも」「食い違っているかも」を、
  * マスターが決める。整理係は自分では記憶を書き換えない(間違ってまとめると正しい記憶が消えるため)。
  *
  * - 承認(上を残す / 下を残す): もう片方は「古い版」になる。変更の記録に残り、取り消せる
@@ -31,18 +31,18 @@ import {
  * (合っている / 違う = 外す / そのまま残す / 保留)。古い記憶の「しまい込み」は提案にせず
  * 自動で行い、変更の記録(だれ = 整理係)から取り消せる。
  */
-type Which = "open" | "decided";
+export type Which = "open" | "decided";
 type Action = "keep_a" | "keep_b" | "changed" | "confirm" | "remove" | "reject" | "hold";
 type Decided = { batch_id: string | null; item_id?: string; status: string };
 
 export function ProposalsView(props: {
   core: CoreInfo;
   version: number;
+  which: Which; // まだ決めていない / 決めたもの(確認待ちの画面で選ぶ)
   run: (label: string, action: () => Promise<Done | null>) => Promise<void>;
   onOpen: (id: string, kind: ItemType) => void;
 }) {
-  const { core, version, run, onOpen } = props;
-  const [which, setWhich] = useState<Which>("open");
+  const { core, version, which, run, onOpen } = props;
   const [items, setItems] = useState<Proposal[]>([]);
   const [runs, setRuns] = useState<OrganizeRun[]>([]);
   const [organizing, setOrganizing] = useState(false);
@@ -102,35 +102,28 @@ export function ProposalsView(props: {
   const last = runs[0];
   const summary = last ? runSummary(last) : "";
   return (
-    <section className="mem-page" aria-label="提案">
-      <div className="mem-filters">
-        <div className="mem-seg" role="group" aria-label="表示">
-          <button className={which === "open" ? "on" : ""} onClick={() => setWhich("open")}>
-            未決
-          </button>
-          <button className={which === "decided" ? "on" : ""} onClick={() => setWhich("decided")}>
-            決めたもの
-          </button>
-        </div>
+    <section aria-label="記憶の整理">
+      <div className="mem-group">
+        <h2>記憶の整理({items.length})</h2>
         <span className="spacer" />
         <span className="mem-dim mem-small">
           {last
-            ? `前回の整理: ${localTime(last.started_at)}(${RUN_STATUS_LABEL[last.status]}・${summary})`
+            ? `前回 ${localTime(last.started_at)}(${RUN_STATUS_LABEL[last.status]}・${summary})`
             : "まだ整理していません"}
         </span>
-        <button className="mem-chip" onClick={() => void organize()} disabled={organizing}>
+        <button
+          className="mem-chip"
+          title="重複・食い違い・弱い推測を探します。ここで決めたものだけが変わります。長く使っていない記憶と期限切れの予定は自動で「しまい」、変更の記録から取り消せます"
+          onClick={() => void organize()}
+          disabled={organizing}
+        >
           {organizing ? "整理中…" : "今すぐ整理する"}
         </button>
       </div>
-      <p className="mem-dim mem-small">
-        しばらく話しかけられていないとき(既定60分)に、1日1回くらい整理係が記憶を見直します。
-        重複・食い違い・弱い推測は、ここで決めたものだけが変わります。長く使っていない記憶と
-        期限切れの予定は自動で「しまい」(一覧の「しまった」で見られます)、どれも変更の記録から取り消せます。
-      </p>
       {error && <p className="mem-error">{error}</p>}
       {items.length === 0 && !error && (
-        <p className="mem-empty">
-          {which === "open" ? "未決の提案はありません" : "まだありません"}
+        <p className="mem-dim mem-small">
+          {which === "open" ? "決めることはありません" : "まだありません"}
         </p>
       )}
       <ul className="mem-proposals">

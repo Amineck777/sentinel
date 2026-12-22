@@ -2,7 +2,8 @@
 
 記憶のグラフ化 設計書 v0.1 の段階1。書き込みはすべて memory/graph/(グラフの係)を通す。
 - GET    /v1/memory/items?type=fact|episode|entity&status=active|archived|forgotten|superseded|all
-  (entity = 人物・組織・場所・概念・目標。段階3)
+  (entity = 人物・組織・場所・概念・目標。段階3)。並べ替えは &sort=…&order=desc|asc
+  (使える項目は memory/graph/views.py の SORTS)
 - GET    /v1/memory/items/{type}/{id}            詳細(中身・つながり・変更の記録・移り変わり)
 - PATCH  /v1/memory/items/{type}/{id}            直す(文・分類・重要度・期限・固定・いつから。
                                                  ものは名前・種類・別名)。changed=true で
@@ -33,7 +34,7 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
@@ -155,11 +156,23 @@ def _reindex(request: Request) -> None:
 
 @router.get("/memory/items")
 async def list_items(
-    request: Request, type: str = "fact", status: str = "active", limit: int = 500
+    request: Request,
+    type: str = "fact",
+    status: str = "active",
+    limit: int = 500,
+    sort: str | None = None,
+    order: Literal["desc", "asc"] = "desc",
 ) -> dict[str, Any]:
     if status not in ("active", "archived", "forgotten", "superseded", "all"):
         raise HTTPException(400, "status は active / archived / forgotten / superseded / all です")
-    items = _call(_graph(request).list_items, type, status, max(1, min(limit, 2000)))
+    items = _call(
+        _graph(request).list_items,
+        type,
+        status,
+        max(1, min(limit, 2000)),
+        sort=sort,
+        desc=order == "desc",
+    )
     return {"items": items, "categories": list(FACT_CATEGORIES)}
 
 

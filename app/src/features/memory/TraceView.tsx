@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { errText, type CoreInfo } from "../../api/client";
-import { GraphView, type Highlight } from "./GraphView";
+import type { Highlight } from "./GraphView";
 import { KIND_NAME } from "./graphModel";
 import {
   EDGE_SHORT,
@@ -19,9 +19,9 @@ import {
  * 参照履歴(記憶のグラフ 段階4)。エヴァの返答ごとに、何を・なぜ思い出したかを見る。
  *
  * - 左: 最近の返答(マスターの発言と返答の書き出し、思い出した記憶の数)
- * - 中: グラフ。選んだ返答で使った記憶と、関係をたどった線だけを光らせる
  * - 右: 使った記憶を枠ごとに(話題から / 関係をたどって / 固定枠)。たどったものは
- *   「どの記憶から、どの関係で」来たかを出す
+ *   「どの記憶から、どの関係で」来たかを出す。「グラフで見る」で、記憶タブのグラフに
+ *   使った記憶と道すじだけを光らせる(ここにグラフを埋め込むと3列になって狭いため)
  *
  * 思い出しの調整(MAINTENANCE.md の recall_*)の前後で、関係ない記憶が混ざっていないかを見る道具
  */
@@ -29,12 +29,12 @@ export function TraceView(props: {
   core: CoreInfo;
   version: number;
   onOpen: (id: string, kind: ItemType) => void;
+  onShowGraph: (highlight: Highlight) => void;
 }) {
-  const { core, version, onOpen } = props;
+  const { core, version, onOpen, onShowGraph } = props;
   const [turns, setTurns] = useState<RecallTurn[]>([]);
   const [turnId, setTurnId] = useState<string | null>(null);
   const [trace, setTrace] = useState<Trace | null>(null);
-  const [picked, setPicked] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
 
@@ -67,12 +67,6 @@ export function TraceView(props: {
     };
   }, [core, turnId, version, reload]);
 
-  const highlight = useMemo<Highlight | null>(
-    () =>
-      trace ? { nodes: new Set(trace.nodes), edges: new Set(trace.edges.map((e) => e.id)) } : null,
-    [trace],
-  );
-
   return (
     <div className="mem-body">
       <aside className="mem-turns" aria-label="最近の返答">
@@ -90,10 +84,7 @@ export function TraceView(props: {
             <li key={t.id}>
               <button
                 className={`mem-item${t.id === turnId ? " mem-item--on" : ""}`}
-                onClick={() => {
-                  setTurnId(t.id);
-                  setPicked(null);
-                }}
+                onClick={() => setTurnId(t.id)}
               >
                 <span className="mem-item__text">{queryText(t)}</span>
                 {t.reply && <span className="mem-turns__reply">{t.reply}</span>}
@@ -111,17 +102,9 @@ export function TraceView(props: {
         </ul>
       </aside>
 
-      <GraphView
-        core={core}
-        version={version}
-        selected={picked}
-        onSelect={(id) => setPicked(id)}
-        highlight={highlight}
-      />
-
       <aside className="mem-detail mem-trace" aria-label="使った記憶">
         {trace ? (
-          <TracePanel trace={trace} picked={picked} onPick={setPicked} onOpen={onOpen} />
+          <TracePanel trace={trace} onOpen={onOpen} onShowGraph={onShowGraph} />
         ) : (
           <p className="mem-empty">返答を選んでください</p>
         )}
@@ -134,17 +117,30 @@ const SLOT_ORDER: TraceSlot[] = ["search", "related", "fixed", "unknown"];
 
 function TracePanel(props: {
   trace: Trace;
-  picked: string | null;
-  onPick: (id: string) => void;
   onOpen: (id: string, kind: ItemType) => void;
+  onShowGraph: (highlight: Highlight) => void;
 }) {
-  const { trace, picked, onPick, onOpen } = props;
+  const { trace, onOpen, onShowGraph } = props;
   const { turn } = trace;
   const edgeOrigin = new Map(trace.edges.map((e) => [e.id, e.origin]));
   return (
     <>
       <div className="mem-detail__head">
         <h1>{localTime(turn.started_at)} の返答</h1>
+        {trace.nodes.length > 0 && (
+          <button
+            className="mem-chip"
+            onClick={() =>
+              onShowGraph({
+                label: `${localTime(turn.started_at)} の返答で思い出した記憶を光らせています`,
+                nodes: new Set(trace.nodes),
+                edges: new Set(trace.edges.map((e) => e.id)),
+              })
+            }
+          >
+            グラフで見る
+          </button>
+        )}
       </div>
       <p className="mem-small mem-dim">
         {[turn.character_id ?? "汎用", turn.model, turn.total_ms != null && `${turn.total_ms} ms`]
@@ -179,8 +175,6 @@ function TracePanel(props: {
                   key={it.position}
                   item={it}
                   inferred={it.edge_ids.some((e) => edgeOrigin.get(e) === "inferred")}
-                  on={it.item_id === picked}
-                  onPick={onPick}
                   onOpen={onOpen}
                 />
               ))}
@@ -195,15 +189,18 @@ function TracePanel(props: {
 function TraceRow(props: {
   item: TraceItem;
   inferred: boolean;
-  on: boolean;
-  onPick: (id: string) => void;
   onOpen: (id: string, kind: ItemType) => void;
 }) {
-  const { item, inferred, on, onPick, onOpen } = props;
+  const { item, inferred, onOpen } = props;
   const deleted = item.status === "deleted";
   return (
-    <li className={`mem-trace__item${on ? " mem-item--on" : ""}`}>
-      <button className="mem-trace__pick" onClick={() => onPick(item.item_id)} disabled={deleted}>
+    <li className="mem-trace__item">
+      <button
+        className="mem-trace__pick"
+        title="この記憶の詳細を開く"
+        onClick={() => onOpen(item.item_id, item.item_type)}
+        disabled={deleted}
+      >
         <span className={deleted ? "mem-dim" : ""}>
           {deleted ? "(完全に削除した記憶)" : item.label}
         </span>
@@ -226,11 +223,6 @@ function TraceRow(props: {
           </span>
         )}
       </button>
-      {!deleted && (
-        <button className="mem-link mem-small" onClick={() => onOpen(item.item_id, item.item_type)}>
-          詳しく
-        </button>
-      )}
     </li>
   );
 }

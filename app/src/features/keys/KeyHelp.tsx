@@ -1,7 +1,7 @@
 /**
  * Ctrl+/(または F1)で出すキー一覧(ADR 0126 PR4)。チャット窓の上に重ねて出す。
  * - どこでも効くキー: シェルに実際に登録できたキー(代わりのキーならそれ)を出す
- * - チャット窓・アバター窓のキー: keymap.ts の表をそのまま出す(表と動きが同じものを読む)
+ * - チャット窓・アバター窓・記憶の窓のキー: keymap.ts の表をそのまま出す(表と動きが同じものを読む)
  * Esc か Ctrl+/ もう一度で閉じる(閉じるのはチャット窓のキーの処理が受け持つ)。
  */
 import { useEffect, useState } from "react";
@@ -62,6 +62,7 @@ export function KeyHelp(props: { onClose: () => void; onChangeKeys: () => void }
 
           <KeyTable title="この窓(チャット)" scope="chat" />
           <KeyTable title="アバターの窓(アバターをクリックしてから)" scope="avatar" />
+          <KeyTable title="記憶の窓" scope="memory" />
         </div>
 
         <footer className="keyhelp__foot">
@@ -75,7 +76,7 @@ export function KeyHelp(props: { onClose: () => void; onChangeKeys: () => void }
   );
 }
 
-function KeyTable(props: { title: string; scope: "chat" | "avatar" }) {
+function KeyTable(props: { title: string; scope: "chat" | "avatar" | "memory" }) {
   return (
     <section>
       <h2>{props.title}</h2>

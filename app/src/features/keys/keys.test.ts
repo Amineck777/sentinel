@@ -41,6 +41,12 @@ describe("窓の中のキーの表", () => {
     expect(findWindowKey("avatar", key("KeyM", { ctrlKey: true }))).toBeNull();
   });
 
+  it("記憶の窓は Ctrl+数字でタブを切り替える(字を打っている途中でも)", () => {
+    expect(findWindowKey("memory", key("Digit1", { ctrlKey: true }))).toBe("memory-tab-1");
+    expect(findWindowKey("memory", key("Digit4", { ctrlKey: true }), true)).toBe("memory-tab-4");
+    expect(findWindowKey("memory", key("Digit1"))).toBeNull();
+  });
+
   it("字を打っている途中は修飾キー無しのキーを横取りしない(Esc と F1 は使う)", () => {
     expect(findWindowKey("avatar", key("Digit1"), true)).toBeNull();
     expect(findWindowKey("chat", key("Escape"), true)).toBe("escape");
@@ -54,7 +60,7 @@ describe("窓の中のキーの表", () => {
   });
 
   it("同じキーが同じ窓で2つの動きに使われていない", () => {
-    for (const scope of ["chat", "avatar"] as const) {
+    for (const scope of ["chat", "avatar", "memory"] as const) {
       const seen = new Set<string>();
       for (const k of keysFor(scope)) {
         for (const m of k.match ?? []) {

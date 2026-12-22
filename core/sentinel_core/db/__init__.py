@@ -9,7 +9,7 @@
 """
 
 from sentinel_core.db.migrations import MIGRATIONS, SCHEMA_VERSION
-from sentinel_core.db.store import SchemaTooNewError, Store, now_iso
+from sentinel_core.db.store import SchemaTooNewError, Store, copy_db, now_iso
 from sentinel_core.db.values import json_str_list, new_id
 
 __all__ = [
@@ -17,6 +17,7 @@ __all__ = [
     "SCHEMA_VERSION",
     "SchemaTooNewError",
     "Store",
+    "copy_db",
     "json_str_list",
     "new_id",
     "now_iso",

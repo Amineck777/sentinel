@@ -16,14 +16,16 @@ import pytest
 
 from sentinel_core.character.persona import FEWSHOT_LIMIT, compose_system_fragment
 from sentinel_core.memory.embedder import (
-    DOCUMENT_PREFIX,
-    QUERY_PREFIX,
     EmbedError,
     OllamaEmbedder,
     ollama_base,
+    prefixes,
 )
 
 # --- 埋め込み ---
+
+# embeddinggemma の前置き(探す側, 探される側)
+QUERY, DOCUMENT = "task: search result | query: ", "title: none | text: "
 
 
 def _embedder(handler, **kwargs) -> OllamaEmbedder:
@@ -62,7 +64,7 @@ def test_embed_sends_prefix_cpu_only_and_keep_alive():
     assert all(isinstance(x, float) for v in vecs for x in v)  # 整数で来ても float にそろえる
     body = seen[0]
     assert body["model"] == "embeddinggemma"
-    assert body["input"] == [DOCUMENT_PREFIX + "夕食は軽め", DOCUMENT_PREFIX + "猫"]
+    assert body["input"] == [DOCUMENT + "夕食は軽め", DOCUMENT + "猫"]
     assert body["keep_alive"] == "30m"
     assert body["options"] == {"num_gpu": 0}  # CPU だけで動かす(eva を GPU から追い出さない)
 
@@ -75,7 +77,7 @@ def test_query_uses_query_prefix_and_gpu_can_be_allowed():
         return httpx.Response(200, json={"embeddings": [[0.1]]})
 
     _run(_embedder(handler, cpu_only=False), ["晩ごはん"], query=True)
-    assert seen[0]["input"] == [QUERY_PREFIX + "晩ごはん"]
+    assert seen[0]["input"] == [QUERY + "晩ごはん"]
     assert "options" not in seen[0]
 
 
@@ -92,6 +94,14 @@ def test_missing_model_is_explained():
 
     with pytest.raises(EmbedError, match="ollama pull embeddinggemma"):
         _run(_embedder(handler), ["a"])
+
+
+def test_prefix_depends_on_model():
+    """前置きはモデルごと。知らないモデルに embeddinggemma の前置きを付けない。"""
+    assert prefixes("embeddinggemma:latest") == (QUERY, DOCUMENT)
+    query, document = prefixes("qwen3-embedding:0.6b")
+    assert query.startswith("Instruct: ") and query.endswith("\nQuery:") and document == ""
+    assert prefixes("bge-m3") == ("", "")
 
 
 def test_connection_error_and_bad_shape_become_embed_error():

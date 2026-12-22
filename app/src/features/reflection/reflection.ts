@@ -1,7 +1,7 @@
 /**
  * 夜の振り返り(ADR 0129)の画面まわりの型と小さな計算。
  * コアの /v1/reflection(core/sentinel_core/api/http/reflection.py)の形に合わせる。
- * 記憶の窓「振り返り」タブと、歯車「夜の振り返り」の両方から使う。
+ * 記憶の窓(「〇〇の様子」と「確認待ち」)と、歯車「夜の振り返り」の両方から使う。
  */
 
 export type StepName = "read" | "memory" | "measure" | "fix" | "lora" | "diary";
@@ -101,6 +101,11 @@ export type ReflectionProposal = {
   run_ids: string[];
   created_at: string;
 };
+
+/** まだ決めていない手直しの提案か(未決と保留) */
+export function isOpenProposal(p: { status: string }): boolean {
+  return p.status === "pending" || p.status === "held";
+}
 
 export type Turn = { role: "user" | "assistant"; content: string };
 
