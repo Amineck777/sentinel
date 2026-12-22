@@ -256,19 +256,7 @@ def _wire_memory(app: FastAPI, settings: Settings, embedder: Embedder | None) ->
         if mem_cfg.get("embed_model")
         else None
     )
-    app.state.recall = Recaller(
-        app.state.longterm,
-        app.state.embedder,
-        fixed_tokens=int(mem_cfg["fixed_tokens"]),
-        recall_tokens=int(mem_cfg["recall_tokens"]),
-        max_distance=float(mem_cfg["recall_max_distance"]),
-        timeout_sec=float(mem_cfg["embed_timeout_sec"]),
-        follow_relations=bool(mem_cfg["recall_follow_relations"]),
-        related_max=int(mem_cfg["recall_related_max"]),
-        related_min_score=float(mem_cfg["recall_related_min_score"]),
-        inferred_weight=float(mem_cfg["recall_inferred_weight"]),
-        archived_weight=float(mem_cfg["recall_archived_weight"]),
-    )
+    app.state.recall = Recaller.from_config(app.state.longterm, app.state.embedder, mem_cfg)
     app.state.memory = MemoryScheduler(
         app.state.longterm,
         app.state.llm,

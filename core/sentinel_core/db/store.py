@@ -36,6 +36,19 @@ def now_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
+def copy_db(src: Path, dest: Path) -> None:
+    """DB をまるごと写す。元は読むだけで開くので、アプリを起動したままでも安全に使える。
+
+    ファイルのコピーではなく SQLite の複製の仕組みを使う(書きかけの分(WAL)も含めて、
+    ある瞬間のそろった中身になる)。計測の道具が、本物の記憶に触らずに試すために使う。
+    """
+    with (
+        closing(sqlite3.connect(f"{src.resolve().as_uri()}?mode=ro", uri=True)) as a,
+        closing(sqlite3.connect(dest)) as b,
+    ):
+        a.backup(b)
+
+
 class Store:
     def __init__(self, db_path: Path) -> None:
         self._path = db_path
