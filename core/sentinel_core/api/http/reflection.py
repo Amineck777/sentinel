@@ -1,4 +1,6 @@
-"""夜の振り返りの窓口(ADR 0129)。記憶の窓「振り返り」タブと、歯車の「夜の振り返り」から使う。
+"""夜の振り返りの窓口(ADR 0129)。
+
+記憶の窓(「〇〇の様子」と「確認待ち」)と、歯車の「夜の振り返り」から使う。
 
 - GET    /v1/reflection                      今の様子・設定・最近の回
 - PATCH  /v1/reflection/settings             歯車の設定(enabled / notes / lora / export_dir)

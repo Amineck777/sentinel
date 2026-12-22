@@ -10,7 +10,7 @@
  */
 
 /** キーが効く窓 */
-export type KeyScope = "chat" | "avatar" | "all";
+export type KeyScope = "chat" | "avatar" | "memory" | "all";
 
 /** キーで呼べる動き(窓の中だけ) */
 export type WindowKeyAction =
@@ -25,6 +25,10 @@ export type WindowKeyAction =
   | "camera-bust"
   | "camera-face"
   | "camera-reset"
+  | "memory-tab-1" // 記憶の窓のタブ(左から順)
+  | "memory-tab-2"
+  | "memory-tab-3"
+  | "memory-tab-4"
   | "approval"; // 承認カードのボタン(Tab で選んで Enter。一覧に出すだけ)
 
 /** キーの決まり。code はキーボードの場所(配列や Shift で字が変わっても同じ) */
@@ -121,6 +125,35 @@ export const WINDOW_KEYS: readonly WindowKey[] = [
     keys: "0",
     label: "カメラを正面に戻す",
     match: [{ code: "Digit0" }, { code: "Numpad0" }],
+  },
+  // --- 記憶の窓(タブの並びは memory/memoryWindow.ts の MEMORY_TABS) ---
+  {
+    action: "memory-tab-1",
+    scope: "memory",
+    keys: "Ctrl+1",
+    label: "記憶(一覧・グラフ)",
+    match: [{ code: "Digit1", ctrl: true }],
+  },
+  {
+    action: "memory-tab-2",
+    scope: "memory",
+    keys: "Ctrl+2",
+    label: "確認待ち",
+    match: [{ code: "Digit2", ctrl: true }],
+  },
+  {
+    action: "memory-tab-3",
+    scope: "memory",
+    keys: "Ctrl+3",
+    label: "様子(気持ち・夜の振り返り・申し送り)",
+    match: [{ code: "Digit3", ctrl: true }],
+  },
+  {
+    action: "memory-tab-4",
+    scope: "memory",
+    keys: "Ctrl+4",
+    label: "記録(参照履歴・変更の記録・不具合の記録)",
+    match: [{ code: "Digit4", ctrl: true }],
   },
 ];
 

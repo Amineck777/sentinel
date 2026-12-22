@@ -1,7 +1,7 @@
 import FA2Layout from "graphology-layout-forceatlas2/worker";
 import forceAtlas2 from "graphology-layout-forceatlas2";
 import type Graph from "graphology";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Sigma from "sigma";
 import type { NodeHoverDrawingFunction } from "sigma/rendering";
 import { errText, type CoreInfo } from "../../api/client";
@@ -22,6 +22,7 @@ import {
   type NodeAttrs,
 } from "./graphModel";
 import { call, itemTypeOf, type GraphData, type ItemType, type Origin } from "./memoryApi";
+import { PopMenu } from "./PopMenu";
 import { buildBins, nodesInPeriod } from "./timeline";
 import { TimelineBand } from "./TimelineBand";
 import { readGraphColors, type GraphColors } from "../../theme/palette";
@@ -34,8 +35,8 @@ import { readGraphColors, type GraphColors } from "../../theme/palette";
  *   計算は Web Worker(別スレッド)で行い、画面を固めない。数秒で止める
  * - 全体(Global)と、選んだ記憶のまわり(Local、深さ1〜3)を切り替えられる
  * - 点の上にマウスを置くとまわりだけ濃くなり、選ぶと右に詳細が出る(一覧と同じ詳細)
- * - 段階4: highlight を渡すと、その点と線だけを光らせる(参照履歴で、返答に使った記憶と
- *   たどった道すじを見せる)
+ * - 段階4: highlight を渡すと、その点と線だけを光らせる(参照履歴の「グラフで見る」で、
+ *   返答に使った記憶とたどった道すじを見せる)
  * - 段階5: 色を「話題のまとまり」に切り替えられる。話題の名前を押すと、その話題の記憶を光らせる
  * - 段階6: 「期間で絞る」で帯を出し、選んだ期間に本当だった記憶だけを描く。状況が変わる前の
  *   古い版も、その期間に入っていればふつうの色で出す(「そのころの記憶」として見るため)
@@ -48,18 +49,19 @@ const NODE_LIMIT = 2000;
 /** 力学の配置を動かす時間(ミリ秒)。点が多いほど長く */
 const layoutMs = (n: number) => Math.min(6000, 1500 + n * 4);
 
-/** 光らせる点と線(参照履歴で、返答に使った記憶と通った線) */
-export type Highlight = { nodes: Set<string>; edges: Set<string> };
+/** 光らせる点と線(参照履歴で、返答に使った記憶と通った線)。label はグラフの上に出す説明 */
+export type Highlight = { label: string; nodes: Set<string>; edges: Set<string> };
 
 export function GraphView(props: {
   core: CoreInfo;
   version: number;
   selected: string | null;
   onSelect: (id: string | null, kind: ItemType | null) => void;
-  highlight?: Highlight | null;
+  viewSwitch: ReactNode; // 一覧とグラフの切り替え(記憶タブが渡す)
+  highlight: Highlight | null;
+  onClearHighlight: () => void;
 }) {
-  const { core, version, selected, onSelect } = props;
-  const highlight = props.highlight ?? null;
+  const { core, version, selected, onSelect, highlight } = props;
   const [status, setStatus] = useState<"active" | "all">("active");
   const [data, setData] = useState<GraphData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -221,7 +223,7 @@ export function GraphView(props: {
     try {
       renderer = new Sigma<NodeAttrs, EdgeAttrs>(g, container, {
         renderEdgeLabels: false,
-        // 狭い窓の参照履歴ではグラフを隠す(幅 0)。そのときも作っておき、広げたら描く
+        // 狭い窓では詳細がグラフの上に重なり、幅が 0 になることがある。そのときも作っておく
         allowInvalidContainer: true,
         labelColor: { color: colors.label },
         labelFont: colors.font,
@@ -395,6 +397,13 @@ export function GraphView(props: {
     return data.nodes.filter((n) => kinds.has(n.kind) && (!period || period.has(n.id))).length;
   }, [data, kinds, period]);
 
+  // 「表示」の中を既定から変えているか(隠れている記憶があるかもしれない、の印)
+  const filtered =
+    timeline ||
+    status !== "active" ||
+    kinds.size < Object.keys(KIND_NAME).length ||
+    relations.size < Object.keys(RELATION_NAME).length;
+
   const toggle = (set: Set<string>, key: string, apply: (s: Set<string>) => void) => {
     const next = new Set(set);
     if (next.has(key)) next.delete(key);
@@ -405,6 +414,7 @@ export function GraphView(props: {
   return (
     <section className="mem-graph" aria-label="記憶のグラフ">
       <div className="mem-filters">
+        {props.viewSwitch}
         <div className="mem-seg" role="group" aria-label="表示の範囲">
           <button className={mode === "global" ? "on" : ""} onClick={() => setMode("global")}>
             全体
@@ -428,88 +438,129 @@ export function GraphView(props: {
             <option value={3}>深さ3</option>
           </select>
         )}
-        <select
-          value={colorBy}
-          onChange={(e) => {
-            setColorBy(e.target.value as "kind" | "topic");
-            setTopicFocus(null);
-          }}
-          aria-label="点の色"
-        >
-          <option value="kind">色: 種類</option>
-          <option value="topic">色: 話題のまとまり</option>
-        </select>
-        <button
-          className={`mem-chip${timeline ? " on" : ""}`}
-          aria-pressed={timeline}
-          title="期間を選ぶと、そのころに本当だった記憶だけを表示します"
-          onClick={() => {
-            setTimeline(!timeline);
-            setRange(null);
-          }}
-        >
-          期間で絞る
-        </button>
-        <select
-          value={status}
-          onChange={(e) => setStatus(e.target.value as "active" | "all")}
-          aria-label="状態"
-          disabled={timeline}
-          title={timeline ? "期間で絞るときは、古い版も含めて期間で選びます" : undefined}
-        >
-          <option value="active">使っている記憶</option>
-          <option value="all">忘れた・古い版も</option>
-        </select>
         <input
           type="search"
           placeholder="文字で探して光らせる"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <button
-          className="mem-chip"
-          onClick={() => (layoutRunning ? stopLayout() : runLayout(3000))}
+        {/* ふだん触らない絞り込みはここにしまう。既定から変えているときは印を付けて、
+            「記憶が消えた」と勘違いしないようにする */}
+        <PopMenu
+          label={filtered ? "表示 ●" : "表示 ▾"}
+          title={filtered ? "表示(絞り込んでいます)" : "表示"}
+          className={`mem-chip${filtered ? " on" : ""}`}
         >
-          {layoutRunning ? "配置を止める" : "配置を整える"}
-        </button>
+          <h3>点の色</h3>
+          <div className="mem-seg" role="group" aria-label="点の色">
+            {(["kind", "topic"] as const).map((c) => (
+              <button
+                key={c}
+                className={colorBy === c ? "on" : ""}
+                onClick={() => {
+                  setColorBy(c);
+                  setTopicFocus(null);
+                }}
+              >
+                {c === "kind" ? "種類" : "話題のまとまり"}
+              </button>
+            ))}
+          </div>
+          <h3>期間と状態</h3>
+          <div className="mem-pop__row">
+            <button
+              className={`mem-chip${timeline ? " on" : ""}`}
+              aria-pressed={timeline}
+              title="期間を選ぶと、そのころに本当だった記憶だけを表示します"
+              onClick={() => {
+                setTimeline(!timeline);
+                setRange(null);
+              }}
+            >
+              期間で絞る
+            </button>
+            <select
+              value={status}
+              onChange={(e) => setStatus(e.target.value as "active" | "all")}
+              aria-label="状態"
+              disabled={timeline}
+              title={timeline ? "期間で絞るときは、古い版も含めて期間で選びます" : undefined}
+            >
+              <option value="active">使っている記憶</option>
+              <option value="all">忘れた・古い版も</option>
+            </select>
+          </div>
+          <h3>出す点</h3>
+          <div className="mem-pop__row">
+            {Object.entries(KIND_NAME).map(([k, name]) => (
+              <label key={k} className="mem-legend">
+                <input
+                  type="checkbox"
+                  checked={kinds.has(k)}
+                  onChange={() => toggle(kinds, k, setKinds)}
+                />
+                {name}
+              </label>
+            ))}
+          </div>
+          <h3>出す線</h3>
+          <div className="mem-pop__row">
+            {Object.entries(RELATION_NAME).map(([r, name]) => (
+              <label key={r} className="mem-legend">
+                <input
+                  type="checkbox"
+                  checked={relations.has(r)}
+                  onChange={() => toggle(relations, r, setRelations)}
+                />
+                <i className="mem-line" style={{ background: RELATION_COLOR[r] }} />
+                {name}
+              </label>
+            ))}
+          </div>
+          <h3>配置</h3>
+          <button
+            className="mem-chip"
+            onClick={() => (layoutRunning ? stopLayout() : runLayout(3000))}
+          >
+            {layoutRunning ? "配置を止める" : "配置を整える"}
+          </button>
+        </PopMenu>
       </div>
-      <div className="mem-filters mem-filters--legend">
-        {Object.entries(KIND_NAME).map(([k, name]) => (
-          <label key={k} className="mem-legend">
-            <input
-              type="checkbox"
-              checked={kinds.has(k)}
-              onChange={() => toggle(kinds, k, setKinds)}
-            />
-            <i className="mem-dot" style={{ background: KIND_COLOR[k] }} />
-            {name}
-          </label>
-        ))}
-        <span className="mem-legend mem-dim">
-          <i className="mem-dot" style={{ background: MILESTONE_COLOR }} />
-          関係の節目
-        </span>
-        <span className="mem-legend mem-dim">
-          <i className="mem-dot" style={{ background: INFERRED_COLOR }} />
-          推測
-        </span>
-        <span className="mem-legend mem-dim">
-          <i className="mem-dot" style={{ background: INACTIVE_COLOR }} />
-          忘れた・古い版
-        </span>
-        <span className="mem-sep" />
-        {Object.entries(RELATION_NAME).map(([r, name]) => (
-          <label key={r} className="mem-legend">
-            <input
-              type="checkbox"
-              checked={relations.has(r)}
-              onChange={() => toggle(relations, r, setRelations)}
-            />
-            <i className="mem-line" style={{ background: RELATION_COLOR[r] }} />
-            {name}
-          </label>
-        ))}
-      </div>
+      {/* 色の見本(押せない)。出している種類だけを1行で。話題で色分けのときは下の話題の行が見本になる */}
+      {colorBy === "kind" && (
+        <div className="mem-filters mem-filters--legend mem-key">
+          {Object.entries(KIND_NAME)
+            .filter(([k]) => kinds.has(k))
+            .map(([k, name]) => (
+              <span key={k} className="mem-legend">
+                <i className="mem-dot" style={{ background: KIND_COLOR[k] }} />
+                {name}
+              </span>
+            ))}
+          <span className="mem-legend">
+            <i className="mem-dot" style={{ background: MILESTONE_COLOR }} />
+            関係の節目
+          </span>
+          <span className="mem-legend">
+            <i className="mem-dot" style={{ background: INFERRED_COLOR }} />
+            推測
+          </span>
+          {(status === "all" || timeline) && (
+            <span className="mem-legend">
+              <i className="mem-dot" style={{ background: INACTIVE_COLOR }} />
+              忘れた・古い版
+            </span>
+          )}
+        </div>
+      )}
+      {highlight && (
+        <div className="mem-trailbar">
+          <span>{highlight.label}</span>
+          <button className="mem-chip" onClick={props.onClearHighlight}>
+            光らせるのをやめる
+          </button>
+        </div>
+      )}
       {timeline && (
         <TimelineBand bins={bins} range={span ?? [0, 0]} shown={shown} onChange={setRange} />
       )}
@@ -517,7 +568,7 @@ export function GraphView(props: {
         <div className="mem-filters mem-filters--legend" aria-label="話題のまとまり">
           {(data?.topics ?? []).length === 0 ? (
             <span className="mem-legend mem-dim">
-              まだ話題のまとまりがありません。「提案」タブの「今すぐ整理する」で作れます
+              まだ話題のまとまりがありません。「確認待ち」の「今すぐ整理する」で作れます
             </span>
           ) : (
             (data?.topics ?? []).map((t) => (
@@ -550,7 +601,7 @@ export function GraphView(props: {
         {error && <p className="mem-canvas__note mem-error">{error}</p>}
         {!webgl && (
           <p className="mem-canvas__note mem-error">
-            この PC では WebGL が使えないため、グラフを描けません。「一覧」タブを使ってください
+            この PC では WebGL が使えないため、グラフを描けません。「一覧」に切り替えてください
           </p>
         )}
         {!error && data && data.nodes.length === 0 && (

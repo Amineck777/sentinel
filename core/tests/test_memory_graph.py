@@ -25,6 +25,7 @@ from sentinel_core.character.registry import CharacterRegistry
 from sentinel_core.db import Store
 from sentinel_core.db import migrations as migrations_mod
 from sentinel_core.memory.graph import ConflictError, GraphError, MemoryGraph
+from sentinel_core.memory.graph.views import SORTS
 from sentinel_core.memory.longterm import (
     Correction,
     Extraction,
@@ -495,6 +496,67 @@ def test_api_list_edit_undo_and_validation(tmp_path: Path):
         assert c.get("/v1/memory/items?type=fact&status=forgotten", headers=H).json()["items"]
         detail = c.get(f"/v1/memory/items/fact/{fid}", headers=H).json()
         assert [h["action"] for h in detail["history"]][-1] == "forget"
+
+
+def test_list_items_sorts_before_limit(tmp_path: Path):
+    """並べてから件数で切る。いつからが分からない事実は、どちら向きでも最後。"""
+    store, lt, g = _setup(tmp_path)
+    _remember(
+        store,
+        lt,
+        [
+            _fact("A", importance=0.2, category="health"),
+            _fact("B", importance=0.9, category="other"),
+            _fact("C", importance=0.5, category="profile"),
+        ],
+    )
+    # 日付を決め打ちにする(テストの中では、どれも同じ秒に保存されるため)
+    with closing(sqlite3.connect(store.path)) as c, c:
+        for content, created, updated, valid_from in [
+            ("A", "2026-01-01", "2026-03-03", "2020-01-01"),
+            ("B", "2026-01-02", "2026-03-01", None),
+            ("C", "2026-01-03", "2026-03-02", "2024-01-01"),
+        ]:
+            c.execute(
+                "UPDATE facts SET created_at=?, updated_at=?, valid_from=? WHERE content=?",
+                (created, updated, valid_from, content),
+            )
+
+    def order(sort: str | None, desc: bool = True, limit: int = 500) -> str:
+        rows = g.list_items("fact", limit=limit, sort=sort, desc=desc)
+        return "".join(r["content"] for r in rows)
+
+    assert order(None) == order("created") == "CBA"
+    assert order("created", desc=False) == "ABC"
+    assert order("updated") == "ACB"
+    assert order("importance") == "BCA"
+    assert order("importance", desc=False) == "ACB"
+    # 分類は英語の名前の順ではなく、画面の選択肢の順(profile … health … other)
+    assert order("category", desc=False) == "CAB"
+    assert order("valid_from") == "CAB"
+    assert order("valid_from", desc=False) == "ACB"
+    # 1件だけ頼んでも、いちばん古いものが届く(新しい方から切ったあとで並べない)
+    assert order("created", desc=False, limit=1) == "A"
+    # その種類に無い項目は断る
+    with pytest.raises(GraphError):
+        order("name")
+
+
+def test_api_list_sort_and_rejects_unknown(tmp_path: Path):
+    client, store, lt = _client(tmp_path)
+    _remember(store, lt, [_fact("低い", importance=0.1), _fact("高い", importance=0.9)], "会話")
+    with client as c:
+        url = "/v1/memory/items?type=fact&sort=importance"
+        assert [i["content"] for i in c.get(url, headers=H).json()["items"]] == ["高い", "低い"]
+        items = c.get(f"{url}&order=asc", headers=H).json()["items"]
+        assert [i["content"] for i in items] == ["低い", "高い"]
+        for kind in ("episode", "entity"):  # どの種類でも並べ替えの SQL が通る
+            for sort in SORTS[kind]:
+                r = c.get(f"/v1/memory/items?type={kind}&sort={sort}&order=asc", headers=H)
+                assert r.status_code == 200
+        bad = c.get("/v1/memory/items?type=fact&sort=1;DROP", headers=H)
+        assert bad.status_code == 400
+        assert c.get(f"{url}&order=up", headers=H).status_code == 422
 
 
 def test_api_purge_needs_confirm_and_problems_lists_errors(tmp_path: Path):

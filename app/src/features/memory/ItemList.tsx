@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   CATEGORY_LABEL,
   ENTITY_KIND_LABEL,
@@ -6,27 +6,44 @@ import {
   STATUS_LABEL,
   isArchived,
   itemText,
-  localTime,
+  whenText,
   type Item,
   type ItemType,
   type StatusFilter,
 } from "./memoryApi";
+import {
+  SORT_OPTIONS,
+  orderWord,
+  pickSort,
+  rowDate,
+  shortDate,
+  type Sort,
+  type SortKey,
+} from "./memoryWindow";
+
+/** コアに頼む件数の上限(API の既定と同じ)。並べてから切るので、届くのは並びの先頭から */
+export const LIST_LIMIT = 500;
 
 /**
- * 記憶の一覧。大量の記憶を直すときはグラフより速いので、段階1はここから作る。
- * 絞り込み(文字)は画面の中だけで行う(数千件までなら十分速い)。
- * 「人・もの」は段階3: 会話に出てきた人物・組織・場所・概念・目標(別名でも絞り込める)。
+ * 記憶の一覧。大量の記憶を直すときはグラフより速い。
+ * - 絞り込み(文字)は画面の中だけで行う(数千件までなら十分速い)
+ * - 並べ替えはコアが行う(件数の上限で切る前に並べないと、古い記憶などが漏れるため)
+ * - 1行は文・分類・日付だけ。「会話から」はほとんどの記憶に付くので出さず、
+ *   推測・確認済みのときだけ印を出す。重要度は詳細か、重要度で並べたときに見る
  */
 export function ItemList(props: {
   items: Item[];
   itemType: ItemType;
   status: StatusFilter;
+  sort: Sort;
   selected: string | null;
+  viewSwitch: ReactNode; // 一覧とグラフの切り替え(記憶タブが渡す)
   onType: (t: ItemType) => void;
   onStatus: (s: StatusFilter) => void;
+  onSort: (s: Sort) => void;
   onSelect: (id: string) => void;
 }) {
-  const { items, itemType, status, selected } = props;
+  const { items, itemType, status, sort, selected } = props;
   const [query, setQuery] = useState("");
   const shown = useMemo(() => {
     const q = query.trim();
@@ -39,6 +56,7 @@ export function ItemList(props: {
   return (
     <section className="mem-list" aria-label="記憶の一覧">
       <div className="mem-filters">
+        {props.viewSwitch}
         <div className="mem-seg" role="group" aria-label="種類">
           <button className={itemType === "fact" ? "on" : ""} onClick={() => props.onType("fact")}>
             事実
@@ -74,7 +92,34 @@ export function ItemList(props: {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <span className="mem-count">{shown.length}件</span>
+      </div>
+      <div className="mem-sortbar">
+        <span className="mem-count">
+          {shown.length}件{items.length >= LIST_LIMIT && `(この並びの先頭${LIST_LIMIT}件から)`}
+        </span>
+        <span className="spacer" />
+        <label>
+          並べ替え
+          <select
+            value={sort.key}
+            onChange={(e) => props.onSort(pickSort(itemType, e.target.value as SortKey))}
+          >
+            {SORT_OPTIONS[itemType].map((o) => (
+              <option key={o.key} value={o.key}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          className="mem-chip"
+          title="押すと逆の順にする"
+          onClick={() =>
+            props.onSort({ key: sort.key, order: sort.order === "desc" ? "asc" : "desc" })
+          }
+        >
+          {sort.order === "desc" ? "↓" : "↑"} {orderWord(itemType, sort)}
+        </button>
       </div>
 
       {shown.length === 0 ? (
@@ -102,19 +147,22 @@ export function ItemList(props: {
                 </span>
                 <span className="mem-item__meta">
                   {"category" in item && (
-                    <span className="mem-badge">
-                      {CATEGORY_LABEL[item.category] ?? item.category}
+                    <span>#{CATEGORY_LABEL[item.category] ?? item.category}</span>
+                  )}
+                  {"aliases" in item && <span>#{ENTITY_KIND_LABEL[item.kind] ?? item.kind}</span>}
+                  {/* 「いつから」で並べたときは、下の「〇年〇月〇日から」だけにする(日付が2つ並ぶと紛れる) */}
+                  {sort.key !== "valid_from" && <time>{shortDate(rowDate(item, sort))}</time>}
+                  {sort.key === "importance" && itemType !== "entity" && (
+                    <span>重要度 {item.importance.toFixed(2)}</span>
+                  )}
+                  {sort.key === "valid_from" && "valid_from" in item && (
+                    <span>
+                      {item.valid_from
+                        ? `${whenText(item.valid_from)}から`
+                        : "いつからか分からない"}
                     </span>
                   )}
-                  {"aliases" in item && (
-                    <span className="mem-badge">{ENTITY_KIND_LABEL[item.kind] ?? item.kind}</span>
-                  )}
-                  {"aliases" in item && item.degree !== undefined && (
-                    <span className="mem-dim" title="つながっている記憶の数">
-                      {item.degree}本
-                    </span>
-                  )}
-                  {item.origin && (
+                  {(item.origin === "inferred" || item.origin === "confirmed") && (
                     <span className={`mem-badge mem-origin--${item.origin}`}>
                       {ORIGIN_LABEL[item.origin]}
                     </span>
@@ -125,10 +173,6 @@ export function ItemList(props: {
                   {"archived_at" in item && isArchived(item) && (
                     <span className="mem-badge mem-badge--dim">しまった</span>
                   )}
-                  <span className="mem-imp" title={`重要度 ${item.importance}`}>
-                    <i style={{ width: `${Math.round(item.importance * 100)}%` }} />
-                  </span>
-                  <time>{localTime("ended_at" in item ? item.ended_at : item.updated_at)}</time>
                 </span>
               </button>
             </li>
