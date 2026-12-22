@@ -109,6 +109,7 @@ class _Pick:
     character_id: str | None
     include_episodes: bool
     fixed_ids: set[str]  # 固定枠に入れた事実(想起枠には入れない)
+    max_episodes: int  # 入れる出来事の件数の上限
     exclude: set[str]  # まだ短期記憶にある発言の ID(その会話の出来事は入れない)
     facts: list[dict[str, Any]] = field(default_factory=list)
     own: list[dict[str, Any]] = field(default_factory=list)  # キャラ自身について(subject=self)
@@ -144,7 +145,7 @@ def _entity_entry(pick: _Pick, row: dict[str, Any]) -> _Entry | None:
 
 def _episode_entry(pick: _Pick, row: dict[str, Any]) -> _Entry | None:
     """出来事。汎用モードでは入れない。まだ短期記憶に入っている会話の出来事も入れない。"""
-    if not pick.include_episodes or len(pick.episodes) >= MAX_RECALLED_EPISODES:
+    if not pick.include_episodes or len(pick.episodes) >= pick.max_episodes:
         return None
     if pick.exclude & set(json_str_list(row["source_message_ids"])):
         return None  # まだ短期記憶に入っている会話の出来事
@@ -225,6 +226,8 @@ class Recaller:
         related_min_score: float = 0.25,
         inferred_weight: float = 0.5,
         archived_weight: float = 0.5,
+        max_episodes: int = MAX_RECALLED_EPISODES,
+        keyword_topic_only: bool = False,
     ) -> None:
         self._lt = longterm
         self._embedder = embedder  # None なら意味の検索はしない(キーワードだけ)
@@ -243,6 +246,10 @@ class Recaller:
         self._inferred_weight = inferred_weight
         # しまった記憶(段階5)の検索の点に掛ける数。0 にすると、しまった記憶は思い出さない
         self._archived_weight = archived_weight
+        # 想起枠に入れる出来事の件数の上限
+        self._max_episodes = max_episodes
+        # キーワード検索で、どの話にも出る言葉(「今日は」「しよう」)を使わない
+        self._topic_only = keyword_topic_only
 
     @classmethod
     def from_config(
@@ -269,6 +276,8 @@ class Recaller:
             related_min_score=float(cfg["recall_related_min_score"]),
             inferred_weight=float(cfg["recall_inferred_weight"]),
             archived_weight=float(cfg["recall_archived_weight"]),
+            max_episodes=int(cfg["recall_max_episodes"]),
+            keyword_topic_only=bool(cfg["recall_keyword_topic_only"]),
         )
 
     async def recall(
@@ -292,6 +301,7 @@ class Recaller:
             character_id=character_id,
             include_episodes=include_episodes,
             fixed_ids={f["id"] for f in fixed},
+            max_episodes=self._max_episodes,
             exclude=set(exclude_message_ids),
         )
         candidates, paths = await self._candidates(query, pick, debug)
@@ -503,7 +513,9 @@ class Recaller:
 
         点は、いちばん良い記憶を 1 とした割合(関係をたどった先の点と比べられるように)。
         """
-        keyword = self._lt.search_keyword(query, character_id, limit=20)
+        keyword = self._lt.search_keyword(
+            query, character_id, limit=20, topic_only=self._topic_only
+        )
         if not include_episodes:
             keyword = [h for h in keyword if h.item_type == "fact"]
         vector = []

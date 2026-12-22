@@ -44,6 +44,7 @@ from sentinel_core.memory.longterm.text import (
     entity_text,
     is_similar,
     query_terms,
+    topic_terms,
 )
 from sentinel_core.memory.longterm.vectors import cosine_distance, pack_vector, unpack_vector
 
@@ -65,6 +66,7 @@ __all__ = [
     "is_similar",
     "pack_vector",
     "query_terms",
+    "topic_terms",
     "unpack_vector",
 ]
 

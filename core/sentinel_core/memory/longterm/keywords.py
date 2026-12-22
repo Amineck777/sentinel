@@ -6,7 +6,7 @@ import sqlite3
 
 from sentinel_core.memory.longterm.base import StoreBase
 from sentinel_core.memory.longterm.models import MemoryHit
-from sentinel_core.memory.longterm.text import query_terms
+from sentinel_core.memory.longterm.text import query_terms, topic_terms
 
 
 class KeywordsMixin(StoreBase):
@@ -14,15 +14,16 @@ class KeywordsMixin(StoreBase):
 
     # --- キーワード検索 ---
     def search_keyword(
-        self, query: str, character_id: str | None, limit: int = 10
+        self, query: str, character_id: str | None, limit: int = 10, topic_only: bool = False
     ) -> list[MemoryHit]:
         """キーワードで記憶を探す(ADR 0116 論点3 の片方。意味の検索は PR3)。
 
         - 事実は全キャラ共有、出来事は character_id のキャラのものだけ(論点5)
         - 3文字以上のかたまりは FTS5(trigram)で、2文字のかたまりは LIKE で探す
           (trigram は3文字未満の語を引けないため。「仕事」「映画」など)
+        - topic_only なら「今日は」「しよう」のような、どの話にも出る言葉では探さない
         """
-        trigrams, short_words = query_terms(query)
+        trigrams, short_words = topic_terms(query) if topic_only else query_terms(query)
         hits: dict[tuple[str, str], MemoryHit] = {}
         with self._tx() as c:
             if trigrams:

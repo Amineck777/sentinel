@@ -11,6 +11,7 @@
 2) 今の設定で採点する。--set を付けると、今の設定と並べて比べる
     core\\.venv\\Scripts\\python.exe scripts\\recall_test.py run
     core\\.venv\\Scripts\\python.exe scripts\\recall_test.py run --set memory.recall_tokens=500
+   - --set を2つ以上付けて --each も付けると、1つずつ変えた結果と、全部変えた結果を並べる
 3) 埋め込みモデルを比べる(先に ollama pull しておく。モデルごとに距離の上限も振って比べる)
     core\\.venv\\Scripts\\python.exe scripts\\recall_test.py models qwen3-embedding:0.6b bge-m3
 
@@ -90,6 +91,8 @@ RECALL_KEYS = frozenset(
         "recall_related_min_score",
         "recall_inferred_weight",
         "recall_archived_weight",
+        "recall_max_episodes",
+        "recall_keyword_topic_only",
     }
 )
 
@@ -712,12 +715,21 @@ def overrides(items: list[str]) -> dict[str, Any]:
     return memory
 
 
-async def cmd_run(app: App, sets: list[str]) -> int:
+def variants(sets: list[str], each: bool) -> list[dict[str, Any]]:
+    """比べる設定。each なら1つずつ変えたものと、全部変えたもの(どれが効いたかを分けて見る)。"""
+    if not sets:
+        return []
+    everything = overrides(sets)
+    if not each or len(sets) == 1:
+        return [everything]
+    return [*(overrides([s]) for s in sets), everything]
+
+
+async def cmd_run(app: App, sets: list[str], each: bool = False) -> int:
     now = app.memory_cfg
     model = str(now["embed_model"] or "")
     groups = [(model, [("今の設定", now)])]
-    if sets:
-        over = overrides(sets)
+    for over in variants(sets, each):
         new = {**now, **over}
         entry = (", ".join(f"{k}={v}" for k, v in over.items()), new)
         if str(new["embed_model"] or "") == model:
@@ -754,6 +766,7 @@ def main() -> int:
     make.add_argument("--force", action="store_true", help="今ある問いを捨てて作り直す")
     run = sub.add_parser("run", help="今の設定(と --set で変えた設定)で採点する")
     run.add_argument("--set", action="append", default=[], metavar="memory.項目=値")
+    run.add_argument("--each", action="store_true", help="--set を1つずつ試し、最後に全部試す")
     models = sub.add_parser("models", help="埋め込みモデルを比べる")
     models.add_argument("models", nargs="+")
     models.add_argument("--distances", type=float, nargs="+", default=list(DISTANCES))
@@ -763,7 +776,7 @@ def main() -> int:
     if args.command == "make":
         return asyncio.run(cmd_make(app, args.n, args.force))
     if args.command == "run":
-        return asyncio.run(cmd_run(app, args.set))
+        return asyncio.run(cmd_run(app, args.set, args.each))
     return asyncio.run(cmd_models(app, args.models, args.distances))
 
 

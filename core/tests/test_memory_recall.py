@@ -27,6 +27,7 @@ from sentinel_core.memory.longterm import (
     NewEpisode,
     NewFact,
     cosine_distance,
+    topic_terms,
 )
 from sentinel_core.memory.recall import Recaller, relative_day
 from sentinel_core.memory.scheduler import MemoryScheduler
@@ -416,3 +417,34 @@ def test_model_mode_does_not_send_memory(tmp_path: Path):
     with TestClient(app) as c:
         _chat(c, "晩ごはん何にしよう")
     assert all(m["role"] != "system" for m in llm.calls[0])
+
+
+# --- 測定をもとにした調整(記憶まわりの調整 段2) ---
+
+
+def test_topic_terms_drop_words_found_in_any_talk():
+    assert topic_terms("今日は疲れたよ") == (["は疲れ", "疲れた"], [])
+    assert topic_terms("ただいま") == ([], [])
+    trigrams, short = topic_terms("明日の天気どうかな")
+    assert "天気" in short and "明日" not in short
+    assert "うかな" not in trigrams and "の天気" in trigrams
+    assert "コーヒ" in topic_terms("コーヒーでも飲もうかな")[0]  # 話題の言葉は残る
+
+
+def test_topic_only_keyword_search_ignores_common_words(tmp_path: Path):
+    store, lt = _setup(tmp_path)
+    _remember(store, lt, "eva", [_fact("今日は会議があった"), _fact("天気の話が好き")])
+    texts = [h.text for h in lt.search_keyword("今日は寒いね", "eva")]
+    assert texts == ["今日は会議があった"]  # 言葉だけの一致で、関係のない記憶が当たる
+    assert lt.search_keyword("今日は寒いね", "eva", topic_only=True) == []
+    hits = lt.search_keyword("明日の天気どうかな", "eva", topic_only=True)
+    assert [h.text for h in hits] == ["天気の話が好き"]
+
+
+def test_max_episodes_is_a_setting(tmp_path: Path):
+    store, lt = _setup(tmp_path)
+    for i in range(6):
+        _remember(store, lt, "eva", [], f"映画の話を{i}回した")
+    for limit in (3, 5):
+        r = asyncio.run(Recaller(lt, None, max_episodes=limit).recall("映画の話", "eva"))
+        assert len(r.debug["episodes"]) == limit
