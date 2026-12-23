@@ -77,6 +77,10 @@ class _Organizer(Protocol):
     async def run(self, trigger: str = "manual") -> dict[str, Any]: ...
 
 
+class _Exporter(Protocol):
+    async def run_nightly(self) -> dict[str, Any] | None: ...
+
+
 class Paused(Exception):
     """チャットが始まったので、手順の途中で止める(続きは次に空いたとき)。"""
 
@@ -106,6 +110,7 @@ class ReflectionService:
         *,
         data_dir: Path,
         organizer: _Organizer | None = None,
+        exporter: _Exporter | None = None,
         hub: EventHub | None = None,
         presence_idle: Callable[[datetime], float | None] = lambda now: None,
         wake_time: str = "07:00",
@@ -118,6 +123,7 @@ class ReflectionService:
         self._chat = chat
         self._memory = memory
         self._organizer = organizer
+        self._exporter = exporter
         self._llm = llm
         self._cfg = cfg
         self._hub = hub
@@ -383,7 +389,8 @@ class ReflectionService:
         return "done"
 
     async def _step_memory(self, ctx: _Ctx) -> str:
-        """2. 記憶を片付ける: 記憶づくりの積み残し → 整理係を1回(今日まだ動いていなければ)。
+        """2. 記憶を片付ける: 記憶づくりの積み残し → 整理係を1回(今日まだ動いていなければ)
+        → 記憶の書き出し(書き出し先を決めてあれば、変わった分だけ)。
 
         どちらも中身は今のまま呼ぶだけ(記憶の調整は別の作業。ADR 0129 の境目)。
         それぞれが自分で記憶づくりの鍵を取る。
@@ -399,6 +406,17 @@ class ReflectionService:
         ctx.run.stats["memory"] = out
         if self._chat.is_generating():
             raise Paused  # 記憶づくりは話しかけられると黙って止まるので、ここで気づく
+        if self._exporter is not None:
+            # 片付けた後の記憶を書き出すため最後に行う。LLM は使わないので数秒で終わる
+            try:
+                exported = await self._exporter.run_nightly()
+                out["export"] = (
+                    "off" if exported is None else exported["written"] + exported["removed"]
+                )
+            except Exception:
+                # 外付けドライブが外れているなどで書けなくても、振り返りの残りは続ける
+                log.exception("記憶の書き出しに失敗しました")
+                out["export"] = "failed"
         return "done"
 
     async def _step_measure(self, ctx: _Ctx) -> str:

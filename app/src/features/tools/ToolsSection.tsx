@@ -7,18 +7,12 @@
  */
 import { useEffect, useState } from "react";
 import { api, errText, resolveCore } from "../../api/client";
+import { pickFolder } from "../settings/pickFolder";
 import { isTauri } from "../settings/shellSettings";
 import { AppsField } from "./AppsField";
 import { addRoot, removeRoot, type FilesStatus } from "./folders";
 import { ToolActivity } from "./ToolActivity";
 import { ToolList } from "./ToolList";
-
-/** フォルダを選ぶダイアログ(デスクトップアプリだけ)。キャンセルなら null */
-async function pickFolder(): Promise<string | null> {
-  const { open } = await import("@tauri-apps/plugin-dialog");
-  const picked = await open({ multiple: false, directory: true });
-  return typeof picked === "string" ? picked : null;
-}
 
 export function ToolsSection() {
   const [files, setFiles] = useState<FilesStatus | null>(null);

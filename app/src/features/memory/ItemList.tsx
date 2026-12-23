@@ -38,6 +38,7 @@ export function ItemList(props: {
   sort: Sort;
   selected: string | null;
   viewSwitch: ReactNode; // 一覧とグラフの切り替え(記憶タブが渡す)
+  menu: ReactNode; // 並べ替えの右の「…」(記憶タブが渡す)
   onType: (t: ItemType) => void;
   onStatus: (s: StatusFilter) => void;
   onSort: (s: Sort) => void;
@@ -120,6 +121,7 @@ export function ItemList(props: {
         >
           {sort.order === "desc" ? "↓" : "↑"} {orderWord(itemType, sort)}
         </button>
+        {props.menu}
       </div>
 
       {shown.length === 0 ? (

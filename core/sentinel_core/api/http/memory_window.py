@@ -249,6 +249,8 @@ async def purge_item(
     # 動いている記憶づくりを止める(消している最中の原文から、記憶を作り直さないように)
     request.app.state.memory.on_user_activity()
     result: dict[str, Any] = _call(_graph(request).purge, item_type, item_id, with_related)
+    # Markdown に書き出してあれば、そのファイルも消す(消したはずの記憶が読めるまま残らないように)
+    await request.app.state.memory_export.after_purge()
     return {"deleted": result}
 
 

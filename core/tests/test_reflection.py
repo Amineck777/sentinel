@@ -443,3 +443,25 @@ def test_morning_greeting_may_mention_last_night() -> None:
     text = describe(with_note, "00:00")
     # 1行目だけ渡し、「触れてもよい」にとどめる(毎朝同じ形にしない)
     assert "紅茶の話をした日。" in text and "2行目" not in text and "かまいません" in text
+
+
+def test_memory_step_exports_when_folder_is_chosen(tmp_path: Path) -> None:
+    """書き出し先を決めてあれば、記憶を片付けたあとに書き出す。失敗しても振り返りは続ける。"""
+    with _client(tmp_path, FakeLLM()) as c:
+        svc = c.app.state.reflection  # type: ignore[attr-defined]
+        svc._clock = _later()
+        settings = c.app.state.memory_export.settings  # type: ignore[attr-defined]
+        out = tmp_path / "out"
+        settings.update({"dir": str(out)})
+        _talk(c, [("紅茶を淹れて", GOOD)])
+        run = c.portal.call(svc.run, "manual")["run"]  # type: ignore[union-attr]
+        assert run["stats"]["memory"]["export"] == 0  # 片付けた時点では、まだ記憶が無い
+        assert (out / "README.md").exists()
+        # フォルダの場所にファイルがある(書けない)ときも、最後の手順まで進む
+        (tmp_path / "file").write_text("", encoding="utf-8")
+        settings.update({"dir": str(tmp_path / "file")})
+        _talk(c, [("ありがとう", GOOD)])
+        again = c.portal.call(svc.run, "manual")["run"]  # type: ignore[union-attr]
+        assert again["stats"]["memory"]["export"] == "failed"
+        # (同じ日の2回目なので、日記の手順だけは飛ばされる)
+        assert again["status"] == "done" and len(again["steps"]) == 6

@@ -8,6 +8,7 @@ import { DetailPanel } from "./DetailPanel";
 import { FeelingsView } from "./FeelingsView";
 import { GraphView, type Highlight } from "./GraphView";
 import { InboxView, useInboxCount } from "./InboxView";
+import { ExportMenu } from "./ExportMenu";
 import { ItemList, LIST_LIMIT } from "./ItemList";
 import { call, post, type Done, type Item, type ItemType, type StatusFilter } from "./memoryApi";
 import { ProblemsView } from "./ProblemsView";
@@ -238,6 +239,9 @@ export function MemoryApp() {
               sort={sort}
               selected={selected}
               viewSwitch={viewSwitch}
+              menu={
+                <ExportMenu core={core} onResult={(text, error) => setToast({ text, error })} />
+              }
               onType={changeType}
               onStatus={setStatus}
               onSort={changeSort}
