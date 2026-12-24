@@ -218,6 +218,12 @@ class Organizer:
         self._timer: asyncio.Task[None] | None = None
         self._job: asyncio.Task[dict[str, int]] | None = None
         self._counts: dict[str, int] = _zero()
+        # 自動の整理を夜の振り返りに任せるか。attach_night でつなぐ
+        self._night_only: Callable[[], bool] = lambda: False
+
+    def attach_night(self, night_only: Callable[[], bool]) -> None:
+        """自動の整理を夜に任せるかを、その都度聞く先をつなぐ。"""
+        self._night_only = night_only
 
     # --- 合図(MemoryScheduler から転送される) ---
     def start(self) -> None:
@@ -256,6 +262,19 @@ class Organizer:
         last = datetime.strptime(str(row[0]), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
         return datetime.now(UTC) - last >= self._interval
 
+    def done_since(self, stamp: str) -> bool:
+        """stamp(UTC の時刻)より後に、最後まで整理したことがあるか。
+
+        夜の振り返りが「今日はもう整理したか」を見るのに使う。前回からの時間(due)で見ると、
+        昨夜遅くに動いた次の夜は「まだ20時間たっていない」となり、1晩おきになってしまう。
+        """
+        with graph.connect(self._path) as c:
+            row = c.execute(
+                "SELECT 1 FROM mem_organize_runs WHERE status='done' AND finished_at>=? LIMIT 1",
+                (stamp,),
+            ).fetchone()
+        return row is not None
+
     async def run(self, trigger: str = "manual") -> dict[str, Any]:
         """整理を1回動かす。trigger が idle / rest なら、前回から時間が空いていないときは動かない。
 
@@ -265,8 +284,11 @@ class Organizer:
         戻り値: {"status": done|cancelled|failed|skipped, "counts": {...}}
         """
         automatic = trigger in ("idle", "rest")
-        if not self._enabled and automatic:
+        # night = 夜の振り返りから。いつ動くかは振り返りの側が決めるので、間隔は見ない
+        if not self._enabled and (automatic or trigger == "night"):
             return {"status": "skipped", "reason": "disabled"}
+        if automatic and self._night_only():
+            return {"status": "skipped", "reason": "night"}  # 夜の振り返りがまとめて行う
         if self._is_busy():
             return {"status": "skipped", "reason": "busy"}
         if automatic and not self.due():

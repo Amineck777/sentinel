@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -465,3 +466,48 @@ def test_memory_step_exports_when_folder_is_chosen(tmp_path: Path) -> None:
         assert again["stats"]["memory"]["export"] == "failed"
         # (同じ日の2回目なので、日記の手順だけは飛ばされる)
         assert again["status"] == "done" and len(again["steps"]) == 6
+
+
+def test_heavy_memory_work_waits_for_the_night(tmp_path: Path) -> None:
+    """関係の推測と自動の整理は昼に行わず、夜の振り返りで1晩に1回だけ行う。"""
+    with _client(tmp_path, FakeLLM()) as c:
+        state = c.app.state  # type: ignore[attr-defined]
+        svc, organizer = state.reflection, state.organizer
+        call = c.portal.call  # type: ignore[union-attr]
+        svc._clock = _later()
+        # テストでは見張りを止めてある(check_seconds: 0)。その間は、夜に任せない
+        assert not svc.handles_memory()
+        svc._cfg = replace(svc._cfg, check_seconds=60)
+        assert svc.handles_memory()
+        assert call(organizer.run, "idle") == {"status": "skipped", "reason": "night"}
+        # 夜の振り返りの中では動く
+        _talk(c, [("紅茶を淹れて", GOOD)])
+        run = call(svc.run, "manual")["run"]
+        assert run["stats"]["memory"]["organizer"] == "done"
+        # 同じ日の2回目は、整理係を動かさない
+        _talk(c, [("ありがとう", GOOD)])
+        run = call(svc.run, "manual")["run"]
+        assert run["stats"]["memory"]["organizer"] == "not_due"
+        # 振り返りを切ると、昼に行う(片付ける係がいなくならないように)
+        svc.settings.update({"enabled": False})
+        assert not svc.handles_memory()
+        assert call(organizer.run, "idle")["reason"] == "not_due"  # 「夜に任せる」では断らない
+
+
+def test_slow_organizer_is_cut_off(tmp_path: Path) -> None:
+    """整理が時間の上限を超えたら打ち切り、振り返りの残りへ進む。"""
+    with _client(tmp_path, FakeLLM(), extra="  memory_minutes: 0.0005\n") as c:
+        state = c.app.state  # type: ignore[attr-defined]
+        svc = state.reflection
+        svc._clock = _later()
+
+        async def slow(run_id: str, model: str | None) -> dict[str, int]:
+            await asyncio.sleep(30)
+            return {}
+
+        state.organizer._organize = slow
+        _talk(c, [("紅茶を淹れて", GOOD)])
+        out = c.portal.call(svc.run, "manual")  # type: ignore[union-attr]
+        assert out["status"] == "done"
+        assert out["run"]["stats"]["memory"]["organizer"] == "timeout"
+        assert not state.organizer.running

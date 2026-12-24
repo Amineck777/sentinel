@@ -286,3 +286,41 @@ def test_edge_judge_api(tmp_path: Path):
         assert c.post(f"/v1/memory/edges/{edge['id']}/reject", headers=H).status_code == 200
         r = c.post(f"/v1/memory/edges/{edge['id']}/confirm", headers=H)
         assert r.status_code == 400  # 却下したものは確かめられない(先に取り消す)
+
+
+# --- 夜にまとめて推測する(記憶まわりの調整 段2) ---
+
+
+def test_inference_waits_for_the_night_and_clears_backlog(tmp_path: Path):
+    store, lt, _ = _setup(tmp_path)
+    llm = RelLLM({"relations": []})
+    sched = _sched(store, lt, llm, infer_nodes_per_run=1)
+    night = [True]
+    sched.attach_night(lambda: night[0])
+    # 会話どうしが別なら「同じ会話で出た」線が無いので、組が推測の候補になる
+    for text in ("機械学習の勉強", "機械学習の本", "機械学習の仕事"):
+        _remember(store, lt, [text])
+
+    async def go() -> None:
+        await sched.index_embeddings()
+        await sched.run_pending()
+        assert llm.asked == []  # 昼は推測しない
+        assert await sched.infer_backlog(0) == 0  # 時間が無ければ始めない
+        assert lt.nodes_to_infer("topic-embed", 10)
+        # 1回に1件ずつでも、時間のあるかぎり残りが無くなるまで続ける
+        assert await sched.infer_backlog(60) == 0
+        assert llm.asked and not lt.nodes_to_infer("topic-embed", 10)
+        # 夜に任せないときは、今までどおり会話の区切りで推測する
+        night[0] = False
+        _remember(store, lt, ["機械学習の試験"])
+        before = len(llm.asked)
+        await sched.run_pending()
+        assert len(llm.asked) > before
+
+    asyncio.run(go())
+
+
+def test_backlog_does_not_start_while_chatting(tmp_path: Path):
+    store, lt, _ = _setup(tmp_path)
+    sched = _sched(store, lt, RelLLM(), is_busy=lambda: True)
+    assert asyncio.run(sched.infer_backlog(60)) is None

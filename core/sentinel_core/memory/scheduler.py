@@ -13,6 +13,8 @@ GPU(8GB)はチャットの生成と記憶づくりを同時にこなせない。
 
 最後に、新しい記憶と意味の近い記憶の関係を LLM に推測させる(記憶のグラフ 段階3、inferrer.py)。
 これも GPU を使うので、記憶づくりと同じく、話しかけられたら止まる。
+夜の振り返りを使っているときは、推測を昼は行わず、夜にまとめて行う(infer_backlog)。
+記憶づくりそのものは、その日のうちに思い出せるように、今までどおり会話の区切りで行う。
 
 記憶の整理係(段階5、organizer.py)をつなぐと、話しかけた・返答が終わった・起動・終了の合図を
 整理係にも渡す。整理係は記憶づくりと同じ鍵(lock)を使い、GPU を使う仕事を同時に1つにする。
@@ -24,7 +26,8 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Coroutine, Sequence
+from typing import Any, TypeVar
 
 from sentinel_core.character.registry import CharacterRegistry
 from sentinel_core.db import now_iso
@@ -39,6 +42,8 @@ from sentinel_core.memory.organizer import Organizer
 from sentinel_core.token_budget import estimate_message_tokens
 
 log = logging.getLogger("sentinel.memory")
+
+T = TypeVar("T")
 
 
 def _zero() -> dict[str, int]:
@@ -123,7 +128,7 @@ class MemoryScheduler:
         self._infer_candidates = infer_candidates
         self._infer_nodes_per_run = infer_nodes_per_run
         self._timer: asyncio.Task[None] | None = None  # 区切りを待つタイマー
-        self._job: asyncio.Task[dict[str, int]] | None = None  # 動いている記憶づくり
+        self._job: asyncio.Task[Any] | None = None  # 動いている記憶づくり
         self._lock = asyncio.Lock()  # 記憶づくりは同時に1つだけ
         # 埋め込みづくりも同時に1つだけ(記憶づくりの後と、記憶の窓で直した後の両方から呼ばれる)
         self._index_lock = asyncio.Lock()
@@ -132,6 +137,8 @@ class MemoryScheduler:
         self._organizer: Organizer | None = None  # 記憶の整理係(段階5)。attach_organizer でつなぐ
         # 話しかけられたことを一緒に知らせる先(夜の振り返り。ADR 0129)
         self._activity_listeners: list[Callable[[], None]] = []
+        # 重い仕事(関係の推測)を夜の振り返りに任せるか。attach_night でつなぐ
+        self._night_only: Callable[[], bool] = lambda: False
 
     @property
     def lock(self) -> asyncio.Lock:
@@ -144,6 +151,10 @@ class MemoryScheduler:
 
     def attach_organizer(self, organizer: Organizer) -> None:
         self._organizer = organizer
+
+    def attach_night(self, night_only: Callable[[], bool]) -> None:
+        """重い仕事を夜に任せるかを、その都度聞く先をつなぐ(歯車の切り替えがすぐ効くように)。"""
+        self._night_only = night_only
 
     def add_activity_listener(self, fn: Callable[[], None]) -> None:
         """話しかけられたとき一緒に呼ぶ関数を足す(夜の振り返りを止めるため。ADR 0129)。"""
@@ -196,18 +207,43 @@ class MemoryScheduler:
 
         チャットの生成中なら何もしない(返答が終われば on_turn_finished でまた予約される)。
         """
+        return await self._exclusive(self._run_all) or _zero()
+
+    async def infer_backlog(self, seconds: float) -> int | None:
+        """たまっている関係の推測を、seconds 秒までまとめて行う(夜の振り返りから呼ぶ)。
+
+        張った線の数を返す。チャットで止まった・始められなかったら None。
+        残りは次の夜に続ける(済んだ記憶には印が付いている)。
+        """
+        return await self._exclusive(lambda: self._infer_until(time.monotonic() + seconds))
+
+    async def _infer_until(self, deadline: float) -> int:
+        added = 0
+        while (
+            self._embedder is not None
+            and self._infer_nodes_per_run > 0
+            and time.monotonic() < deadline
+            and not self._is_busy()
+            and self._lt.nodes_to_infer(self._embedder.model, 1)
+        ):
+            added += await self.infer_relations()
+        return added
+
+    async def _exclusive(self, work: Callable[[], Coroutine[Any, Any, T]]) -> T | None:
+        """GPU を使う仕事を1つだけ動かす。チャットの生成中・話しかけられて止めたときは None。"""
         if self._is_busy():
-            return _zero()
+            return None
         async with self._lock:
-            self._job = asyncio.get_running_loop().create_task(self._run_all())
+            job = asyncio.get_running_loop().create_task(work())
+            self._job = job
             try:
-                return await self._job
+                return await job
             except asyncio.CancelledError:
-                # on_user_activity で止めた。呼び出し元(タイマーや API)には「0件」と返す
+                # on_user_activity で止めた。呼び出し元(タイマーや API)には None と返す
                 current = asyncio.current_task()
                 if current is not None and current.cancelling():
                     raise  # 呼び出し元自身が止められたときは、そのまま伝える
-                return _zero()
+                return None
             finally:
                 self._job = None
 
@@ -225,6 +261,8 @@ class MemoryScheduler:
                 total[k] += v
         # 記憶にし終えたら(何も無くても。前の版で作った記憶にも)、埋め込みを作る
         total["embedded"], total["merged"] = await self.index_embeddings()
+        if self._night_only():
+            return total  # 関係の推測は、夜の振り返りがまとめて行う
         # 埋め込みができた記憶について、近い記憶との関係を推測する(GPU を使う)
         try:
             total["inferred"] = await self.infer_relations()

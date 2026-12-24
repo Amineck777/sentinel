@@ -21,6 +21,7 @@ class ReflectionConfig:
     startup_grace_minutes: float = 5  # 起動してからこの分数は始めない
     day_boundary_hour: int = 5  # 「その日」の区切り(朝5時)
     max_minutes: float = 40  # 1晩にかける時間の上限
+    memory_minutes: float = 15  # そのうち記憶の片付け(関係の推測と整理係)にかける上限
     lookback_hours: float = 36  # ぶれ・候補・振り返りで読む発言の範囲
     llm_timeout_sec: float = 120  # LLM 呼び出し1回を待つ最長の秒数
     judge_samples: int = 20  # 審査役に見せる返事の数の上限

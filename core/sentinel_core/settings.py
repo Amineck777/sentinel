@@ -110,6 +110,9 @@ DEFAULTS: dict[str, Any] = {
         # 重複・食い違いの候補を LLM に確かめて提案を作る。
         # 1回で見る組は organize_max_pairs まで。候補は埋め込みの距離がこれ以下の組
         "organize_enabled": True,
+        # 関係の推測と自動の整理を昼にも行うか。False なら夜の振り返りの中でまとめて行う
+        # (夜の振り返りを切っているとき・キャラを選んでいないときは、False でも昼に行う)
+        "organize_daytime": False,
         "organize_idle_minutes": 60,
         "organize_interval_hours": 20,
         "organize_max_pairs": 40,
@@ -256,6 +259,7 @@ DEFAULTS: dict[str, Any] = {
         "catchup_idle_minutes": 20,  # 夜に動けなかった日の翌日、これだけ空いたら前の日の分を行う
         "startup_grace_minutes": 5,  # 起動してからこの分数は始めない(先読みや起動の邪魔をしない)
         "day_boundary_hour": 5,  # 「その日」の区切りの時刻。深夜の会話は前の日に数える
+        "memory_minutes": 15,  # そのうち記憶の片付け(関係の推測と整理係)にかける上限(分)
         "max_minutes": 40,  # 1晩にかける時間の上限(分)。止めて続けた分も足す
         "lookback_hours": 36,  # ぶれ・候補・振り返りで読む発言の範囲(時間)。古い分は数字だけ
         "llm_timeout_sec": 120,  # 振り返りの LLM 呼び出し1回を待つ最長の秒数
