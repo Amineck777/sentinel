@@ -464,6 +464,18 @@ body {
   text-align: left;
   cursor: pointer;
 }
+/* 手元の資料の行。押せないので、並べ方だけそろえる */
+.sources__file {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 4px;
+}
+.sources__file .sources__domain {
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .sources__link:hover,
 .sources__link:focus-visible {
   background: var(--surface-2);

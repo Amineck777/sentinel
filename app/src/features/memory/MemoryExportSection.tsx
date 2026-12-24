@@ -1,11 +1,13 @@
 /**
- * 歯車 → エヴァの行動 →「記憶と知識」。記憶を Markdown のフォルダへ書き出す設定。
+ * 歯車 → エヴァの行動 →「記憶と知識」。記憶を Markdown のフォルダへ書き出す設定と、
+ * 手元の資料を読み込む設定(KnowledgeFields)。書き出しは
  * 片道なので、書き出したファイルを直しても記憶は変わらない(直したファイルは上書きもしない)。
  */
 import { useEffect, useState } from "react";
 import { api, errText, resolveCore } from "../../api/client";
 import { isTauri } from "../settings/shellSettings";
 import { pickFolder } from "../settings/pickFolder";
+import { KnowledgeFields } from "./KnowledgeFields";
 import { localTime } from "./memoryApi";
 import { exportSummary, exportWarning, type ExportInfo, type ExportResult } from "./memoryExport";
 
@@ -162,6 +164,7 @@ export function MemoryExportSection() {
         </details>
       )}
       {error && <p className="settings__error">{error}</p>}
+      <KnowledgeFields />
     </section>
   );
 }

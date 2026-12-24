@@ -667,6 +667,42 @@ CREATE TABLE IF NOT EXISTS lora_candidates (
 CREATE INDEX IF NOT EXISTS idx_lora_candidates_status ON lora_candidates(status, created_at)
 """
 
+# 版26: 手持ちのメモを「知識」として読み込む(記憶まわりの調整 設計書 v0.1 の段4)。
+# マスターについての記憶(facts / episodes)とは混ぜないので、表も索引も別にする。
+# - knowledge_docs: 読み込んだファイル1つにつき1行。path は選んだフォルダ(root)からの相対の場所。
+#   hash が同じなら読み直さない。error は読めなかった理由
+# - knowledge_chunks: 見出しごとに分けた塊。model は埋め込みを作ったモデル(NULL ならまだ無い)。
+#   返事に渡した塊は recall_traces に item_type = knowledge で残る
+# - knowledge_fts: 言葉で探す索引(memory_fts と同じ trigram)。題名と見出しも入れる
+_V26 = """
+CREATE TABLE IF NOT EXISTS knowledge_docs (
+  id TEXT PRIMARY KEY,
+  root TEXT NOT NULL,
+  path TEXT NOT NULL,
+  title TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  mtime REAL NOT NULL,
+  read_at TEXT NOT NULL,
+  error TEXT,
+  UNIQUE (root, path)
+);
+CREATE TABLE IF NOT EXISTS knowledge_chunks (
+  id TEXT PRIMARY KEY,
+  doc_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  heading TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL,
+  embedding BLOB,
+  model TEXT,
+  dim INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_doc ON knowledge_chunks(doc_id, seq);
+CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(
+  chunk_id UNINDEXED, text, tokenize='trigram'
+)
+"""
+
 MIGRATIONS: list[str] = [
     _V1,
     _V2,
@@ -693,6 +729,7 @@ MIGRATIONS: list[str] = [
     _V23,
     _V24,
     _V25,
+    _V26,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 

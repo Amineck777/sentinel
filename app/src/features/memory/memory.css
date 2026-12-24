@@ -1165,3 +1165,41 @@
   border-radius: var(--radius-s);
   padding: 6px;
 }
+
+/* --- 知識(手元の資料) --- */
+.mem-notice {
+  margin: 8px 14px 0;
+}
+.mem-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mem-path--full {
+  word-break: break-all;
+}
+.mem-doc__turns {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+  display: grid;
+  gap: 4px;
+}
+.mem-doc__chunk {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.mem-doc__chunk h3 {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: normal;
+  color: var(--accent);
+}
+.mem-doc__chunk p {
+  margin: 0;
+  font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

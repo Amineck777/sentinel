@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Entity, Fact } from "./memoryApi";
 import {
   defaultSorts,
+  MEMORY_TABS,
   memoryTabLabel,
   orderWord,
   parseSorts,
@@ -12,6 +13,11 @@ import {
 } from "./memoryWindow";
 
 describe("タブの名前", () => {
+  it("並びは Ctrl+1〜5 とキー一覧の説明にそろえる", () => {
+    const labels = MEMORY_TABS.map((t) => memoryTabLabel(t, null));
+    expect(labels).toEqual(["記憶", "知識", "確認待ち", "キャラの様子", "記録"]);
+  });
+
   it("内面のタブはキャラの名前を付け、汎用モードなら「キャラ」", () => {
     expect(memoryTabLabel("inner", "エヴァ")).toBe("エヴァの様子");
     expect(memoryTabLabel("inner", null)).toBe("キャラの様子");

@@ -75,6 +75,9 @@ class OllamaEmbedder:
         self._keep_alive = keep_alive
         self._cpu_only = cpu_only
         self._client = httpx.AsyncClient()
+        # 直前に探した言葉とその埋め込み。1ターンに同じ発言で手元の資料と記憶の両方を探すので、
+        # 2回目は計算しない
+        self._last_query: tuple[str, list[float]] | None = None
 
     @property
     def model(self) -> str:
@@ -93,6 +96,9 @@ class OllamaEmbedder:
         """
         if not texts:
             return []
+        single = texts[0] if query and len(texts) == 1 else None
+        if single is not None and self._last_query and self._last_query[0] == single:
+            return [self._last_query[1]]
         prefix = prefixes(self._model)[0 if query else 1]
         payload: dict[str, object] = {
             "model": self._model,
@@ -117,4 +123,7 @@ class OllamaEmbedder:
             raise EmbedError(f"埋め込みを作れません: {type(e).__name__}: {e}") from e
         if not isinstance(vectors, list) or len(vectors) != len(texts):
             raise EmbedError("埋め込みの応答の形が想定と違います")
-        return [[float(x) for x in v] for v in vectors]
+        out = [[float(x) for x in v] for v in vectors]
+        if single is not None:
+            self._last_query = (single, out[0])
+        return out

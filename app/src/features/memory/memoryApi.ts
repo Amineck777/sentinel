@@ -388,11 +388,12 @@ export type RecallTurn = {
   reply: string | null;
   traced: boolean; // false = 参照履歴を記録する前の返答(入れた記憶の ID だけがある)
   n_items?: number;
+  n_knowledge?: number; // 渡した手元の資料の数(記憶とは別に数える)
   n_related?: number;
 };
 
 /** 入れた枠。fixed = 固定枠 / search = 話題の検索 / related = 関係をたどって / unknown = 記録なし */
-export type TraceSlot = "fixed" | "search" | "related" | "unknown";
+export type TraceSlot = "fixed" | "search" | "related" | "knowledge" | "unknown";
 
 export type TraceItem = {
   position: number;
@@ -433,6 +434,7 @@ export const SLOT_LABEL: Record<TraceSlot, string> = {
   search: "話題から思い出した",
   related: "関係をたどって思い出した",
   fixed: "いつも覚えている(固定枠)",
+  knowledge: "手元の資料から",
   unknown: "入れた記憶(理由の記録なし)",
 };
 

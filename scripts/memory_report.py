@@ -153,11 +153,13 @@ def _fixed(lt: LongTermStore, limit_tokens: int, today: date) -> list[str]:
 
 def _usage(c: sqlite3.Connection) -> list[str]:
     """使われ方: 参照履歴(recall_traces)から。"""
-    turns = c.execute("SELECT COUNT(DISTINCT turn_id) FROM recall_traces").fetchone()[0]
+    # 手元の資料(知識)は記憶ではないので数えない
+    memories = "FROM recall_traces WHERE slot<>'knowledge'"
+    turns = c.execute(f"SELECT COUNT(DISTINCT turn_id) {memories}").fetchone()[0]
     lines = ["## 使われ方(参照履歴)", "", f"- 記憶を入れた返答: {turns} 回"]
     if not turns:
         return lines
-    slots = dict(c.execute("SELECT slot, COUNT(*) FROM recall_traces GROUP BY slot").fetchall())
+    slots = dict(c.execute(f"SELECT slot, COUNT(*) {memories} GROUP BY slot").fetchall())
     total = sum(slots.values())
     shares = "・".join(
         f"{SLOT.get(k, k)} {percent(slots[k], total)}"

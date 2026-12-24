@@ -6,6 +6,23 @@ import { openExternal, shortDate, type SourceSet } from "./sources";
  * (返答の中にエヴァが書いた URL はリンクにしない。怪しいサイトへの誘導を防ぐため)
  */
 export function SourceList({ set }: { set: SourceSet }) {
+  if (set.tool_id === "knowledge") {
+    // 手元の資料(知識)を使った返答。ネットには出ていないので、リンクではなくファイルの場所を出す
+    return (
+      <div className="sources">
+        <p className="sources__query">手元の資料</p>
+        <ol className="sources__list">
+          {set.sources.map((s) => (
+            <li key={s.n} className="sources__file" title={s.domain}>
+              <span className="sources__n">[{s.n}]</span>
+              <span className="sources__title">{s.title}</span>
+              <span className="sources__domain">{s.domain}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
+    );
+  }
   return (
     <div className="sources">
       <p className="sources__query">

@@ -29,6 +29,7 @@ export type WindowKeyAction =
   | "memory-tab-2"
   | "memory-tab-3"
   | "memory-tab-4"
+  | "memory-tab-5"
   | "approval"; // 承認カードのボタン(Tab で選んで Enter。一覧に出すだけ)
 
 /** キーの決まり。code はキーボードの場所(配列や Shift で字が変わっても同じ) */
@@ -138,22 +139,29 @@ export const WINDOW_KEYS: readonly WindowKey[] = [
     action: "memory-tab-2",
     scope: "memory",
     keys: "Ctrl+2",
-    label: "確認待ち",
+    label: "知識(手元の資料)",
     match: [{ code: "Digit2", ctrl: true }],
   },
   {
     action: "memory-tab-3",
     scope: "memory",
     keys: "Ctrl+3",
-    label: "様子(気持ち・夜の振り返り・申し送り)",
+    label: "確認待ち",
     match: [{ code: "Digit3", ctrl: true }],
   },
   {
     action: "memory-tab-4",
     scope: "memory",
     keys: "Ctrl+4",
-    label: "記録(参照履歴・変更の記録・不具合の記録)",
+    label: "様子(気持ち・夜の振り返り・申し送り)",
     match: [{ code: "Digit4", ctrl: true }],
+  },
+  {
+    action: "memory-tab-5",
+    scope: "memory",
+    keys: "Ctrl+5",
+    label: "記録(参照履歴・変更の記録・不具合の記録)",
+    match: [{ code: "Digit5", ctrl: true }],
   },
 ];
 

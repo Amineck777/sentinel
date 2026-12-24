@@ -83,6 +83,10 @@ class _Exporter(Protocol):
     async def run_nightly(self) -> dict[str, Any] | None: ...
 
 
+class _Knowledge(Protocol):
+    async def run_nightly(self) -> dict[str, Any] | None: ...
+
+
 class Paused(Exception):
     """チャットが始まったので、手順の途中で止める(続きは次に空いたとき)。"""
 
@@ -113,6 +117,7 @@ class ReflectionService:
         data_dir: Path,
         organizer: _Organizer | None = None,
         exporter: _Exporter | None = None,
+        knowledge: _Knowledge | None = None,
         hub: EventHub | None = None,
         presence_idle: Callable[[datetime], float | None] = lambda now: None,
         wake_time: str = "07:00",
@@ -126,6 +131,7 @@ class ReflectionService:
         self._memory = memory
         self._organizer = organizer
         self._exporter = exporter
+        self._knowledge = knowledge
         self._llm = llm
         self._cfg = cfg
         self._hub = hub
@@ -403,7 +409,8 @@ class ReflectionService:
 
     async def _step_memory(self, ctx: _Ctx) -> str:
         """2. 記憶を片付ける: 記憶づくりの積み残し → たまった関係の推測 → 整理係を1回
-        (今日まだ動いていなければ)→ 記憶の書き出し(書き出し先を決めてあれば、変わった分だけ)。
+        (今日まだ動いていなければ)→ 記憶の書き出し(書き出し先を決めてあれば、変わった分だけ)
+        → 手元の資料の読み直し(フォルダを選んであれば、変わった分だけ)。
 
         推測と整理係は、合わせて memory_minutes 分まで。残りは次の夜に続ける
         (済んだ記憶・済んだ組には印が付いているので、二度は聞かない)。
@@ -429,6 +436,15 @@ class ReflectionService:
                 # 外付けドライブが外れているなどで書けなくても、振り返りの残りは続ける
                 log.exception("記憶の書き出しに失敗しました")
                 out["export"] = "failed"
+        if self._knowledge is not None:
+            try:
+                got = await self._knowledge.run_nightly()
+                out["knowledge"] = "off" if got is None else got["read"] + got["removed"]
+            except Exception:
+                log.exception("手元の資料の読み直しに失敗しました")
+                out["knowledge"] = "failed"
+            if self._chat.is_generating():
+                raise Paused
         return "done"
 
     async def _organize(self, deadline: float, out: dict[str, Any]) -> str:

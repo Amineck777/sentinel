@@ -43,7 +43,7 @@ describe("窓の中のキーの表", () => {
 
   it("記憶の窓は Ctrl+数字でタブを切り替える(字を打っている途中でも)", () => {
     expect(findWindowKey("memory", key("Digit1", { ctrlKey: true }))).toBe("memory-tab-1");
-    expect(findWindowKey("memory", key("Digit4", { ctrlKey: true }), true)).toBe("memory-tab-4");
+    expect(findWindowKey("memory", key("Digit5", { ctrlKey: true }), true)).toBe("memory-tab-5");
     expect(findWindowKey("memory", key("Digit1"))).toBeNull();
   });
 

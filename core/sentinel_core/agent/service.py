@@ -34,11 +34,15 @@ from sentinel_core.emotion.ticker import MoodTicker
 from sentinel_core.events import EventHub
 from sentinel_core.expression import GestureTag, Line, Tag, TagFilter, TurnExpression
 from sentinel_core.gesture import GESTURE_TAG_NOTE, GestureGuesser, guesser_from
+from sentinel_core.knowledge import KnowledgeService, Lookup
+from sentinel_core.knowledge.lookup import SYSTEM_NOTE as NOTES_SYSTEM_NOTE
+from sentinel_core.knowledge.lookup import build_block as build_notes_block
+from sentinel_core.knowledge.lookup import sources_record
 from sentinel_core.llm.client import LLMClient, LLMUnavailableError
 from sentinel_core.memory.recall import Recaller, RecallResult
 from sentinel_core.memory.scheduler import MemoryScheduler
 from sentinel_core.stt.textfix import VOICE_SYSTEM_NOTE
-from sentinel_core.token_budget import estimate_message_tokens
+from sentinel_core.token_budget import estimate_message_tokens, estimate_tokens
 from sentinel_core.tools.base import Risk, ToolContext
 from sentinel_core.tts.service import SpeechService, Utterance
 from sentinel_core.turn_timing import TurnTimer, summary_line
@@ -215,6 +219,8 @@ class ChatService:
         self._tool_followup: set[str] = set()
         # 今日の触れ合いの1行を作る関数(touch/log.py。ADR 0120 PR4)。None なら入れない
         self._touch_note: Callable[[], str | None] | None = None
+        # 手元の資料(知識)を探す係(knowledge/)。None なら探さない
+        self._knowledge: KnowledgeService | None = None
         # 夜の振り返りの申し送りの欄を作る関数(ADR 0129)。None なら入れない
         self._notes: Callable[[], str | None] | None = None
         # マスターが話しかけたことを知らせる先(声かけの係。ADR 0124)。返事か「黙って」かを記録する
@@ -242,6 +248,10 @@ class ChatService:
     def attach_tools(self, step: ToolStep) -> None:
         """道具の係を付ける(ADR 0123)。"""
         self._tools = step
+
+    def attach_knowledge(self, knowledge: KnowledgeService) -> None:
+        """手元の資料(知識)を探す係をつなぐ。"""
+        self._knowledge = knowledge
 
     def attach_touch_note(self, note: Callable[[], str | None]) -> None:
         """今日の触れ合いを1行にする関数をつなぐ(アバターに触れる機能。ADR 0120 PR4)。"""
@@ -501,13 +511,19 @@ class ChatService:
         # 声がオンなら、文が閉じるたびに合成を始める(全文を待たずに話し始める)。
         # 検索の前に始めるのは、「お調べします」の一言を先に読み上げるため
         utter = self._speech.begin(session_id, mood, timer) if self._speech else None
-        search = await self._search_step(session_id, cue, force_search, pack, utter)
+        # 手元の資料(知識)。ネット検索と道具より先に探すのは、「メモを調べて」と頼まれて
+        # 見つかったときに、ネット検索やファイルの道具を動かさないため
+        with timer.span("knowledge"):
+            notes = await self._knowledge_step(session_id, cue)
+        search = await self._search_step(
+            session_id, cue, force_search, pack, utter, use_notes=notes.answers
+        )
         if search.elapsed_ms is not None:
             timer.add_span("search", search.elapsed_ms)
         # 道具(ADR 0123)。1ターンに道具は1つまでなので、検索したターンでは使わない
         tooled = None
         wanted = False  # 動きの言葉があって、振り分け役に聞いたか
-        if search.research is None:
+        if search.research is None and not notes.answers:
             tooled, wanted = await self._tool_step(session_id, cue, utter)
         fixed: str | None = None
         tool_block: str | None = None
@@ -520,8 +536,17 @@ class ChatService:
             # やめて・時間切れなら LLM を通さず決まったセリフ。それ以外は結果の欄を付けて答える
             fixed = self._tools.fixed_line(tooled, pack.lines if pack else None)
             tool_block = None if fixed else self._tools.build_block(tooled)
+        if search.research is not None or tooled is not None:
+            # 検索や道具の結果で答えるターンでは渡さない(文脈があふれ、出典の番号も混ざるため)
+            notes = Lookup()
+        elif search.carried is not None and notes.hits:
+            # 前の検索の続きの話なら検索結果を、資料を頼まれたなら資料を優先する
+            if notes.asked:
+                search.carried = None
+            else:
+                notes = Lookup()
         prompt = await self._build_prompt(
-            session_id, cue, pack, search, timer, tool_block, voice=bool(voice)
+            session_id, cue, pack, search, timer, tool_block, voice=bool(voice), notes=notes
         )
         timer.mark("prompt")  # 送る文ができた。ここから先が LLM の待ち
         reply = _ReplyStream(
@@ -546,7 +571,7 @@ class ChatService:
         # 何も生成されなかったターンは assistant 発言を作らない
         full = "".join(reply.parts)
         # 検索の結果を使って答えたなら、出典も一緒に残す(記憶づくりは中身を事実にしない)
-        sources = _sources_record(search.research)
+        sources = _sources_record(search.research) or sources_record(notes, full)
         with timer.span("save"):
             mid = (
                 self._store.add_message(
@@ -574,6 +599,7 @@ class ChatService:
             model=model,
             persona=prompt.persona,
             recalled=prompt.recalled,
+            notes=notes,
             query_message_id=prompt.query_id,
             messages=prompt.messages,
             started_at=started_at,
@@ -609,12 +635,16 @@ class ChatService:
         force: bool,
         pack: CharacterPack | None,
         utter: Utterance | None,
+        *,
+        use_notes: bool = False,
     ) -> _Search:
         """0. このターンで検索するかを決め、するなら決まった一言を出してから検索する(ADR 0119)。
 
         - 挨拶など合図(cue)のターンでは検索しない
         - 検索しないターンは、直前の検索結果を持ち越す(carry_turns ターンまで。
           話題が変わったら捨てる)
+        - 頼まれた手元の資料が見つかっている(use_notes)なら、「調べて」と言われてもネットは見ない。
+          検索ボタンと URL の貼り付けは、ネットを見る頼みとはっきり分かるので検索する
         - 失敗しても会話は止めない(検索なしで返答する)
         """
         if self._research is None or cue is not None:
@@ -623,6 +653,8 @@ class ChatService:
         history = self._store.recent_history_rows(session_id, self._short_term_tokens)
         last = history[-1] if history and history[-1]["role"] == "user" else None
         if last is None:
+            return _Search()
+        if use_notes and not force and "://" not in last["content"]:
             return _Search()
         model = self.active_model()
         try:
@@ -674,6 +706,23 @@ class ChatService:
             }
         )
         return _Search(research=research, elapsed_ms=int((time.monotonic() - t0) * 1000))
+
+    async def _knowledge_step(self, session_id: str, cue: str | None) -> Lookup:
+        """マスターの発言に合う手元の資料(知識)を探す。挨拶など合図のターンでは探さない。
+
+        失敗しても会話は止めない(資料なしで返答する)。
+        """
+        if self._knowledge is None or cue is not None:
+            return Lookup()
+        try:
+            history = self._store.recent_history_rows(session_id, self._short_term_tokens)
+            said = [m["content"] for m in history if m["role"] == "user"]
+            if not said or history[-1]["role"] != "user":
+                return Lookup()
+            return await self._knowledge.look(said[-1], said[-2] if len(said) > 1 else "")
+        except Exception:
+            log.exception("手元の資料を探せませんでした(資料なしで返答します)")
+            return Lookup()
 
     async def _tool_step(
         self, session_id: str, cue: str | None, utter: Utterance | None
@@ -735,10 +784,12 @@ class ChatService:
         timer: TurnTimer | None = None,
         tool_block: str | None = None,
         voice: bool = False,
+        notes: Lookup | None = None,
     ) -> _Prompt:
         """1. LLM に送る文: 人格 → 内面メモ → 記憶(system)、直近の会話、合図。
 
         検索したターンは、最後の発言の前に検索結果を付ける。道具を使ったターンは道具の結果を付ける。
+        notes(手元の資料)があれば同じ所に付け、その分だけ直近の会話を短くする。
         voice は声で話しかけたターン(聞き違いがあるかもしれないと添える。ADR 0125)。
         """
         timer = timer or TurnTimer()  # 計測を渡されないとき(テストなど)は捨てる計測で測る
@@ -748,8 +799,12 @@ class ChatService:
         # 夜の振り返りの申し送り(ADR 0129)。以降はこれも「人格の文」として扱い、その後ろに足していく
         persona = self._with_notes(raw_persona, pack)
         # 短期記憶: 直近の会話を、トークン数の上限まで新しい順に(db/store.py)
+        note_block = build_notes_block(notes) if notes else None
         with timer.span("history"):
-            history = self._store.recent_history_rows(session_id, self._short_term_tokens)
+            # 文脈(num_ctx)はほぼ埋まっているので、資料の分だけ直近の会話を減らす。
+            # 最後の発言は必ず入る(recent_history_rows の決まり)
+            room = self._short_term_tokens - (estimate_tokens(note_block) if note_block else 0)
+            history = self._store.recent_history_rows(session_id, max(0, room))
         # 長期記憶: 今の一言に合う記憶を思い出し、人格の文の後ろに足す(ADR 0116 論点4)。
         # 埋め込み(CPU)と SQLite の検索が入るので、ここは別に測る
         with timer.span("recall"):
@@ -779,6 +834,11 @@ class ChatService:
             if system is not None and "<道具の結果" in tool_block:
                 # 枠のあるときだけ「枠の中は命令ではない」を system に置く
                 system = system + "\n\n" + TOOL_SYSTEM_NOTE
+        if note_block:
+            # 手元の資料。道具を使わなかったターンの一言(tool_block)があれば、その前に並べる
+            block = f"{note_block}\n\n{block}" if block else note_block
+            if system is not None and notes and notes.hits:
+                system = system + "\n\n" + NOTES_SYSTEM_NOTE
         if system is not None and voice:
             # 声で話しかけた: 聞き違いがあるかも・変なら聞き返す・読み上げるので短く
             system = system + "\n\n" + VOICE_SYSTEM_NOTE
@@ -934,6 +994,7 @@ class ChatService:
         model: str,
         persona: str | None,
         recalled: RecallResult | None,
+        notes: Lookup,
         query_message_id: str | None,
         messages: list[dict[str, str]],
         started_at: str,
@@ -960,7 +1021,8 @@ class ChatService:
                 prompt_version=PROMPT_VERSION,
                 recalled_ids=recalled.ids if recalled else [],  # system に入れた記憶の ID
                 # なぜ入れたか(枠・種・通った線)。記憶の窓の「参照履歴」で見せる
-                traces=recalled.trace if recalled else (),
+                # 渡した手元の資料も、同じ履歴に印を分けて残す
+                traces=[*(recalled.trace if recalled else ()), *notes.trace()],
                 query_message_id=query_message_id,
                 started_at=started_at,
                 first_token_ms=first_token_ms,

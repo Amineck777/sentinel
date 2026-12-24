@@ -94,6 +94,9 @@ export function TraceView(props: {
                   {(t.n_related ?? 0) > 0 && (
                     <span className="mem-badge mem-trail">関係から {t.n_related}</span>
                   )}
+                  {(t.n_knowledge ?? 0) > 0 && (
+                    <span className="mem-badge">資料 {t.n_knowledge}</span>
+                  )}
                   {t.error && <span className="mem-error">エラー</span>}
                 </span>
               </button>
@@ -113,7 +116,7 @@ export function TraceView(props: {
   );
 }
 
-const SLOT_ORDER: TraceSlot[] = ["search", "related", "fixed", "unknown"];
+const SLOT_ORDER: TraceSlot[] = ["knowledge", "search", "related", "fixed", "unknown"];
 
 function TracePanel(props: {
   trace: Trace;
@@ -193,6 +196,21 @@ function TraceRow(props: {
 }) {
   const { item, inferred, onOpen } = props;
   const deleted = item.status === "deleted";
+  if (item.slot === "knowledge") {
+    // 手元の資料。記憶ではないので詳細は開かない(中身は「知識」タブで見る)
+    return (
+      <li className="mem-trace__item">
+        <div className="mem-trace__pick">
+          <span className={deleted ? "mem-dim" : ""}>
+            {deleted ? "(今は無い、または書き直された資料)" : item.label}
+          </span>
+          {item.score != null && (
+            <span className="mem-item__meta">近さ {item.score.toFixed(2)}</span>
+          )}
+        </div>
+      </li>
+    );
+  }
   return (
     <li className="mem-trace__item">
       <button
