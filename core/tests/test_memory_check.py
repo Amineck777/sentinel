@@ -242,6 +242,11 @@ def test_load_questions_drops_deleted_and_blank(tmp_path: Path):
 
 
 def test_overrides_accepts_only_recall_settings():
+    two = ["memory.recall_max_episodes=5", "memory.recall_keyword_topic_only=true"]
+    first, second = {"recall_max_episodes": 5}, {"recall_keyword_topic_only": True}
+    assert rt.variants(two, each=True) == [first, second, {**first, **second}]
+    assert rt.variants(two, each=False) == [{**first, **second}]
+    assert rt.variants([], each=True) == []
     assert rt.overrides(["memory.recall_max_distance=0.5"]) == {"recall_max_distance": 0.5}
     for bad in ("memory.recall_max_distans=0.5", "llm.chat_model=x", "memory.dedup_max_distance"):
         with pytest.raises(SystemExit):

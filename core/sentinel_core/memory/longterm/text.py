@@ -58,6 +58,24 @@ def _grams(text: str) -> set[str]:
     return {text[i : i + 3] for i in range(len(text) - 2)}
 
 
+# どの話にも出てくる、時を表す言葉。これで探すと「今日は〜」と書いた記憶が何でも当たる
+_COMMON_WORDS = re.compile(r"今日|明日|昨日|今朝|今夜|今度|最近|今週|来週|先週|週末|時間|何時")
+_HIRAGANA_ONLY = re.compile(r"[\u3041-\u309fー]+")
+
+
+def topic_terms(query: str) -> tuple[list[str], list[str]]:
+    """query_terms から、話題を表さない検索語を除いたもの。
+
+    - 時を表す言葉は、探す前に取り除く
+    - ひらがなだけの3文字(「しよう」「かった」「ってき」)は、ほとんどが言い回しなので使わない。
+      ひらがなの名前(「りんご」など)も外れるが、そちらは意味の検索で拾える
+    """
+    trigrams, short = query_terms(_COMMON_WORDS.sub(" ", query))
+    return [t for t in trigrams if not _HIRAGANA_ONLY.fullmatch(t)], [
+        w for w in short if not _HIRAGANA_ONLY.fullmatch(w)
+    ]
+
+
 def query_terms(query: str) -> tuple[list[str], list[str]]:
     """検索語を作る。(3文字の窓の一覧, 2文字のかたまりの一覧)。
 

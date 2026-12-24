@@ -88,6 +88,11 @@ DEFAULTS: dict[str, Any] = {
         "recall_related_max": 3,
         "recall_related_min_score": 0.25,
         "recall_inferred_weight": 0.5,
+        # 想起枠に入れる出来事の件数の上限(トークンの上限 recall_tokens も別に効く)
+        "recall_max_episodes": 3,
+        # キーワード検索で、どの話にも出る言葉(「今日は」「しよう」)を使わない。
+        # 測って良ければ True を既定にする(MAINTENANCE「記憶の調子を測る」)
+        "recall_keyword_topic_only": False,
         # しまった記憶(段階5)の検索の点に掛ける数。0 なら、しまった記憶は思い出さない
         "recall_archived_weight": 0.5,
         # 新しい事実と既存の事実の距離がこれ以下なら、同じ事実の言い換えとして1つにまとめる。

@@ -70,6 +70,8 @@
 | 設定(`memory.`) | 今の値 | 何が変わるか | 見直す目安 |
 |---|---|---|---|
 | `recall_max_distance` | 0.55 | 意味の検索で拾う遠さ。下げると関係の薄い記憶が混ざりにくく、上げると言い換えに届く | 関係ない話を持ち出す → 0.5 前後へ下げる。言い換えで思い出せない → 0.6 へ上げる |
+| `recall_max_episodes` | 3 | 話題に近い記憶のうち、出来事を何件まで入れるか | 前の会話のことを思い出せない → 5 へ(下の測定の記録を見る) |
+| `recall_keyword_topic_only` | false | キーワード検索で「今日は」「しよう」のような、どの話にも出る言葉を使わない。言葉の一覧は `memory/longterm/text.py` の `_COMMON_WORDS` | 関係ない話を持ち出す → true へ |
 | `dedup_max_distance` | 0.08 | 意味がほぼ同じ事実を1つにまとめる距離。0 でまとめない | 言い換えの重複が多い → 0.1 前後へ。別の事実がまとめられて消えた → 下げる |
 | `fixed_tokens` / `recall_tokens` | 300 / 700 | 毎回入れる大事な事実と、話題に近い記憶の量 | 記憶が増えて大事な事実が入りきらない、または返答が遅い |
 | `short_term_tokens` | 2500 | 直近の会話をそのまま渡す量 | `num_ctx` を上げたら一緒に増やす |
@@ -405,6 +407,22 @@ core\.venv\Scripts\python.exe scripts\recall_test.py models qwen3-embedding:0.6b
 ```
 
 同じ近さでも距離の値はモデルごとに違うので、距離の上限を4通りずつ試す(`--distances` で変えられる)。表の下の「探したい記憶まで」と「日常の一言にいちばん近い記憶」の距離が離れているモデルほど、線を引きやすい。モデルを替えるときは `recall_max_distance` だけでなく、`dedup_max_distance`・`similar_max_distance`・`infer_max_distance`・`organize_*_max_distance` も距離の値なので見直す。
+
+**測定の記録**
+
+| 日付 | 設定 | 入った(事実 / 出来事 / 人・もの) | 混ざりもの | 決めたこと |
+|---|---|---|---|---|
+| 2026-12-23 | 今の設定(embeddinggemma・0.55) | 21/30(14/15・3/9・4/6) | 25 / 39 | 基準 |
+| 2026-12-23 | embeddinggemma・0.35 | 18/30(11/15・3/9・4/6) | 26 / 39 | 距離を絞っても混ざりものは減らない |
+| 2026-12-23 | embeddinggemma・0.65 | 22/30(15/15・3/9・4/6) | 36 / 51 | 当たりは誤差の差で、混ざりものが増える |
+| 2026-12-23 | qwen3-embedding:0.6b・0.55 | 22/30(14/15・4/9・4/6) | 33 / 50 | 替えない(1回 122 ms と遅い) |
+| 2026-12-23 | bge-m3・0.45 | 23/30(15/15・4/9・4/6) | 55 / 87 | 替えない(混ざりものが倍) |
+
+出来事の上限と、キーワード検索の言葉の選び方を比べる(1つずつと、両方):
+
+```powershell
+core\.venv\Scripts\python.exe scripts\recall_test.py run --each --set memory.recall_max_episodes=5 --set memory.recall_keyword_topic_only=true
+```
 
 置き場所はどれも `{APP_DATA}\memory_check\` と `{APP_DATA}\recall_test\`。画面に出る数字の要約は貼ってよいが、この2つのフォルダの中身には記憶の文が入っている。
 

@@ -37,6 +37,8 @@ memory:                               # 会話の記憶(docs/adr/0116)
   recall_related_max: 3               # 関係をたどって足す記憶の数の上限。0 でたどらない
   recall_related_min_score: 0.25      # たどった先の点(いちばん良い検索結果 = 1)がこれ未満なら足さない
   recall_inferred_weight: 0.5         # AI の推測の線(まだ確かめていない)の効き。確かめた線は 1
+  recall_max_episodes: 3              # 話題に近い記憶のうち、出来事を何件まで入れるか
+  recall_keyword_topic_only: false    # キーワード検索で「今日は」「しよう」のようなどの話にも出る言葉を使わない
   recall_archived_weight: 0.5         # しまった記憶(長く使っていない・期限切れ)の検索の点に掛ける数。0 なら思い出さない
   dedup_max_distance: 0.08            # 事実どうしの距離がこれ以下なら、同じ事実の言い換えとしてまとめる。0 でまとめない
   similar_max_distance: 0.4           # 記憶のグラフで「意味が近い」線を張る距離の上限。0 で張らない
