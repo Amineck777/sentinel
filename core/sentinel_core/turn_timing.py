@@ -27,6 +27,7 @@ LABELS: dict[str, str] = {
     "history": "履歴",
     "recall": "記憶",
     "affect": "内面",
+    "knowledge": "手元の資料探し",
     "prompt": "送る文の完成",
     "llm_first": "LLM最初の字",
     "first_token": "画面に最初の字",

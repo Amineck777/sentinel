@@ -158,6 +158,16 @@ reflection:                           # 夜の振り返り(docs/adr/0129)。使�
   lora_good_min_score: 4              # よい返事に選ぶ審査の点の下限(1〜5)
   diary_max_chars: 200                # 今日の振り返り(エヴァの言葉)の長さの上限(文字)
 
+knowledge:                            # 手元の資料(知識)。読むフォルダと使い方は画面(歯車 → エヴァの行動 → 記憶と知識)
+  chunk_tokens: 400                   # 1つの塊の大きさの上限(トークン)。変えると全部分け直す
+  context_tokens: 500                 # 返事に渡す資料の上限(トークン)。その分だけ直近の会話を短くする
+  max_distance: 0.45                  # 頼まれていないとき、意味の距離がこれ以下の資料だけ使う
+  asked_max_distance: 0.65            # 「メモを見て」と頼まれたときの距離の上限
+  max_files: 2000                     # 読むファイルの数の上限
+  max_total_mb: 20                    # 読むファイルの合計の大きさの上限(MB)
+  startup_delay_sec: 90               # 起動してから読み直しを始めるまでの秒数(先読みの邪魔をしない)
+  night_minutes: 10                   # 夜の振り返りの中で、読み直しにかける時間の上限(分)
+
 stt:                                  # 音声入力(docs/adr/0125)。使う/キー/聞き方は画面(歯車 → 声で話す)
   engine: "sherpa_onnx"               # sherpa_onnx / none
   model: "qwen3-asr-0.6b"             # qwen3-asr-0.6b / qwen3-asr-1.7b / whisper-turbo / sense-voice(scripts/bench_stt.py で比べて決める)

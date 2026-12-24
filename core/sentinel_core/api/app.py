@@ -24,6 +24,7 @@ from sentinel_core.api.http import (
     approvals,
     characters,
     chat,
+    knowledge,
     memory,
     memory_export,
     memory_window,
@@ -43,6 +44,7 @@ from sentinel_core.db import Store
 from sentinel_core.emotion.engine import AffectEngine, params_resolver
 from sentinel_core.emotion.ticker import MoodTicker
 from sentinel_core.events import EventHub
+from sentinel_core.knowledge import KnowledgeConfig, KnowledgeService
 from sentinel_core.llm.client import LLMClient
 from sentinel_core.llm.openai_compat import OpenAICompatClient
 from sentinel_core.memory.embedder import Embedder, OllamaEmbedder, ollama_base
@@ -126,6 +128,7 @@ def create_app(
     _wire_tools(app, settings, search_provider, search_fetcher)
     _wire_proactive(app, settings)
     _wire_export(app)
+    _wire_knowledge(app, settings)
     _wire_reflection(app, settings)
     _wire_stt(app, settings, stt, stt_mic, stt_detector)
     _wire_startup(app, settings)
@@ -143,6 +146,7 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
         app.state.mood.start()  # 1分ごとに気分(脳波モード)を画面へ知らせる
         app.state.proactive.start()  # 30秒ごとに、話しかけるきっかけがあるか見回る
         app.state.reflection.start()  # 1分ごとに、夜の振り返りを始めてよいか見る
+        app.state.knowledge.start()  # 少し待ってから、手元の資料の変わった分を読み直す
         app.state.startup.memory_ready()  # 起動画面の「記憶」の段階を済みにする
         app.state.startup.start()  # 裏でエヴァ(LLM と声)の先読みを始める。待たない
         yield
@@ -153,6 +157,7 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
         await app.state.reflection.aclose()  # 途中の回は paused で残り、次に空いたとき続ける
         app.state.timers.cancel_all()  # 動いているタイマーは閉じるときに捨てる(覚えておかない)
         await app.state.mood.aclose()
+        await app.state.knowledge.aclose()  # 読み直しの途中なら止める(続きは次の起動で)
         # 終了時: 残りの記憶づくりを時間を区切って試みる(間に合わなければ次の起動時に作る)
         await app.state.memory.aclose(
             flush_timeout=float(settings.data["memory"]["extract_on_exit_timeout_sec"])
@@ -571,6 +576,18 @@ def _wire_export(app: FastAPI) -> None:
     )
 
 
+def _wire_knowledge(app: FastAPI, settings: Settings) -> None:
+    """手元の資料(知識)の係。書き出し先を読まないよう書き出しの後、夜に動かすため振り返りの前。"""
+    app.state.knowledge = KnowledgeService(
+        app.state.store,
+        app.state.embedder,
+        KnowledgeConfig.from_dict(settings.data["knowledge"]),
+        skip=app.state.memory_export.settings.folder,
+        is_busy=app.state.chat.is_generating,
+    )
+    app.state.chat.attach_knowledge(app.state.knowledge)
+
+
 def _wire_reflection(app: FastAPI, settings: Settings) -> None:
     """夜の振り返りの係(ADR 0129)。記憶・感情・声かけの係ができてから作る。"""
     affect_cfg = settings.data["affect"]
@@ -585,6 +602,7 @@ def _wire_reflection(app: FastAPI, settings: Settings) -> None:
         data_dir=settings.data_dir,
         organizer=app.state.organizer,
         exporter=app.state.memory_export,
+        knowledge=app.state.knowledge,
         hub=app.state.hub,
         # PC を触っていないか(シェルの知らせ。声かけの係が持っている)
         presence_idle=proactive.idle_minutes,
@@ -681,6 +699,7 @@ def _include_routers(app: FastAPI, token: str) -> None:
     app.include_router(memory.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(memory_window.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(memory_export.router, prefix="/v1", dependencies=[Depends(guard)])
+    app.include_router(knowledge.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(affect.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(search.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(approvals.router, prefix="/v1", dependencies=[Depends(guard)])

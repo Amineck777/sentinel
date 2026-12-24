@@ -239,6 +239,8 @@ class ViewsMixin:
                     ).fetchall()
                 )
                 _turn_texts(r, _PREVIEW_CHARS)
+                # 手元の資料(知識)は記憶ではないので、別に数える
+                r["n_knowledge"] = counts.pop("knowledge", 0)
                 traced = sum(counts.values())
                 # 段階4より前の返答は、なぜ入れたかの記録が無い(入れた記憶の ID だけある)
                 r["traced"] = traced > 0
@@ -278,7 +280,10 @@ class ViewsMixin:
             for it in items:
                 it["edge_ids"] = json_str_list(it["edge_ids"])
                 edge_ids += [e for e in it["edge_ids"] if e not in edge_ids]
-                node = _node_brief(c, it["item_id"])
+                if it["slot"] == "knowledge":
+                    node = _knowledge_brief(c, it["item_id"])
+                else:
+                    node = _node_brief(c, it["item_id"])
                 it.update(label=node["label"], kind=node["kind"], status=node["status"])
                 it.setdefault("item_type", _item_type_of(node["kind"]))
                 for side in ("seed", "via"):
@@ -293,7 +298,7 @@ class ViewsMixin:
                     (e,),
                 )
             ]
-        nodes = {it["item_id"] for it in items}
+        nodes = {it["item_id"] for it in items if it["slot"] != "knowledge"}
         seeds = {it["seed_id"] for it in items if it.get("seed_id")}
         vias = {it["via_id"] for it in items if it.get("via_id")}
         return {
@@ -375,6 +380,18 @@ def _turn_texts(turn: dict[str, Any], limit: int) -> None:
         text = turn.get(key)
         if text and len(text) > limit:
             turn[key] = text[: limit - 1] + "…"
+
+
+def _knowledge_brief(c: sqlite3.Connection, chunk_id: str) -> dict[str, Any]:
+    """手元の資料の塊1つ(題名 › 見出し)。読み直して中身が変わっていれば deleted。"""
+    row = c.execute(
+        "SELECT d.title, k.heading FROM knowledge_chunks k "
+        "JOIN knowledge_docs d ON d.id=k.doc_id WHERE k.id=?",
+        (chunk_id,),
+    ).fetchone()
+    if row is None:
+        return {"kind": None, "label": None, "status": "deleted"}
+    return {"kind": None, "label": " › ".join(x for x in row if x), "status": "active"}
 
 
 def _node_brief(c: sqlite3.Connection, node_id: str) -> dict[str, Any]:

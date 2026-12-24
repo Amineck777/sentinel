@@ -33,6 +33,7 @@ class JobsMixin(StoreBase):
 
         検索の結果を使って答えた返答(messages.sources あり。ADR 0119)は、中身の代わりに
         「何を調べて伝えたか」だけにする。ネットの話をマスターの事実として覚えないため。
+        手元の資料(knowledge/)を使った返答も同じ。
         """
         mark = self.watermark(session_id)
         with self._tx() as c:
@@ -156,6 +157,9 @@ def _searched_summary(sources_json: str) -> str:
         data = json.loads(sources_json)
     except (TypeError, ValueError):
         data = {}
+    if isinstance(data, dict) and data.get("tool_id") == "knowledge":
+        names = "、".join(f"「{s.get('title')}」" for s in data.get("sources") or [])
+        return f"(手元の資料{names}を見て、その内容をマスターに伝えた)"
     query = data.get("query") if isinstance(data, dict) else None
     if query:
         return f"(ネットで「{query}」を調べて、その結果をマスターに伝えた)"

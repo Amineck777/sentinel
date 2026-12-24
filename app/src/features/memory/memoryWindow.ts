@@ -8,13 +8,14 @@ import type { Item, ItemType } from "./memoryApi";
 // --- タブ ---
 
 /**
- * 使う目的ごとの4つ。並びがそのまま Ctrl+1〜4 になる。
+ * 使う目的ごとの5つ。並びがそのまま Ctrl+1〜5 になる。
  * - memory: 記憶そのもの(一覧とグラフ)
+ * - knowledge: 手元の資料(メモやマニュアル)。マスターについての記憶とは混ぜないので別にする
  * - inbox: マスターが決めること(整理の提案・人格の手直し・学習データの候補)
  * - inner: キャラの内面(気持ち・夜の振り返り・申し送り)。見るだけ
  * - logs: 仕組みの記録(参照履歴・変更の記録・不具合の記録)。ふだんは見ないので右端に置く
  */
-export const MEMORY_TABS = ["memory", "inbox", "inner", "logs"] as const;
+export const MEMORY_TABS = ["memory", "knowledge", "inbox", "inner", "logs"] as const;
 export type MemoryTab = (typeof MEMORY_TABS)[number];
 
 /** タブに出す名前。内面のタブはキャラの名前を付ける(汎用モードなら「キャラの様子」) */
@@ -22,6 +23,8 @@ export function memoryTabLabel(tab: MemoryTab, characterName: string | null): st
   switch (tab) {
     case "memory":
       return "記憶";
+    case "knowledge":
+      return "知識";
     case "inbox":
       return "確認待ち";
     case "inner":

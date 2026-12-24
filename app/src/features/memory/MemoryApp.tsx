@@ -10,6 +10,7 @@ import { GraphView, type Highlight } from "./GraphView";
 import { InboxView, useInboxCount } from "./InboxView";
 import { ExportMenu } from "./ExportMenu";
 import { ItemList, LIST_LIMIT } from "./ItemList";
+import { KnowledgeView } from "./KnowledgeView";
 import { call, post, type Done, type Item, type ItemType, type StatusFilter } from "./memoryApi";
 import { ProblemsView } from "./ProblemsView";
 import {
@@ -26,9 +27,10 @@ import { TraceView } from "./TraceView";
 /**
  * 記憶の窓(memory.html)。チャット窓の上の帯の「記憶」ボタンで開く別窓。
  *
- * タブは使う目的ごとの4つ(memoryWindow.ts)。機能を足すたびに横に並べて8つになっていたのを、
+ * タブは使う目的ごとの5つ(memoryWindow.ts)。機能を足すたびに横に並べて8つになっていたのを、
  * 2026-12-22 にまとめ直した(記憶まわりの調整 設計書 v0.1 の段5)。
  * - 記憶: 一覧とグラフを切り替えて見る。選んでいる記憶と右の詳細は、切り替えても変わらない
+ * - 知識: 手元の資料として読み込んだファイル
  * - 確認待ち: マスターが決めること。未決の件数をタブに出す
  * - 〇〇の様子: 気持ち・夜の振り返り・申し送り(見るだけ)
  * - 記録: 参照履歴・変更の記録・不具合の記録
@@ -103,6 +105,7 @@ export function MemoryApp() {
     "memory-tab-2": () => setTab(MEMORY_TABS[1]),
     "memory-tab-3": () => setTab(MEMORY_TABS[2]),
     "memory-tab-4": () => setTab(MEMORY_TABS[3]),
+    "memory-tab-5": () => setTab(MEMORY_TABS[4]),
   });
 
   const sort = sorts[itemType];
@@ -274,6 +277,7 @@ export function MemoryApp() {
           )}
         </div>
       )}
+      {tab === "knowledge" && <KnowledgeView core={core} version={version} />}
       {tab === "inbox" && (
         <InboxView
           core={core}
