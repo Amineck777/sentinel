@@ -33,6 +33,7 @@
 | [0127](0127-startup-splash-and-warmup.md) | 起動画面とエヴァの先読み:待ち時間に起動画面を出し、その間に LLM と声を読み込んでおく | Accepted |
 | [0128](0128-hud-theme.md) | HUD テーマ:アプリ全体を起動画面と同じ「暗い地に光る細い線」の見た目にそろえ、いつもの見た目と歯車で切り替える | Accepted |
 | [0129](0129-nightly-reflection.md) | 夜の振り返り:決まった手順をコードが進め、人格は「翌日の申し送り」と「手直しの提案」までにする | Accepted |
+| [0130](0130-memory-tuning-export-knowledge.md) | 記憶の調整:実際の記憶で測ってから直し、Markdown は片道の書き出し、手元の資料は記憶と別の「知識」にする | Accepted |
 
 Proposed はロードマップで決めた方針で、作者の確認後に Accepted に変える。
 0102〜0104 はまだ着手していない(作るときに中身を確かめて Accepted にする)。

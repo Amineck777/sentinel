@@ -258,7 +258,7 @@ class KnowledgeService:
         if not words and look.asked:
             # 「メモを見て」だけなら、何の話かは前の発言にある
             text, words = f"{previous}\n{text}", lookup.topic_words(previous)
-        if not words and not look.asked:
+        if not look.asked and not lookup.has_topic(text):
             return look  # 「うん」「そうだね」のような、話題の無い一言
         vec: list[float] | None = None
         if self._embedder is not None:
