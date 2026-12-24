@@ -594,6 +594,14 @@ def _wire_reflection(app: FastAPI, settings: Settings) -> None:
         # 審査役は評価セットと同じ土台のモデル(自分で自分を採点しない)
         judge_model=str(settings.data["eval"]["judge"]["ollama_model"]) or None,
     )
+    # 記憶の重い仕事は、夜の振り返りが動くときはそちらに任せる(昼の会話と GPU を取り合わない)
+    daytime = bool(settings.data["memory"]["organize_daytime"])
+
+    def night_only() -> bool:
+        return not daytime and app.state.reflection.handles_memory()
+
+    app.state.memory.attach_night(night_only)
+    app.state.organizer.attach_night(night_only)
     # 「今すぐ振り返る」で裏に作ったタスク(終了時に止めるため持っておく)
     app.state.reflection_tasks = set()
     # 話しかけられたら止める(記憶づくりの係が受けている合図をそのまま回してもらう)

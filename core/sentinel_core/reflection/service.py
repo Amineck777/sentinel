@@ -70,9 +70,11 @@ class _Memory(Protocol):
 
     async def run_pending(self) -> dict[str, int]: ...
 
+    async def infer_backlog(self, seconds: float) -> int | None: ...
+
 
 class _Organizer(Protocol):
-    def due(self) -> bool: ...
+    def done_since(self, stamp: str) -> bool: ...
 
     async def run(self, trigger: str = "manual") -> dict[str, Any]: ...
 
@@ -180,6 +182,17 @@ class ReflectionService:
     @property
     def running(self) -> bool:
         return self._job is not None and not self._job.done()
+
+    def handles_memory(self) -> bool:
+        """記憶の重い仕事(関係の推測・整理係)を任せてよいか。
+
+        振り返りが動かない設定・汎用モードでは False(任せると、いつまでも片付かないため)。
+        """
+        return (
+            self._cfg.check_seconds > 0
+            and self.settings.enabled()
+            and self._characters.active_pack() is not None
+        )
 
     # --- いつ始めるか ---
 
@@ -389,20 +402,19 @@ class ReflectionService:
         return "done"
 
     async def _step_memory(self, ctx: _Ctx) -> str:
-        """2. 記憶を片付ける: 記憶づくりの積み残し → 整理係を1回(今日まだ動いていなければ)
-        → 記憶の書き出し(書き出し先を決めてあれば、変わった分だけ)。
+        """2. 記憶を片付ける: 記憶づくりの積み残し → たまった関係の推測 → 整理係を1回
+        (今日まだ動いていなければ)→ 記憶の書き出し(書き出し先を決めてあれば、変わった分だけ)。
 
-        どちらも中身は今のまま呼ぶだけ(記憶の調整は別の作業。ADR 0129 の境目)。
+        推測と整理係は、合わせて memory_minutes 分まで。残りは次の夜に続ける
+        (済んだ記憶・済んだ組には印が付いているので、二度は聞かない)。
         それぞれが自分で記憶づくりの鍵を取る。
         """
         made = await self._memory.run_pending()
         out: dict[str, Any] = {"made": {k: v for k, v in made.items() if v}}
-        if self._organizer is not None and self._organizer.due():
-            res = await self._organizer.run("night")
-            out["organizer"] = res.get("status")
-            out["organizer_counts"] = {k: v for k, v in (res.get("counts") or {}).items() if v}
-        else:
-            out["organizer"] = "not_due"
+        deadline = time.monotonic() + self._cfg.memory_minutes * 60
+        # 推測がたまっていても整理係の番が回るように、推測は半分の時間まで
+        out["inferred"] = await self._memory.infer_backlog(self._cfg.memory_minutes * 60 / 2)
+        out["organizer"] = await self._organize(deadline, out)
         ctx.run.stats["memory"] = out
         if self._chat.is_generating():
             raise Paused  # 記憶づくりは話しかけられると黙って止まるので、ここで気づく
@@ -418,6 +430,22 @@ class ReflectionService:
                 log.exception("記憶の書き出しに失敗しました")
                 out["export"] = "failed"
         return "done"
+
+    async def _organize(self, deadline: float, out: dict[str, Any]) -> str:
+        """整理係を、deadline まで1回動かす。結果の印を返し、件数は out に足す。"""
+        if self._organizer is None:
+            return "off"
+        today = day_of(self._clock(), self._cfg.day_boundary_hour)
+        if self._organizer.done_since(to_iso(day_start(today, self._cfg.day_boundary_hour))):
+            return "not_due"  # 昼の「今すぐ整理」などで、今日はもう済んでいる
+        try:
+            res = await asyncio.wait_for(
+                self._organizer.run("night"), max(1.0, deadline - time.monotonic())
+            )
+        except TimeoutError:
+            return "timeout"  # 済んだ組の結果は保存してある
+        out["organizer_counts"] = {k: v for k, v in (res.get("counts") or {}).items() if v}
+        return str(res.get("status"))
 
     async def _step_measure(self, ctx: _Ctx) -> str:
         """3. ぶれを測る: 機械の判定・審査役・小テスト。"""

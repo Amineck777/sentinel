@@ -47,6 +47,7 @@ memory:                               # 会話の記憶(docs/adr/0116)
   infer_candidates: 10                # 新しい記憶1つにつき、関係を聞く近い記憶の数の上限
   infer_nodes_per_run: 12             # 1回の区切りで関係を推測する記憶の数の上限。0 で推測しない
   organize_enabled: true              # 記憶の整理係(重複・食い違いの提案づくり)を自動で動かすか(手動の「今すぐ整理」は動く)
+  organize_daytime: false             # 関係の推測と整理を昼にも行うか。false なら夜の振り返りでまとめて行う(振り返りを切っていれば昼に行う)
   organize_idle_minutes: 60           # この分数だけ話しかけられなければ整理する
   organize_interval_hours: 20         # 前回の整理からこの時間たっていなければ、自動では整理しない(1日1回くらい)
   organize_max_pairs: 40              # 1回の整理で LLM に確かめる組の数の上限(残りは次の回)
@@ -137,6 +138,7 @@ reflection:                           # 夜の振り返り(docs/adr/0129)。使�
   startup_grace_minutes: 5            # 起動してからこの分数は始めない(先読みや起動の邪魔をしない)
   day_boundary_hour: 5                # 「その日」の区切りの時刻。深夜の会話は前の日に数える
   max_minutes: 40                     # 1晩にかける時間の上限(分)。止めて続けた分も足す
+  memory_minutes: 15                  # そのうち記憶の片付け(関係の推測と整理係)にかける上限(分)
   lookback_hours: 36                  # ぶれ・候補・振り返りで読む発言の範囲(時間)。古い分は数字だけ
   llm_timeout_sec: 120                # 振り返りの LLM 呼び出し1回を待つ最長の秒数
   judge_samples: 20                   # 審査役に見せる返事の数の上限
