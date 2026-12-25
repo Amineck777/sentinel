@@ -24,6 +24,7 @@ from sentinel_core.knowledge.lookup import (
     Lookup,
     build_block,
     fit,
+    has_topic,
     is_asked,
     is_to_do,
     topic_words,
@@ -258,6 +259,24 @@ def test_asked_words(text: str, asked: bool, to_do: bool) -> None:
 def test_topic_words_drop_common_ones() -> None:
     assert topic_words("今日はメモの仮想環境を確認したい") == ["仮想環境"]
     assert topic_words("うん、そうだね") == []
+
+
+def test_short_question_has_topic() -> None:
+    """2字以上の言葉が無くても、問いなら探す。相づちや「今日は」だけなら探さない。"""
+    for text in ("鍵どこだっけ", "ごみはいつだすの?", "塩はどれくらい"):
+        assert topic_words(text) == [] and has_topic(text)
+    for text in ("うん、そうだね", "ありがとう", "今日はもう大丈夫"):
+        assert not has_topic(text)
+
+
+def test_look_finds_by_meaning_without_words(tmp_path: Path) -> None:
+    """ひらがなだけの問いでも、頼まれなくても意味の近さで見つける。"""
+    env = Env(tmp_path, TopicEmbedder())
+    env.write("味噌汁.md", SOUP)
+    env.write("env.md", NOTE)
+    env.refresh()
+    look = env.look("ごはんのおともはどうやってつくるんだっけ?")
+    assert not look.asked and [h.title for h in look.hits] == ["味噌汁"]
 
 
 def test_look_uses_only_close_notes(tmp_path: Path) -> None:

@@ -38,6 +38,12 @@ _NOT_TOPIC = re.compile(
 # 話題を表す言葉: 漢字2字以上・カタカナ2字以上・英数字2字以上の並び
 _WORD = re.compile(r"[\u4e00-\u9fff々]{2,}|[\u30a1-\u30fa\u30fc]{2,}|[A-Za-z0-9][A-Za-z0-9_.+#-]+")
 
+# 探す言葉が取れなくても、話題はありそうだと分かる印。
+# 漢字・カタカナ・英数字の1字(「鍵どこだっけ」)か、ひらがなだけの問い(「ごみはいつ?」)
+_HINT = re.compile(
+    r"[\u4e00-\u9fff\u30a1-\u30faA-Za-z0-9]|[?？]|っけ|どこ|いつ|いくつ|いくら|どう(?:やって|すれば)|なんだ"
+)
+
 # 言葉が1つ入っているごとに、距離をこれだけ近いとみなす(3つまで)
 _WORD_BONUS = 0.05
 _MAX_BONUS_WORDS = 3
@@ -57,6 +63,16 @@ def topic_words(text: str) -> list[str]:
     """発言の中の、話題を表す言葉(長い順)。"""
     words = _WORD.findall(_NOT_TOPIC.sub(" ", unicodedata.normalize("NFKC", text)))
     return sorted(dict.fromkeys(words), key=len, reverse=True)[:12]
+
+
+def has_topic(text: str) -> bool:
+    """資料を探す意味のある発言か。「うん、そうだね」のような相づちだけを外す。
+
+    言葉が取れない短い問いでも True にする。使うかどうかは意味の距離で厳しく決めるので、
+    ここで広めに通しても、関係の無い資料は渡らない。
+    """
+    rest = _NOT_TOPIC.sub(" ", unicodedata.normalize("NFKC", text))
+    return bool(topic_words(text)) or _HINT.search(rest) is not None
 
 
 def is_asked(text: str) -> bool:
