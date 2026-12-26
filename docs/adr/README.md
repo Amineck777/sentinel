@@ -35,6 +35,7 @@
 | [0129](0129-nightly-reflection.md) | 夜の振り返り:決まった手順をコードが進め、人格は「翌日の申し送り」と「手直しの提案」までにする | Accepted |
 | [0130](0130-memory-tuning-export-knowledge.md) | 記憶の調整:実際の記憶で測ってから直し、Markdown は片道の書き出し、手元の資料は記憶と別の「知識」にする | Accepted |
 | [0131](0131-memory-backup.md) | 記憶のバックアップ:毎日まるごと ZIP にして別のディスクへ写し、戻すのは次の起動で行う | Accepted |
+| [0132](0132-encrypted-offsite-copy.md) | PC の外へのコピー:週1回、合言葉で暗号化した1ファイルを選んだフォルダへ置く(初めはオフ) | Accepted |
 
 Proposed はロードマップで決めた方針で、作者の確認後に Accepted に変える。
 0102〜0104 はまだ着手していない(作るときに中身を確かめて Accepted にする)。

@@ -24,6 +24,8 @@ class BackupConfig:
     keep_monthly: int = 12
     warn_after_days: float = 3
     extra_max_mb: float = 500
+    offsite_days: float = 7
+    offsite_keep: int = 1
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> BackupConfig:
@@ -65,6 +67,15 @@ class BackupSettings:
         got = self._json("extra_dirs")
         return [Path(p) for p in got if isinstance(p, str)] if isinstance(got, list) else []
 
+    def offsite_folder(self) -> Path | None:
+        """PC の外へのコピーの置き場所(OneDrive・USB メモリなど)。"""
+        chosen = self._get("offsite_dir")
+        return Path(chosen) if chosen else None
+
+    def offsite(self) -> bool:
+        """外にも置くか。暗号化していても記憶が PC の外へ出るので、初めはオフ。"""
+        return self._get("offsite") == "1"
+
     def db_id(self) -> str:
         """この記憶データの印。
 
@@ -89,9 +100,9 @@ class BackupSettings:
         """画面から来た変更を確かめて保存する。おかしな値は ValueError(何も保存しない)。"""
         writes: dict[str, str] = {}
         for name, value in patch.items():
-            if name == "auto":
+            if name in ("auto", "offsite"):
                 writes[name] = "1" if bool(value) else "0"
-            elif name == "dir":
+            elif name in ("dir", "offsite_dir"):
                 text = str(value or "").strip()
                 if text:
                     self._check_folder(Path(text))

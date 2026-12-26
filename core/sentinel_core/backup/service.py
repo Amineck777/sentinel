@@ -5,6 +5,9 @@
 - 前の成功から min_interval_hours(20時間)たっていて、返事を作っていないとき
 - 歯車の「今すぐ取る」
 
+PC の外へのコピー(ADR 0132)は、取れた ZIP を暗号化して選んだフォルダへ置く。初めはオフで、
+オンなら前のコピーから offsite_days(7日)たった回に、続けて行う。
+
 置き場所を決めるまでは、自動では取らない(知らないうちに記憶の写しができないように)。
 """
 
@@ -13,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import shutil
 import sqlite3
 from collections.abc import Callable
@@ -21,13 +25,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sentinel_core.backup import archive, keep, restore
+from sentinel_core.backup import archive, keep, restore, vault
 from sentinel_core.backup.archive import BackupError, Sources
 from sentinel_core.backup.disks import same_disk, suggest_folder
 from sentinel_core.backup.settings import BackupConfig, BackupSettings
 from sentinel_core.db import Store
 from sentinel_core.events import EventHub
 from sentinel_core.memory.export.settings import folder_warnings
+from sentinel_core.secret_store import get_secret, set_secret
 
 log = logging.getLogger("sentinel.backup")
 
@@ -37,6 +42,7 @@ _MB = 1024 * 1024
 _RETRY = timedelta(hours=1)
 # 夜の振り返りの直前に手で取っていたら、続けて取らない
 _NIGHT_GAP = timedelta(hours=1)
+PASSPHRASE = "backup_passphrase"  # 資格情報マネージャーでの、合言葉の名前
 
 
 def utc_now() -> datetime:
@@ -127,6 +133,24 @@ class BackupService:
             since = self._clock() - _parse(started["at"]) if started else timedelta()
         return since > timedelta(days=self._cfg.warn_after_days)
 
+    def _offsite_since(self) -> timedelta | None:
+        """今の外の置き場所へ、最後にコピーできてからの時間。一度も無ければ None。"""
+        last = self.settings.record("offsite_ok")
+        if last is None or last.get("dir") != str(self.settings.offsite_folder()):
+            return None
+        return self._clock() - _parse(last["at"])
+
+    def offsite_overdue(self) -> bool:
+        """外へのコピーが、予定の日から warn_after_days 日たってもできていないか。"""
+        if not self.settings.offsite():
+            return False
+        since = self._offsite_since()
+        if since is None:
+            started = self.settings.record("offsite_since")
+            since = self._clock() - _parse(started["at"]) if started else timedelta()
+            return since > timedelta(days=self._cfg.warn_after_days)
+        return since > timedelta(days=self._cfg.offsite_days + self._cfg.warn_after_days)
+
     async def after_reflection(self) -> None:
         """夜の振り返りが終わったときに呼ばれる。"""
         since = self._since_ok()
@@ -148,7 +172,14 @@ class BackupService:
         async with self._lock:
             return await self._run_locked()
 
-    async def _run_locked(self) -> dict[str, Any]:
+    async def run_offsite(self) -> dict[str, Any]:
+        """今すぐ取って、外にも置く。どちらかができなければ BackupError。"""
+        async with self._lock:
+            await self._run_locked(copy_out=False)
+            return await self._offsite_locked()
+
+    async def _run_locked(self, copy_out: bool = True) -> dict[str, Any]:
+        """copy_out: 時期が来ていれば、続けて PC の外へもコピーする。"""
         folder = self.settings.folder()
         if folder is None:
             raise BackupError("置き場所を先に決めてください")
@@ -164,8 +195,90 @@ class BackupService:
             raise BackupError(message) from e
         self.settings.save_record("last", result)
         self.settings.save_record("last_ok", {"at": result["at"], "dir": result["dir"]})
+        if copy_out and self._offsite_due():
+            # 外に置けなくても、手元のバックアップは取れている。理由だけ控えて歯車に出す
+            with contextlib.suppress(BackupError):
+                await self._offsite_locked()
         await self._publish("done")
         return result
+
+    # --- PC の外へのコピー ---
+
+    def _offsite_due(self) -> bool:
+        if not self.settings.offsite():
+            return False
+        since = self._offsite_since()
+        return since is None or since >= timedelta(days=self._cfg.offsite_days)
+
+    async def _offsite_locked(self) -> dict[str, Any]:
+        """いちばん新しいバックアップを暗号化して外に置く。結果は歯車に出すため控える。"""
+        folder = self.settings.offsite_folder()
+        try:
+            result = await asyncio.to_thread(self._copy_out, folder)
+        except (BackupError, OSError) as e:
+            message = str(e) if isinstance(e, BackupError) else f"置き場所に書けません: {e}"
+            self.settings.save_record(
+                "offsite_last", {"at": self._now(), "dir": str(folder or ""), "error": message}
+            )
+            log.warning("PC の外へコピーできませんでした: %s", message)
+            raise BackupError(message) from e
+        self.settings.save_record("offsite_last", result)
+        self.settings.save_record("offsite_ok", {"at": result["at"], "dir": result["dir"]})
+        return result
+
+    def _copy_out(self, folder: Path | None) -> dict[str, Any]:
+        source = self.settings.folder()
+        if folder is None or source is None:
+            raise BackupError("外の置き場所を先に決めてください")
+        # フォルダは作らない。USB メモリが挿さっていないとき、別の場所に作ってしまわないように
+        if not folder.is_dir():
+            raise BackupError(f"外の置き場所が見つかりません: {folder}")
+        passphrase = get_secret(PASSPHRASE)
+        if not passphrase:
+            raise BackupError("合言葉が保存されていません。歯車で決めてください")
+        db_id = self.settings.db_id()
+        found = archive.find(source, db_id)
+        if not found:
+            raise BackupError("コピーするバックアップがありません")
+        zip_path = found[0].path
+        if shutil.disk_usage(folder).free < zip_path.stat().st_size + 10 * _MB:
+            raise BackupError("外の置き場所の空きが足りません")
+        for p in folder.glob(f".eva-*{vault.SUFFIX}.tmp"):  # 前の回が途中で止まった残り
+            p.unlink(missing_ok=True)
+        path = folder / f"{zip_path.stem}{vault.SUFFIX}"
+        temp = folder / f".{path.name}.tmp"
+        try:
+            vault.encrypt(zip_path, temp, passphrase)  # 開き直して同じ中身かまで確かめる
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+        # 新しいコピーが確かめられたので、古いコピーを片付ける
+        for a in vault.find(folder, db_id)[max(1, self._cfg.offsite_keep) :]:
+            try:
+                a.path.unlink()
+            except OSError:  # 同期の途中など。次の回にまた消す
+                log.warning("古いコピーを消せませんでした: %s", a.path)
+        return {
+            "at": self._now(),
+            "dir": str(folder),
+            "name": path.name,
+            "size": path.stat().st_size,
+        }
+
+    def set_passphrase(self, value: str | None) -> None:
+        """合言葉を保存する(None なら消して、外へのコピーも止める)。
+
+        短すぎれば ValueError、保存先が使えなければ SecretStoreError。
+        """
+        text = vault.normalize(value or "")
+        if value is not None and len(text) < vault.MIN_PASSPHRASE:
+            raise ValueError(f"合言葉は{vault.MIN_PASSPHRASE}文字以上にしてください")
+        set_secret(PASSPHRASE, text or None)
+        if not text:
+            self.settings.update({"offsite": False})
+        # 前のコピーは前の合言葉でしか開かない。次に取るとき、新しい合言葉で置き直す
+        self.settings.save_record("offsite_ok", None)
+        self.settings.save_record("offsite_since", {"at": self._now()})
 
     def _now(self) -> str:
         return self._clock().strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -257,12 +370,36 @@ class BackupService:
 
         新しい1つを取って確かめてから、それより前の分・戻す前の記憶・版を上げる前の写しを消す。
         新しい1つが取れなければ、何も消さずに BackupError。
+        PC の外のコピーも置き直す。そこだけできなければ offsite_error に理由を入れて返す。
         """
         async with self._lock:
-            made = await self._run_locked()
-            return {
-                "removed": await asyncio.to_thread(self._drop_old, Path(made["dir"]), made["name"])
-            }
+            made = await self._run_locked(copy_out=False)
+            removed = await asyncio.to_thread(self._drop_old, Path(made["dir"]), made["name"])
+            try:
+                removed += await self._drop_old_copies()
+            except (BackupError, OSError) as e:
+                return {"removed": removed, "offsite_error": str(e)}
+            return {"removed": removed}
+
+    async def _drop_old_copies(self) -> int:
+        """外のコピーから、消した記憶を無くす。
+
+        外へのコピーがオンなら新しいコピーを置いてから、オフならそのまま、古い分を全部消す。
+        """
+        folder = self.settings.offsite_folder()
+        on = self.settings.offsite()
+        if folder is None or not (on or self.settings.record("offsite_last")):
+            return 0  # 外に置いたことが無い
+        newest = (await self._offsite_locked())["name"] if on else None
+        return await asyncio.to_thread(self._drop_copies_except, folder, newest)
+
+    def _drop_copies_except(self, folder: Path, newest: str | None) -> int:
+        if not folder.is_dir():
+            raise BackupError(f"外の置き場所が見つかりません: {folder}")
+        old = [a for a in vault.find(folder, self.settings.db_id()) if a.name != newest]
+        for a in old:
+            a.path.unlink()
+        return len(old)
 
     def _drop_old(self, folder: Path, newest: str) -> int:
         db = self._store.path
@@ -326,7 +463,16 @@ class BackupService:
 
     def update(self, patch: dict[str, Any]) -> None:
         before = self.settings.folder()
+        out_before = (self.settings.offsite_folder(), self.settings.offsite())
+        if patch.get("offsite"):
+            if not (patch.get("offsite_dir") or self.settings.offsite_folder()):
+                raise ValueError("外の置き場所を先に決めてください")
+            if not get_secret(PASSPHRASE):
+                raise ValueError("合言葉を先に決めてください")
         self.settings.update(patch)
+        if (self.settings.offsite_folder(), self.settings.offsite()) != out_before:
+            # オンにした時刻から「何日もコピーできていない」を数える
+            self.settings.save_record("offsite_since", {"at": self._now()})
         if self.settings.folder() != before:
             # 置き場所を決めた時刻から「何日も取れていない」を数える
             self.settings.save_record("since", {"at": self._now()})
@@ -358,6 +504,23 @@ class BackupService:
             "pending": restore.pending(self._data_dir),
             "can_undo": restore.before_path(self._store.path).is_file(),
             "last_restore": self.settings.record("last_restore"),
+            "offsite": self._offsite_json(),
+        }
+
+    def _offsite_json(self) -> dict[str, Any]:
+        folder = self.settings.offsite_folder()
+        warnings = folder_warnings(folder) if folder else []
+        # クラウドと同期するフォルダは PC の中にあってよい(中身が外へ送られるため)
+        if folder and "cloud" not in warnings and same_disk(folder, self._data_dir):
+            warnings.append("same_disk")
+        return {
+            "on": self.settings.offsite(),
+            "dir": str(folder) if folder else None,
+            # 合言葉そのものは画面へ返さない。あるかどうかだけ
+            "has_passphrase": get_secret(PASSPHRASE) is not None,
+            "warnings": [w for w in warnings if w != "cloud"],
+            "last": self.settings.record("offsite_last"),
+            "overdue": self.offsite_overdue(),
         }
 
 

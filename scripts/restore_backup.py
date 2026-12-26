@@ -6,6 +6,8 @@
 使い方(リポジトリ直下から。先にアプリを閉じる):
   core\\.venv\\Scripts\\python.exe scripts\\restore_backup.py "D:\\エヴァのバックアップ\\eva-….zip"
 
+PC の外に置いた暗号化コピー(….evabackup)も、そのまま渡せる。合言葉を聞かれる。
+
   --memory-only   記憶の本体だけを戻す(人格と設定はそのまま)
   --yes           確認の質問をしない
 
@@ -17,14 +19,16 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import os
 import shutil
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
 import psutil
-from sentinel_core.backup import archive, restore
+from sentinel_core.backup import archive, restore, vault
 from sentinel_core.backup.archive import BackupError
 from sentinel_core.settings import Settings, shell_settings_path
 
@@ -81,8 +85,17 @@ def restore_files(src: Path, manifest: dict, data_dir: Path, stamp: str) -> None
         print(f"前からあったファイルはここへよけました: {aside}")
 
 
+def open_vault(path: Path, folder: Path) -> Path:
+    """暗号化コピーを、合言葉で開いて folder に ZIP として置く。"""
+    passphrase = getpass.getpass("合言葉(打っても画面には出ません): ")
+    dest = folder / f"{path.stem}.zip"
+    print("開いています…")
+    vault.decrypt(path, dest, passphrase)
+    return dest
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="バックアップの ZIP から戻す")
+    parser = argparse.ArgumentParser(description="バックアップの ZIP・暗号化コピーから戻す")
     parser.add_argument("zip", type=Path)
     parser.add_argument("--memory-only", action="store_true", help="記憶の本体だけを戻す")
     parser.add_argument("--yes", action="store_true", help="確認の質問をしない")
@@ -91,6 +104,20 @@ def main() -> int:
     if core_is_running():
         print("アプリ(コア)が動いています。閉じてから、もう一度実行してください。")
         return 1
+    if args.zip.suffix == vault.SUFFIX:
+        # 開いた ZIP は暗号化されていないので、終わったら(失敗しても)フォルダごと消す
+        with tempfile.TemporaryDirectory(prefix="eva-restore-") as tmp:
+            try:
+                args.zip = open_vault(args.zip, Path(tmp))
+            except (BackupError, OSError) as e:
+                print(e)
+                return 1
+            return run(args)
+    return run(args)
+
+
+def run(args: argparse.Namespace) -> int:
+    """ZIP から戻す。"""
     settings = Settings.load()
     try:
         manifest = archive.read_manifest(args.zip)

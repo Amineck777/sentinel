@@ -191,7 +191,7 @@ def _add_cors(app: FastAPI, dev: bool) -> None:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=allowed_origins(dev),
-        allow_methods=["GET", "POST", "PATCH", "DELETE"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Content-Type", TOKEN_HEADER],
     )
 

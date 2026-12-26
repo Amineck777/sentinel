@@ -20,6 +20,8 @@ dependencies = [
     "ddgs>=9.0",
     # API キー(Tavily など)を OS の資格情報の保存先に置く(ADR 0119)
     "keyring>=25.0",
+    # PC の外に置くバックアップの暗号化(ADR 0132)。暗号の部品は自作せず、これだけを使う
+    "cryptography>=43",
     # ファイルの道具(ADR 0123)。消すときは OS のゴミ箱へ送る(完全には消さない)
     "send2trash>=1.8",
     # ファイルの道具で PDF の文字を読む。純 Python で配布が楽

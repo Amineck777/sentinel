@@ -23,7 +23,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from sentinel_core.api.app import create_app
-from sentinel_core.backup import BackupConfig, BackupError, BackupService, apply_pending, restore
+from sentinel_core.backup import (
+    BackupConfig,
+    BackupError,
+    BackupService,
+    apply_pending,
+    restore,
+    vault,
+)
 from sentinel_core.backup import archive as archive_mod
 from sentinel_core.backup import service as service_mod
 from sentinel_core.backup.keep import to_keep
@@ -572,3 +579,164 @@ def test_manifest_is_readable_json(env: Env):
     with zipfile.ZipFile(env.out / name) as z:
         got = json.loads(z.read("manifest.json"))
     assert got["counts"]["schema"] == SCHEMA_VERSION
+
+
+# --- PC の外への暗号化コピー(ADR 0132) ---
+
+PASS = "すいかと銀のほうき 42"
+
+
+@pytest.fixture
+def secrets(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    """資格情報マネージャーの代わり(テストで本物に触らない)。"""
+    kept: dict[str, str] = {}
+
+    def put(name: str, value: str | None) -> None:
+        kept.pop(name, None)
+        if value:
+            kept[name] = value
+
+    monkeypatch.setattr(service_mod, "get_secret", kept.get)
+    monkeypatch.setattr(service_mod, "set_secret", put)
+    return kept
+
+
+@pytest.fixture
+def away(env: Env, tmp_path: Path, secrets: dict[str, str]) -> Path:
+    """外へのコピーをオンにした状態。戻り値は外の置き場所。"""
+    folder = tmp_path / "OneDrive"
+    folder.mkdir()
+    env.service.set_passphrase(PASS)
+    env.service.update({"offsite_dir": str(folder), "offsite": True})
+    return folder
+
+
+@pytest.mark.parametrize("size", [0, 5, 1024 * 1024, 2 * 1024 * 1024 + 3])
+def test_vault_roundtrip(tmp_path: Path, size: int):
+    src, box, back = tmp_path / "a", tmp_path / "b", tmp_path / "c"
+    src.write_bytes(b"\x07" * size)
+    vault.encrypt(src, box, PASS)
+    vault.decrypt(box, back, f"  {PASS.replace('42', '４２')} ")  # 全角でも空白つきでも同じ
+    assert back.read_bytes() == src.read_bytes()
+
+
+def test_vault_refuses_tampering(tmp_path: Path):
+    src, box, back = tmp_path / "a", tmp_path / "b", tmp_path / "c"
+    src.write_bytes(bytes(3 * 1024 * 1024))
+    vault.encrypt(src, box, PASS)
+    good = box.read_bytes()
+    head, part = 31, 1024 * 1024 + 16  # 先頭の決まった部分と、かたまり1つの大きさ
+    one, two, three = (good[head + i * part : head + (i + 1) * part] for i in range(3))
+    bad = {
+        "1ビット違う": good[:-1] + bytes([good[-1] ^ 1]),
+        "最後を切り落とす": good[:head] + one + two,
+        "順番を入れ替える": good[:head] + two + one + three,
+        "別のファイル": b"PK" + good,
+    }
+    for why, data in bad.items():
+        box.write_bytes(data)
+        with pytest.raises(BackupError):
+            vault.decrypt(box, back, PASS)
+        assert not back.exists(), why  # 途中までの中身を残さない
+    box.write_bytes(good)
+    with pytest.raises(BackupError, match="合言葉"):
+        vault.decrypt(box, back, "ちがう合言葉ちがう合言葉")
+
+
+def test_offsite_is_off_until_ready(env: Env, tmp_path: Path, secrets: dict[str, str]):
+    folder = tmp_path / "usb"
+    folder.mkdir()
+    env.take()
+    assert list(folder.iterdir()) == []
+    with pytest.raises(ValueError, match="置き場所"):
+        env.service.update({"offsite": True})
+    with pytest.raises(ValueError, match="合言葉"):
+        env.service.update({"offsite_dir": str(folder), "offsite": True})
+    with pytest.raises(ValueError, match="12文字"):
+        env.service.set_passphrase("短い")
+    assert not env.service.settings.offsite() and not secrets
+
+
+def test_offsite_weekly_keeps_one(env: Env, away: Path, tmp_path: Path):
+    env.say("ひみつの話")
+    env.take()
+    first = [p.name for p in away.iterdir()]
+    assert len(first) == 1 and "ひみつ".encode() not in (away / first[0]).read_bytes()
+    env.now += timedelta(days=6)
+    env.take()
+    assert [p.name for p in away.iterdir()] == first  # まだ7日たっていない
+    env.now += timedelta(days=1)
+    name = env.take()["name"]
+    assert [p.stem for p in away.iterdir()] == [Path(name).stem]  # 置き直して、前の分は消す
+    # 開くと、手元の ZIP と同じもの
+    back = tmp_path / "back.zip"
+    vault.decrypt(next(away.iterdir()), back, PASS)
+    assert back.read_bytes() == (env.out / name).read_bytes()
+
+
+def test_offsite_failure_keeps_local_backup(env: Env, away: Path):
+    away.rmdir()  # USB メモリを抜いた
+    assert env.take()["name"] in env.zips()
+    info = env.service.to_json()
+    assert (
+        info["last"].get("error") is None and "見つかりません" in info["offsite"]["last"]["error"]
+    )
+    assert not away.exists()  # 勝手にフォルダを作らない
+    assert not info["offsite"]["overdue"]
+    env.now += timedelta(days=4)
+    assert env.service.to_json()["offsite"]["overdue"]
+    with pytest.raises(BackupError, match="見つかりません"):
+        asyncio.run(env.service.run_offsite())
+
+
+def test_new_passphrase_replaces_copy(env: Env, away: Path, tmp_path: Path):
+    env.take()
+    env.service.set_passphrase("あたらしい合言葉はこちら")
+    env.take()  # 7日たっていなくても置き直す
+    (only,) = away.iterdir()
+    vault.decrypt(only, tmp_path / "x.zip", "あたらしい合言葉はこちら")
+    env.service.set_passphrase(None)
+    assert not env.service.settings.offsite()  # 合言葉が無ければ止まる
+
+
+def test_purge_also_cleans_offsite(env: Env, away: Path):
+    env.take()
+    before = {p.name for p in away.iterdir()}
+    got = asyncio.run(env.service.after_purge())
+    assert "offsite_error" not in got
+    assert len(list(away.iterdir())) == 1 and before.isdisjoint(p.name for p in away.iterdir())
+    # 止めたあとに残っていたコピーも消す
+    env.service.update({"offsite": False})
+    asyncio.run(env.service.after_purge())
+    assert list(away.iterdir()) == []
+    # 外の置き場所に届かないときは、黙って済ませず知らせる
+    away.rmdir()
+    assert "見つかりません" in asyncio.run(env.service.after_purge())["offsite_error"]
+
+
+def test_restore_script_opens_offsite_copy(
+    env: Env, away: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    env.say("前の話")
+    env.take()
+    (copy,) = away.iterdir()
+    new = tmp_path / "新しいPC"
+    monkeypatch.setenv("SENTINEL_DATA_DIR", str(new))
+    mod = _script()
+    monkeypatch.setattr(mod, "core_is_running", lambda: False)
+    monkeypatch.setattr(sys, "argv", ["x", str(copy), "--yes"])
+    monkeypatch.setattr(mod.getpass, "getpass", lambda *_: "まちがえた合言葉です")
+    assert mod.main() == 1 and not new.exists()
+    monkeypatch.setattr(mod.getpass, "getpass", lambda *_: PASS)
+    assert mod.main() == 0
+    with closing(sqlite3.connect(new / "data" / "sentinel.db")) as c:
+        assert [r[0] for r in c.execute("SELECT content FROM messages")] == ["前の話"]
+
+
+def test_passphrase_api_never_returns_it(tmp_path: Path, secrets: dict[str, str]):
+    with _app(tmp_path / "d") as c:
+        r = c.post("/v1/backup/passphrase", headers=H, json={"passphrase": "短い"})
+        assert r.status_code == 422
+        r = c.post("/v1/backup/passphrase", headers=H, json={"passphrase": PASS})
+        assert r.json()["offsite"]["has_passphrase"] and "すいか" not in r.text
+        assert c.post("/v1/backup/offsite", headers=H).status_code == 409
