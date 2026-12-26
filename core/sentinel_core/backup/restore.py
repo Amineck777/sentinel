@@ -195,6 +195,7 @@ def apply_pending(data_dir: Path, db: Path) -> bool:
         _put_back(folder, db)
     result = {**request, "at": now_iso(), "ok": ok, "error": error}
     result.pop("stage", None)
+    result.pop("kept", None)
     cancel(data_dir)
     try:
         value = json.dumps(result, ensure_ascii=False)
@@ -209,9 +210,11 @@ def _swap(folder: Path, request: dict[str, Any], db: Path) -> None:
     if request["stage"] == "asked":
         carry = json.loads((folder / _CARRY).read_text(encoding="utf-8"))
         if db.is_file():
-            carry = _merge(carry, _keep_current(folder, db))
+            kept = _keep_current(folder, db)
+            request["kept"] = kept is not None
+            carry = _merge(carry, kept or _empty_carry())
         _save(folder / _CARRY, carry)
-        request["stage"] = "saved"  # ここから先は、今の記憶は before-restore にある
+        request["stage"] = "saved"  # ここから先は、今の記憶は before-restore にある(kept のとき)
         _save(folder / _REQUEST, request)
     if new.is_file():
         # 前の DB の書きかけ(WAL)が残っていると、新しい DB に混ざって壊れる
@@ -223,8 +226,8 @@ def _swap(folder: Path, request: dict[str, Any], db: Path) -> None:
     _carry_over(store, json.loads((folder / _CARRY).read_text(encoding="utf-8")))
 
 
-def _keep_current(folder: Path, db: Path) -> dict[str, Any]:
-    """今の記憶を before-restore に写し、引き継ぐものを読む。"""
+def _keep_current(folder: Path, db: Path) -> dict[str, Any] | None:
+    """今の記憶を before-restore に写し、引き継ぐものを読む。壊れていて写せなければ None。"""
     temp = folder / "current.db"
     temp.unlink(missing_ok=True)
     try:
@@ -237,7 +240,7 @@ def _keep_current(folder: Path, db: Path) -> dict[str, Any]:
             src = db.with_name(db.name + suffix)
             if src.is_file():
                 shutil.copy2(src, db.with_name(f"{db.name}.broken{suffix}"))
-        return _empty_carry()
+        return None
     os.replace(temp, before_path(db))
     return carry
 
@@ -249,7 +252,9 @@ def _put_back(folder: Path, db: Path) -> None:
     # まだ入れ替えていないなら、今の DB がそのまま元の記憶なので触らない
     if not request or request.get("stage") != "saved" or (folder / "sentinel.db").is_file():
         return
-    if before.is_file():
+    # 元の記憶が壊れていて写せなかった回は、before-restore があっても前に戻したときの古いもの。
+    # それで上書きせず、選んだ日の記憶のまま開く(元の記憶では、どのみちアプリを開けない)
+    if request.get("kept") and before.is_file():
         for suffix in ("-wal", "-shm"):
             db.with_name(db.name + suffix).unlink(missing_ok=True)
         # 別名に写してから入れ替える(ここで止まっても、半分だけのファイルにならないように)

@@ -472,6 +472,24 @@ def test_after_purge_removes_nothing_when_new_backup_fails(
     assert len(env.zips()) == 1
 
 
+def test_failed_restore_never_brings_back_an_older_before(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+):
+    """今の DB が壊れていて写せなかったときは、前に戻した回の古い before-restore を使わない。"""
+    env.say("古い話")
+    first = env.take()["name"]
+    env.go_back(first)  # ここで before-restore ができる
+    env.say("新しい話")
+    second = env.take()["name"]
+    asyncio.run(env.service.schedule(second))
+    env.db.write_bytes(b"broken" * 1000)
+    monkeypatch.setattr(restore, "_carry_over", lambda *_: (_ for _ in ()).throw(OSError("だめ")))
+    env.open()
+    assert not env.applied
+    assert env.texts() == ["古い話", "新しい話"]  # 選んだ日の記憶のまま開く
+    assert env.db.with_name("sentinel.db.broken").exists()
+
+
 # --- ZIP の中の名前 ---
 
 
