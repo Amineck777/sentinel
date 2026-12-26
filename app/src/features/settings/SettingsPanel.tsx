@@ -9,6 +9,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import "./settings.css";
 import type { Health } from "../chat/types";
+import { BackupSection } from "../backup/BackupSection";
 import { SearchSection } from "../search/SearchSection";
 import { ToolsSection } from "../tools/ToolsSection";
 import { ProactiveSection } from "../proactive/ProactiveSection";
@@ -144,6 +145,8 @@ export function SettingsPanel(props: {
                 {/* 夜の振り返り(ADR 0129) */}
                 <ReflectionSection characterName={characterName} />
                 <MemoryExportSection />
+                {/* 記憶のバックアップ(ADR 0131) */}
+                <BackupSection />
                 <SearchSection />
                 <ToolsSection />
                 {/* 起動時の先読み(ADR 0127) */}

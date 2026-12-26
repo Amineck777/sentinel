@@ -11,6 +11,7 @@ import { VoicePlayer } from "../voice/voicePlayer";
 import { SettingsPanel } from "../settings/SettingsPanel";
 import { isTauri } from "../settings/shellSettings";
 import { ApprovalCard } from "../approval/ApprovalCard";
+import { BackupNotice } from "../backup/BackupNotice";
 import { Composer } from "./Composer";
 import { MessageLog } from "./MessageLog";
 import { StatusRail } from "./StatusRail";
@@ -229,6 +230,8 @@ export function ChatView() {
         icon={<VoiceCore state={evaState} level={voiceLevel} motion={theme.motion} />}
         vitals={vitals && <VitalsRings vitals={vitals} />}
       />
+      {/* バックアップが何日も取れていない・記憶を戻した、の知らせ(ADR 0131)。ふだんは何も出ない */}
+      <BackupNotice core={core} refresh={settingsOpen} />
       <MessageLog msgs={msgs} searching={searching} />
       {approval && (
         <ApprovalCard

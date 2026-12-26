@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from platformdirs import user_data_dir
+from platformdirs import user_config_dir, user_data_dir
 
 APP_NAME = "sentinel"
 
@@ -23,6 +23,15 @@ APP_NAME = "sentinel"
 def _default_data_dir() -> Path:
     # SENTINEL_DATA_DIR はテスト・スモークCI用の隔離手段(実データを汚さない)
     return Path(os.environ.get("SENTINEL_DATA_DIR") or user_data_dir(APP_NAME))
+
+
+def shell_settings_path() -> Path:
+    """画面(Tauri のシェル)の設定ファイル。Windows なら %APPDATA%\\dev.yuto.sentinel の中。
+
+    書くのはシェルだけ(app/src-tauri/src/settings.rs)。コアはバックアップで読むだけに使う。
+    """
+    folder = user_config_dir("dev.yuto.sentinel", appauthor=False, roaming=True)
+    return Path(folder) / "shell-settings.json"
 
 
 DEFAULTS: dict[str, Any] = {
@@ -291,6 +300,18 @@ DEFAULTS: dict[str, Any] = {
         "max_total_mb": 20,  # 読むファイルの合計の大きさの上限(MB)
         "startup_delay_sec": 90,  # 起動してから読み直しを始めるまでの秒数(先読みの邪魔をしない)
         "night_minutes": 10,  # 夜の振り返りの中で、読み直しにかける時間の上限(分)
+    },
+    # 記憶のバックアップ(ADR 0131)。意味は MAINTENANCE.md「記憶のバックアップ」。
+    # 置き場所・自動で取るか・一緒に守るフォルダは画面(歯車 → エヴァの行動)。ここは調整値だけ
+    "backup": {
+        "check_minutes": 10,  # 取る時期かを見る間隔(分)。0 で自動のバックアップを動かさない
+        "startup_grace_minutes": 10,  # 起動してからこの分数は取らない(先読みの邪魔をしない)
+        "min_interval_hours": 20,  # 前の成功からこの時間たっていれば取る
+        "keep_daily": 7,  # 残す数: 新しい日から数えて、1日に1つずつ
+        "keep_weekly": 4,  # 残す数: 1週間に1つずつ
+        "keep_monthly": 12,  # 残す数: 1か月に1つずつ
+        "warn_after_days": 3,  # この日数続けて取れなければ、チャット窓で知らせる
+        "extra_max_mb": 500,  # 一緒に守るフォルダ1つの大きさの上限(MB)。超えたら入れずに知らせる
     },
     # 音声入力(ADR 0125)。意味は MAINTENANCE.md「声で話す」。
     # 使う/使わない・キー・聞き方は画面(歯車 → 声で話す。PR4 から)。ここは調整値だけ
