@@ -40,6 +40,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from sentinel_core.api.http.memory import UTF8JSONResponse
+from sentinel_core.backup import BackupError
 from sentinel_core.memory.graph import (
     ENTITY_KINDS,
     ConflictError,
@@ -242,8 +243,12 @@ async def purge_item(
     item_id: str,
     confirm: str = "",
     with_related: bool = False,
+    old_backups: bool = False,
 ) -> dict[str, Any]:
-    """完全に削除する。取り消せないので、confirm=yes が無ければ断る。"""
+    """完全に削除する。取り消せないので、confirm=yes が無ければ断る。
+
+    old_backups なら、新しいバックアップを1つ取ってから、それより古い分も消す(ADR 0131)。
+    """
     if confirm != "yes":
         raise HTTPException(400, "完全に削除するには ?confirm=yes を付けてください")
     # 動いている記憶づくりを止める(消している最中の原文から、記憶を作り直さないように)
@@ -251,7 +256,14 @@ async def purge_item(
     result: dict[str, Any] = _call(_graph(request).purge, item_type, item_id, with_related)
     # Markdown に書き出してあれば、そのファイルも消す(消したはずの記憶が読めるまま残らないように)
     await request.app.state.memory_export.after_purge()
-    return {"deleted": result}
+    backups: dict[str, Any] | None = None
+    if old_backups:
+        try:
+            backups = await request.app.state.backup.after_purge()
+        except BackupError as e:
+            # 記憶の削除は済んでいるので失敗にはせず、バックアップに残っていることを伝える
+            backups = {"error": str(e)}
+    return {"deleted": result, "backups": backups}
 
 
 @router.post("/memory/edges/{edge_id}/confirm")

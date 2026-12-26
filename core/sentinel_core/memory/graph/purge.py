@@ -43,7 +43,8 @@ class PurgeMixin:
 
         消すもの: その記憶と、その古い版・新しい版、元になった会話の原文、検索の索引と埋め込み、
         つながり(エッジ)、変更の記録。with_related なら、同じ原文から作られたほかの記憶も消す。
-        残すもの: 「いつ、何の種類を消したか」だけの印(mem_deletions。文は残さない)。
+        残すもの: 「いつ、どれを消したか」の印だけ(文は残さない)。
+        mem_deletions が記憶の ID、mem_purged_messages が原文の ID。
         """
         with connect(self._path) as c:
             # 消した場所を 0 で上書きする(ファイルの空き領域に文が残らないように)
@@ -78,6 +79,11 @@ class PurgeMixin:
                 c.execute("DELETE FROM mem_proposals WHERE item_type='edge' AND a_id=?", (e,))
             for m in messages:
                 c.execute("DELETE FROM messages WHERE id=?", (m,))
+                # 古いバックアップに戻しても原文が生き返らないように、ID だけ控える(ADR 0131)
+                c.execute(
+                    "INSERT OR IGNORE INTO mem_purged_messages(message_id,deleted_at) VALUES(?,?)",
+                    (m, now),
+                )
             # キーワード検索の索引(FTS5)の中にも、消した文の断片が残らないようにする
             # (SQLite 3.44 より古いと使えない。そのときは索引の作り直しで消える)
             with suppress(sqlite3.OperationalError):

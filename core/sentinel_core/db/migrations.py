@@ -703,6 +703,16 @@ CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(
 )
 """
 
+# 版27: 完全に削除した会話の原文の ID(ADR 0131。バックアップ)。文は残さず、ID だけを控える。
+# 古いバックアップに戻したとき、消したはずの原文が生き返って、そこから記憶が作り直されるのを防ぐ
+# (mem_deletions は記憶の ID だけなので、記憶になる前の原文を見分けられない)
+_V27 = """
+CREATE TABLE IF NOT EXISTS mem_purged_messages (
+  message_id TEXT PRIMARY KEY,
+  deleted_at TEXT NOT NULL
+)
+"""
+
 MIGRATIONS: list[str] = [
     _V1,
     _V2,
@@ -730,6 +740,7 @@ MIGRATIONS: list[str] = [
     _V24,
     _V25,
     _V26,
+    _V27,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 

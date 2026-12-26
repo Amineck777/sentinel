@@ -153,6 +153,11 @@ class ReflectionService:
         self._job: asyncio.Task[dict[str, Any]] | None = None
         self._current_step: str | None = None
         self._pause_requested = False
+        self._after: Callable[[], Awaitable[None]] | None = None
+
+    def attach_after(self, after: Callable[[], Awaitable[None]]) -> None:
+        """振り返りが最後まで終わったときに呼ぶもの(記憶のバックアップ。ADR 0131)。"""
+        self._after = after
 
     # --- 起動と終了 ---
 
@@ -307,6 +312,11 @@ class ReflectionService:
         finally:
             self._job = None
             self._current_step = None
+        if self._after is not None and status["status"] == "done":
+            try:
+                await self._after()
+            except Exception:  # 振り返りは済んでいるので、後の仕事の失敗で失敗にしない
+                log.exception("夜の振り返りのあとの仕事で予期しないエラー")
         got = self.runs.get(run.id)
         return {**status, "run": got.to_json() if got else None}
 
