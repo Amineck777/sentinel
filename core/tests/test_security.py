@@ -67,3 +67,27 @@ def test_filter_rewrites_uvicorn_style_record():
     )
     assert TokenRedactionFilter().filter(record)
     assert record.getMessage() == '127.0.0.1:5 - "WebSocket /v1/stream?token=***" [accepted]'
+
+
+def test_cors_allows_every_method_the_routes_use(tmp_path: Path):
+    """窓口が使うメソッドは、画面からの事前確認(プリフライト)でも全部通る。
+
+    TestClient はブラウザと違って事前確認をしないので、CORS の許可漏れはここで見張る。
+    """
+    with _client(tmp_path, dev=False) as c:
+        used = {
+            method.upper()
+            for path in c.get("/openapi.json").json()["paths"].values()
+            for method in path
+        }
+        assert "PUT" in used
+        for method in used:
+            r = c.options(
+                "/v1/system/health",
+                headers={
+                    **PREFLIGHT,
+                    "Origin": "http://tauri.localhost",
+                    "Access-Control-Request-Method": method,
+                },
+            )
+            assert r.status_code == 200, method
