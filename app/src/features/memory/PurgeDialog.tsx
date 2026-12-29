@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { errText, type CoreInfo } from "../../api/client";
+import type { BackupInfo } from "../backup/backup";
 import { call, type ItemType, type PurgePreview } from "./memoryApi";
 
 /**
@@ -19,6 +20,9 @@ export function PurgeDialog(props: {
   const [preview, setPreview] = useState<PurgePreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** バックアップを使っているか(使っていなければ選択肢を出さない) */
+  const [hasBackups, setHasBackups] = useState(false);
+  const [oldBackups, setOldBackups] = useState(false);
   const path = `/memory/items/${itemType}/${itemId}`;
 
   useEffect(() => {
@@ -32,16 +36,33 @@ export function PurgeDialog(props: {
     };
   }, [core, path, withRelated]);
 
+  useEffect(() => {
+    let alive = true;
+    call<BackupInfo>(core, "/backup").then(
+      (b) => alive && setHasBackups(!!b.last_ok),
+      () => {}, // 読めなければ選択肢を出さないだけ(削除はできる)
+    );
+    return () => {
+      alive = false;
+    };
+  }, [core]);
+
   const purge = async () => {
     setBusy(true);
     try {
-      const r = await call<{ deleted: { items: number; messages: number } }>(
-        core,
-        `${path}?confirm=yes&with_related=${withRelated}`,
-        { method: "DELETE" },
-      );
+      const r = await call<{
+        deleted: { items: number; messages: number };
+        backups: { removed?: number; error?: string } | null;
+      }>(core, `${path}?confirm=yes&with_related=${withRelated}&old_backups=${oldBackups}`, {
+        method: "DELETE",
+      });
       props.onDone(
-        `完全に削除しました(記憶 ${r.deleted.items}件、会話の発言 ${r.deleted.messages}件)`,
+        `完全に削除しました(記憶 ${r.deleted.items}件、会話の発言 ${r.deleted.messages}件)` +
+          (r.backups?.error
+            ? `。古いバックアップは消せませんでした: ${r.backups.error}`
+            : r.backups
+              ? `。古いバックアップと写しも${r.backups.removed ?? 0}個消しました`
+              : ""),
       );
     } catch (e) {
       setError(errText(e));
@@ -95,9 +116,22 @@ export function PurgeDialog(props: {
                 ))}
               </ul>
             )}
-            <p className="mem-dim mem-small">
-              DB を版上げしたときの複製(sentinel.db.bak-v*)には、古い内容が残っています。
-            </p>
+            {hasBackups && (
+              <label className="mem-check">
+                <input
+                  type="checkbox"
+                  checked={oldBackups}
+                  onChange={(e) => setOldBackups(e.target.checked)}
+                />
+                古いバックアップからも消す(前の日の記憶には戻せなくなります)
+              </label>
+            )}
+            {!oldBackups && (
+              <p className="mem-dim mem-small">
+                {hasBackups && "古いバックアップには最長で約1年残ります(戻しても復活はしません)。"}
+                DB を版上げしたときの複製(sentinel.db.bak-v*)にも、古い内容が残っています。
+              </p>
+            )}
           </>
         )}
         <div className="mem-actions">

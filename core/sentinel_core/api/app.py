@@ -22,6 +22,7 @@ from sentinel_core.agent.tool_step import ToolStep
 from sentinel_core.api.http import (
     affect,
     approvals,
+    backup,
     characters,
     chat,
     knowledge,
@@ -39,6 +40,7 @@ from sentinel_core.api.http import (
 )
 from sentinel_core.api.ws import stream
 from sentinel_core.auth import TOKEN_HEADER, make_http_guard
+from sentinel_core.backup import BackupConfig, BackupService, apply_pending
 from sentinel_core.character.registry import CharacterRegistry
 from sentinel_core.db import Store
 from sentinel_core.emotion.engine import AffectEngine, params_resolver
@@ -59,7 +61,7 @@ from sentinel_core.proactive.reminders import SetReminderTool
 from sentinel_core.proactive.service import ProactiveService
 from sentinel_core.reflection.config import ReflectionConfig
 from sentinel_core.reflection.service import ReflectionService
-from sentinel_core.settings import Settings
+from sentinel_core.settings import Settings, shell_settings_path
 from sentinel_core.startup import StartupConfig, StartupService
 from sentinel_core.stt.base import Audio, STTEngine
 from sentinel_core.stt.detector import SileroDetector, SpeechDetector
@@ -120,6 +122,8 @@ def create_app(
     組み立ての順番に意味がある(会話の係ができてから記憶、記憶の整理係ができてから感情)ので、
     下の _wire_* を上から順に呼ぶ(設計の健康診断 2026-11-30 の L5 で、1つの関数から分けた)。
     """
+    # 「この日に戻す」の予約があれば、DB を開く前に記憶を入れ替える(ADR 0131)
+    apply_pending(settings.data_dir, settings.db_path)
     app = FastAPI(title="sentinel-core", version=__version__, lifespan=_lifespan(settings))
     _add_cors(app, dev)
     _wire_conversation(app, settings, token, llm, tts)
@@ -130,6 +134,7 @@ def create_app(
     _wire_export(app)
     _wire_knowledge(app, settings)
     _wire_reflection(app, settings)
+    _wire_backup(app, settings)
     _wire_stt(app, settings, stt, stt_mic, stt_detector)
     _wire_startup(app, settings)
     _wire_vitals(app, settings)
@@ -147,6 +152,7 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
         app.state.proactive.start()  # 30秒ごとに、話しかけるきっかけがあるか見回る
         app.state.reflection.start()  # 1分ごとに、夜の振り返りを始めてよいか見る
         app.state.knowledge.start()  # 少し待ってから、手元の資料の変わった分を読み直す
+        app.state.backup.start()  # 10分ごとに、バックアップを取る時期かを見る
         app.state.startup.memory_ready()  # 起動画面の「記憶」の段階を済みにする
         app.state.startup.start()  # 裏でエヴァ(LLM と声)の先読みを始める。待たない
         yield
@@ -154,6 +160,7 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
         await app.state.proactive.aclose()
         for task in list(app.state.reflection_tasks):  # 「今すぐ振り返る」の途中なら止める
             task.cancel()
+        await app.state.backup.aclose()
         await app.state.reflection.aclose()  # 途中の回は paused で残り、次に空いたとき続ける
         app.state.timers.cancel_all()  # 動いているタイマーは閉じるときに捨てる(覚えておかない)
         await app.state.mood.aclose()
@@ -629,6 +636,20 @@ def _wire_reflection(app: FastAPI, settings: Settings) -> None:
     proactive.attach_morning_note(app.state.reflection.morning_note)
 
 
+def _wire_backup(app: FastAPI, settings: Settings) -> None:
+    """記憶のバックアップの係(ADR 0131)。夜の振り返りの直後に取るので、その後に作る。"""
+    app.state.backup = BackupService(
+        app.state.store,
+        BackupConfig.from_dict(settings.data["backup"]),
+        data_dir=settings.data_dir,
+        training_dir=app.state.reflection.settings.export_dir,
+        shell_settings=shell_settings_path(),
+        is_busy=app.state.chat.is_generating,
+        hub=app.state.hub,
+    )
+    app.state.reflection.attach_after(app.state.backup.after_reflection)
+
+
 def _approval_announcer(
     app: FastAPI,
 ) -> Callable[[PendingApproval, ToolContext], str | None]:
@@ -700,6 +721,7 @@ def _include_routers(app: FastAPI, token: str) -> None:
     app.include_router(memory_window.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(memory_export.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(knowledge.router, prefix="/v1", dependencies=[Depends(guard)])
+    app.include_router(backup.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(affect.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(search.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(approvals.router, prefix="/v1", dependencies=[Depends(guard)])

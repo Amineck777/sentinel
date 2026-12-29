@@ -584,3 +584,27 @@ body {
   font-size: 12px;
   color: var(--text-dim);
 }
+
+/* バックアップの知らせ(ADR 0131)。取れていない・戻した、のときだけ会話の上に1行出る */
+.backup-notice {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 8px 16px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.backup-notice--error {
+  border-color: var(--danger-line);
+  color: var(--danger);
+}
+.backup-notice button {
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}

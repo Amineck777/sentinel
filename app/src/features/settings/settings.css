@@ -563,3 +563,26 @@
 .tools-history__item--cancelled em {
   color: var(--text-dim);
 }
+
+/* --- バックアップ(ADR 0131): 一緒に守るフォルダと、取ってある回の一覧 --- */
+.backup-list {
+  list-style: none;
+  margin: 6px 0;
+  padding: 0;
+}
+.backup-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+.backup-list em {
+  font-style: normal;
+  color: var(--warn);
+}
+.backup-list .settings__confirm {
+  flex-basis: 100%;
+}

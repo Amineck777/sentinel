@@ -168,6 +168,18 @@ knowledge:                            # 手元の資料(知識)。読むフォ�
   startup_delay_sec: 90               # 起動してから読み直しを始めるまでの秒数(先読みの邪魔をしない)
   night_minutes: 10                   # 夜の振り返りの中で、読み直しにかける時間の上限(分)
 
+# 記憶のバックアップ(ADR 0131)。意味は MAINTENANCE.md「記憶のバックアップ」。
+# 置き場所・自動で取るか・一緒に守るフォルダは画面(歯車 → エヴァの行動)で変える
+backup:
+  check_minutes: 10                   # 取る時期かを見る間隔(分)。0 で自動のバックアップを動かさない
+  startup_grace_minutes: 10           # 起動してからこの分数は取らない(先読みの邪魔をしない)
+  min_interval_hours: 20              # 前の成功からこの時間たっていれば取る
+  keep_daily: 7                       # 残す数: 新しい日から数えて、1日に1つずつ
+  keep_weekly: 4                      # 残す数: 1週間に1つずつ
+  keep_monthly: 12                    # 残す数: 1か月に1つずつ
+  warn_after_days: 3                  # この日数続けて取れなければ、チャット窓で知らせる
+  extra_max_mb: 500                   # 一緒に守るフォルダ1つの大きさの上限(MB)。超えたら入れずに知らせる
+
 stt:                                  # 音声入力(docs/adr/0125)。使う/キー/聞き方は画面(歯車 → 声で話す)
   engine: "sherpa_onnx"               # sherpa_onnx / none
   model: "qwen3-asr-0.6b"             # qwen3-asr-0.6b / qwen3-asr-1.7b / whisper-turbo / sense-voice(scripts/bench_stt.py で比べて決める)
