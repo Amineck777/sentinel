@@ -24,6 +24,16 @@ export type PendingRestore = { kind: "backup" | "undo"; at: string; name?: strin
 
 export type RestoreResult = PendingRestore & { ok: boolean; error?: string | null };
 
+/** PC の外への暗号化コピー(ADR 0132)。合言葉そのものは届かない */
+export type OffsiteInfo = {
+  on: boolean;
+  dir: string | null;
+  has_passphrase: boolean;
+  warnings: string[];
+  last: BackupResult | null;
+  overdue: boolean;
+};
+
 export type BackupInfo = {
   /** 置き場所。決めるまでは null で、自動でも取らない */
   dir: string | null;
@@ -40,6 +50,7 @@ export type BackupInfo = {
   pending: PendingRestore | null;
   can_undo: boolean;
   last_restore: RestoreResult | null;
+  offsite: OffsiteInfo;
 };
 
 export type BackupItem = {
@@ -70,6 +81,12 @@ export function backupSummary(r: BackupResult): string {
   if (r.error) return `取れませんでした: ${r.error}`;
   const parts = [r.counts ? countsText(r.counts) : "", r.size ? sizeText(r.size) : ""];
   return `取れました(${parts.filter(Boolean).join("、")})`;
+}
+
+/** 合言葉を保存できない理由。よければ null(長さの決まりは core の backup/vault.py と同じ) */
+export function passphraseProblem(first: string, second: string): string | null {
+  if (first.trim().length < 12) return "合言葉は12文字以上にしてください";
+  return first === second ? null : "2つの合言葉が違います";
 }
 
 /** 置き場所の注意。知らない印は出さない */
@@ -111,6 +128,14 @@ export function backupNotice(info: BackupInfo, seen: string | null): Notice | nu
     return {
       key: "overdue",
       text: `エヴァの記憶のバックアップが何日も取れていません${why}。歯車の「バックアップ」を見てください。`,
+      error: true,
+    };
+  }
+  if (info.offsite.overdue) {
+    const why = info.offsite.last?.error ? `(${info.offsite.last.error})` : "";
+    return {
+      key: "offsite",
+      text: `PC の外へのコピーが、予定の日を過ぎても置けていません${why}。USB メモリなら挿してください。`,
       error: true,
     };
   }

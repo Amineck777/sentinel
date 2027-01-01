@@ -52,7 +52,7 @@ export function PurgeDialog(props: {
     try {
       const r = await call<{
         deleted: { items: number; messages: number };
-        backups: { removed?: number; error?: string } | null;
+        backups: { removed?: number; error?: string; offsite_error?: string } | null;
       }>(core, `${path}?confirm=yes&with_related=${withRelated}&old_backups=${oldBackups}`, {
         method: "DELETE",
       });
@@ -61,7 +61,11 @@ export function PurgeDialog(props: {
           (r.backups?.error
             ? `。古いバックアップは消せませんでした: ${r.backups.error}`
             : r.backups
-              ? `。古いバックアップと写しも${r.backups.removed ?? 0}個消しました`
+              ? `。古いバックアップと写しも${r.backups.removed ?? 0}個消しました` +
+                // 手元の分だけ消えて、USB メモリなど外の分が残ったとき
+                (r.backups.offsite_error
+                  ? `。PC の外のコピーには残っています: ${r.backups.offsite_error}`
+                  : "")
               : ""),
       );
     } catch (e) {

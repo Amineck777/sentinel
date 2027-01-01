@@ -179,6 +179,8 @@ backup:
   keep_monthly: 12                    # 残す数: 1か月に1つずつ
   warn_after_days: 3                  # この日数続けて取れなければ、チャット窓で知らせる
   extra_max_mb: 500                   # 一緒に守るフォルダ1つの大きさの上限(MB)。超えたら入れずに知らせる
+  offsite_days: 7                     # PC の外への暗号化コピーを置き直す間隔(日)
+  offsite_keep: 1                     # 外に残すコピーの数
 
 stt:                                  # 音声入力(docs/adr/0125)。使う/キー/聞き方は画面(歯車 → 声で話す)
   engine: "sherpa_onnx"               # sherpa_onnx / none

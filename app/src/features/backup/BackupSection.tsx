@@ -6,8 +6,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errText, resolveCore } from "../../api/client";
 import { localTime } from "../memory/memoryApi";
-import { pickFolder } from "../settings/pickFolder";
-import { isTauri } from "../settings/shellSettings";
 import { Hint, ToggleRow } from "../settings/ui";
 import {
   backupSummary,
@@ -17,6 +15,8 @@ import {
   type BackupInfo,
   type BackupItem,
 } from "./backup";
+import { FolderPick } from "./FolderPick";
+import { OffsiteField } from "./OffsiteField";
 
 export function BackupSection() {
   const [info, setInfo] = useState<BackupInfo | null>(null);
@@ -37,10 +37,11 @@ export function BackupSection() {
     };
   }, []);
 
-  /** コアへの頼み1つ。終わったら(失敗しても)今の様子を読み直す */
+  /** コアへの頼み1つ。終わったら(失敗しても)今の様子を読み直す。うまくいったら true */
   const act = useCallback(async (path: string, method: string, body?: unknown) => {
     setBusy(true);
     setError(null);
+    let ok = false;
     try {
       const core = await resolveCore();
       try {
@@ -48,6 +49,7 @@ export function BackupSection() {
           method,
           body: body === undefined ? undefined : JSON.stringify(body),
         });
+        ok = true;
       } catch (e) {
         setError(errText(e));
       }
@@ -58,6 +60,7 @@ export function BackupSection() {
       setBusy(false);
       setAsking(null);
     }
+    return ok;
   }, []);
 
   const loadItems = useCallback(async () => {
@@ -90,7 +93,7 @@ export function BackupSection() {
         夜の振り返りのあとか、前に取ってから20時間たったときに取ります。
         取るたびに、読み直して壊れていないかを確かめます。
         直近7日分と、週ごとに4つ、月ごとに12個を残し、それより古い分は消します。
-        どこにも送りません。中身は暗号化していないので、PC を使える人なら読めます。
+        中身は暗号化していないので、PC を使える人なら読めます。
       </Hint>
 
       {info.pending && (
@@ -147,6 +150,8 @@ export function BackupSection() {
               {w}
             </p>
           ))}
+
+          <OffsiteField offsite={info.offsite} busy={busy} act={act} />
 
           <details
             className="settings__note"
@@ -219,7 +224,6 @@ export function BackupSection() {
 /** 置き場所。初めは決まっていないので、おすすめの場所を確かめてもらってから始める */
 function PlaceField(props: { info: BackupInfo; busy: boolean; onChange: (dir: string) => void }) {
   const { info, busy, onChange } = props;
-  const [typed, setTyped] = useState("");
   return (
     <div className="settings__field">
       <span>置き場所</span>
@@ -243,26 +247,7 @@ function PlaceField(props: { info: BackupInfo; busy: boolean; onChange: (dir: st
             {info.dir_suggested} に置く
           </button>
         )}
-        {isTauri() ? (
-          <button
-            className="settings__btn"
-            disabled={busy}
-            onClick={() => void pickFolder().then((p) => p && onChange(p))}
-          >
-            フォルダを選ぶ…
-          </button>
-        ) : (
-          // ブラウザ開発ではフォルダを選ぶ画面が無いので、パスを打つ
-          <input
-            className="settings__input"
-            value={typed}
-            disabled={busy}
-            placeholder="フォルダのパス"
-            aria-label="置き場所"
-            onChange={(e) => setTyped(e.target.value)}
-            onBlur={() => typed && onChange(typed)}
-          />
-        )}
+        <FolderPick text="フォルダを選ぶ…" label="置き場所" busy={busy} onPick={onChange} />
       </div>
     </div>
   );
@@ -271,8 +256,6 @@ function PlaceField(props: { info: BackupInfo; busy: boolean; onChange: (dir: st
 /** 一緒に守るフォルダ(人格の元データなど、Git に入れていないもの) */
 function ExtraDirs(props: { dirs: string[]; busy: boolean; onChange: (dirs: string[]) => void }) {
   const { dirs, busy, onChange } = props;
-  const [typed, setTyped] = useState("");
-  const add = (p: string | null) => p && onChange([...dirs, p]);
   return (
     <div className="settings__field">
       <Hint summary="一緒に守るフォルダ">
@@ -295,28 +278,12 @@ function ExtraDirs(props: { dirs: string[]; busy: boolean; onChange: (dirs: stri
         ))}
       </ul>
       <div className="settings__buttons">
-        {isTauri() ? (
-          <button
-            className="settings__btn"
-            disabled={busy}
-            onClick={() => void pickFolder().then(add)}
-          >
-            フォルダを足す…
-          </button>
-        ) : (
-          <input
-            className="settings__input"
-            value={typed}
-            disabled={busy}
-            placeholder="足すフォルダのパス"
-            aria-label="足すフォルダ"
-            onChange={(e) => setTyped(e.target.value)}
-            onBlur={() => {
-              add(typed || null);
-              setTyped("");
-            }}
-          />
-        )}
+        <FolderPick
+          text="フォルダを足す…"
+          label="足すフォルダ"
+          busy={busy}
+          onPick={(p) => onChange([...dirs, p])}
+        />
       </div>
     </div>
   );

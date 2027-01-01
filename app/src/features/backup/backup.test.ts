@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   backupNotice,
   backupSummary,
+  passphraseProblem,
   placeWarning,
   sizeText,
   type BackupInfo,
@@ -22,6 +23,14 @@ const INFO: BackupInfo = {
   pending: null,
   can_undo: false,
   last_restore: null,
+  offsite: {
+    on: false,
+    dir: null,
+    has_passphrase: false,
+    warnings: [],
+    last: null,
+    overdue: false,
+  },
 };
 
 describe("バックアップの文", () => {
@@ -37,6 +46,14 @@ describe("バックアップの文", () => {
     expect(backupSummary({ at: "", dir: "", error: "空きが足りません" })).toContain("空きが足り");
   });
 
+  it("合言葉は12文字以上で、2回とも同じでないと保存できない", () => {
+    expect(passphraseProblem("短い", "短い")).toContain("12文字");
+    expect(passphraseProblem("すいかと銀のほうきとねこ", "すいかと銀のほうきといぬ")).toContain(
+      "違います",
+    );
+    expect(passphraseProblem("すいかと銀のほうきとねこ", "すいかと銀のほうきとねこ")).toBeNull();
+  });
+
   it("知らない注意は出さない", () => {
     expect(placeWarning("same_disk")).toContain("同じディスク");
     expect(placeWarning("???")).toBeNull();
@@ -45,6 +62,13 @@ describe("バックアップの文", () => {
 
 describe("チャット窓の知らせ", () => {
   const restored: RestoreResult = { kind: "backup", at: "2026-12-26T03:00:00Z", ok: true };
+
+  it("外へのコピーが遅れていれば、理由と一緒に知らせる", () => {
+    const last = { at: "", dir: "E:\\", error: "外の置き場所が見つかりません: E:\\" };
+    const n = backupNotice({ ...INFO, offsite: { ...INFO.offsite, overdue: true, last } }, null);
+    expect(n?.key).toBe("offsite");
+    expect(n?.text).toContain("見つかりません");
+  });
 
   it("ふだんは何も出さない", () => {
     expect(backupNotice(INFO, null)).toBeNull();
