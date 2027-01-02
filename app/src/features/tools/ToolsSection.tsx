@@ -2,6 +2,7 @@
  * 設定画面の「道具」(ADR 0123)。
  * - 道具ごとのオン・オフと承認の段階(ToolList。PR5)
  * - ファイルの道具が触ってよいフォルダの足し引き(この部品。PR4)
+ * - つなぐアプリ(ConnectionsField。ADR 0133)
  * - 開いてよいアプリ(AppsField)、動いているタイマーと最近の記録(ToolActivity。PR5)
  * 調整する値(待ち時間・文字数など)は config.yaml の tools:(MAINTENANCE.md の決まり M5)。
  */
@@ -10,6 +11,7 @@ import { api, errText, resolveCore } from "../../api/client";
 import { pickFolder } from "../settings/pickFolder";
 import { isTauri } from "../settings/shellSettings";
 import { AppsField } from "./AppsField";
+import { ConnectionsField } from "./ConnectionsField";
 import { addRoot, removeRoot, type FilesStatus } from "./folders";
 import { ToolActivity } from "./ToolActivity";
 import { ToolList } from "./ToolList";
@@ -128,6 +130,7 @@ export function ToolsSection() {
           {error && <p className="settings__error">{error}</p>}
         </>
       )}
+      <ConnectionsField />
       <AppsField />
       <ToolActivity />
     </section>

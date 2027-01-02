@@ -405,6 +405,15 @@
   color: var(--text-dim);
 }
 
+/* 歯車の「道具」のつなぐアプリ(ADR 0133)。名前が長いので、左の欄を中身の幅に合わせる */
+.tools-conn__info {
+  grid-template-columns: max-content 1fr;
+}
+.tools-conn__steps {
+  margin: 0;
+  padding-left: 1.5em;
+}
+
 /* 歯車の「調べもの」の今月の検索の回数(Tavily の無料枠 月 1,000 回を見るため) */
 .search-usage__line {
   font-size: 13px;

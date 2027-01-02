@@ -26,6 +26,7 @@ from sentinel_core.api.http import (
     backup,
     characters,
     chat,
+    connections,
     knowledge,
     memory,
     memory_export,
@@ -77,6 +78,8 @@ from sentinel_core.tools.approval_lines import approval_line
 from sentinel_core.tools.apps import AppList
 from sentinel_core.tools.base import ToolContext
 from sentinel_core.tools.files.roots import FileRoots
+from sentinel_core.tools.mcp.calendar import GOOGLE_CALENDAR, CalendarConnection
+from sentinel_core.tools.mcp.login import OAuthLogin
 from sentinel_core.tools.music import make_player
 from sentinel_core.tools.setup import build_registry
 from sentinel_core.tools.system import Timer, TimerManager, describe_span
@@ -132,6 +135,7 @@ def create_app(
     _wire_memory(app, settings, embedder)
     _wire_affect(app, settings)
     _wire_tools(app, settings, search_provider, search_fetcher)
+    _wire_connections(app, settings)
     _wire_proactive(app, settings)
     _wire_export(app)
     _wire_knowledge(app, settings)
@@ -175,6 +179,7 @@ def _lifespan(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextMan
         await app.state.listener.aclose()  # マイクを閉じ、音声認識のモデルを外す
         await app.state.search_tool.provider.aclose()
         await app.state.search_fetcher.aclose()
+        await app.state.calendar.aclose()  # ログインの途中なら受け口を閉じる
         app.state.vitals.close()  # GPU のライブラリ(NVML)を閉じる
         emb_close = getattr(app.state.embedder, "aclose", None)  # テスト用の偽物は持たなくてよい
         if emb_close:
@@ -547,6 +552,18 @@ def _wire_vitals(app: FastAPI, settings: Settings) -> None:
     )
 
 
+def _wire_connections(app: FastAPI, settings: Settings) -> None:
+    """つなぐアプリ(ADR 0133)。ここでは用意するだけで、外へはつながない。"""
+    cfg = settings.data["connections"]
+    app.state.calendar = CalendarConnection(
+        app.state.store,
+        OAuthLogin(GOOGLE_CALENDAR, settings.data_dir / "connections"),
+        timeout_sec=float(cfg["timeout_sec"]),
+        login_timeout_sec=float(cfg["login_timeout_sec"]),
+        recheck_sec=float(cfg["recheck_minutes"]) * 60,
+    )
+
+
 def _wire_proactive(app: FastAPI, settings: Settings) -> None:
     """エヴァから話しかける係(ADR 0124)。会話・声・承認ゲートができてから作る。"""
     app.state.proactive = ProactiveService(
@@ -729,6 +746,7 @@ def _include_routers(app: FastAPI, token: str) -> None:
     app.include_router(affect.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(search.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(approvals.router, prefix="/v1", dependencies=[Depends(guard)])
+    app.include_router(connections.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(tools.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(touch.router, prefix="/v1", dependencies=[Depends(guard)])
     app.include_router(proactive.router, prefix="/v1", dependencies=[Depends(guard)])
