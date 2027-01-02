@@ -368,6 +368,24 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8765/v1/affect" -Headers $h | ConvertTo
 - 道具の選び方を測るときは評価セットの軸 F(`character_pack_template/evals/cases/tools.yaml` を Pack の `evals/cases/` に写す)。core モードだけで、返事は作らず道具も実行しない。`python scripts/eval_persona.py run --pack eva --axis F` のように軸を絞る
 - 承認のセリフは Pack の `lines: ask_approval / approval_declined / approval_timeout / approval_button_only`
 
+## つなぐアプリ(ADR 0133。ほかのアプリを MCP で使う)
+
+つなぐ・切る・予定を入れるカレンダーは歯車の「道具」→「つなぐアプリ」。今つなげるのは Google カレンダーだけ。下の表は `config.yaml` の `connections:` で詰める値。
+
+| 値 | 今 | 何が変わるか | 見直す目安 |
+|---|---|---|---|
+| `timeout_sec` | 10 | 1回の問い合わせを待つ秒数。過ぎたら「カレンダーにつながりませんでした」 | 回線が遅くて失敗が続く → 延ばす |
+| `login_timeout_sec` | 300 | 「つなぐ」を押してから、ブラウザでのログインを待つ秒数 | 途中で時間切れになる → 延ばす |
+| `recheck_minutes` | 60 | Google の側の道具の形が変わっていないかを見直す間隔。短いほど往復が増えて少し遅い | ふつうは変えない |
+
+- **登録の作り方**: 歯車の「Google の登録ページを開く」→ 新しいプロジェクト → 名前 →「AI-powered agent」にチェック → 出てきた ID とシークレットを貼る。自分だけが使う「Personal」の登録になる(種類はあとから変えられない。間違えたら新しいプロジェクトで作り直す)
+- **置き場所**: 登録と暗号の鍵は Windows の資格情報マネージャー(`sentinel` の `connection_google_calendar_client` と `connections_store_key`)。トークンはデータフォルダの `connections/oauth.sqlite3` に暗号にして置く。記憶のバックアップには入らないので、新しい PC ではつなぎ直す
+- **「確認待ち」と出たら**: Google が道具の引数の形を変えた合図。[Google の説明](https://developers.google.com/workspace/calendar/api/guides/configure-mcp-server)を見て、`core/sentinel_core/tools/mcp/calendar.py` の呼び方が合っているか確かめてから「確認して使う」を押す。説明文だけの変更では出ない(`tools/mcp/pins.py`)
+- **「ログインはできましたが、読めませんでした」**: Google の側で Google Calendar API か Calendar MCP API が無効。登録に使ったプロジェクトで有効にする。くわしい理由はコアのログに出る
+- 様子を見る: `Invoke-RestMethod http://127.0.0.1:8765/v1/connections/calendar -Headers $h`
+
+---
+
 ## 記憶の調子を測る(ADR 0130。健康診断と思い出しテスト。2026-12-22〜)
 
 上の「会話の記憶」「記憶のグラフ」の値を直す前と後に回す。どちらも記憶を一時フォルダへ写してから測るので、本物の記憶は変わらない。アプリは起動したままでよい。

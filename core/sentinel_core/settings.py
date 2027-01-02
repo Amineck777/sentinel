@@ -205,6 +205,15 @@ DEFAULTS: dict[str, Any] = {
         # 空ならドキュメント\エヴァ
         "files_default_root": "",
     },
+    # つなぐアプリ(ADR 0133)。つなぐ・切るは歯車の「道具」
+    "connections": {
+        # 1回の問い合わせを待つ秒数。過ぎたら「つながりませんでした」と答える
+        "timeout_sec": 10,
+        # 「つなぐ」を押してから、ブラウザでのログインを待つ秒数
+        "login_timeout_sec": 300,
+        # つなぐ先の道具の形が変わっていないかを見直す間隔(分)
+        "recheck_minutes": 60,
+    },
     # 評価セット(scripts/eval_persona.py。MAINTENANCE.md「評価セット」)。歯車の画面には出さない
     "eval": {
         "judge": {

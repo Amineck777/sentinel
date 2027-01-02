@@ -53,6 +53,9 @@ def main() -> None:
     # 音楽の道具(ADR 0133)。winrt は Windows だけの部品で、中で必要な分を実行時に読むため全部入れる
     if platform.system() == "Windows":
         extra += ["--collect-all", "winrt"]
+    # MCP の SDK(ADR 0133)。使うときに関数の中で import し、版の情報(metadata)も自分で読むため、
+    # 明示して情報ごと同梱する
+    extra += ["--collect-submodules", "mcp.client", "--copy-metadata", "mcp"]
     if importlib.util.find_spec("voicevox_core") is not None:
         extra += ["--collect-all", "voicevox_core"]
         print("voicevox_core を同梱します")
