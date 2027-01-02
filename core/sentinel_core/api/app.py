@@ -77,6 +77,7 @@ from sentinel_core.tools.approval_lines import approval_line
 from sentinel_core.tools.apps import AppList
 from sentinel_core.tools.base import ToolContext
 from sentinel_core.tools.files.roots import FileRoots
+from sentinel_core.tools.music import make_player
 from sentinel_core.tools.setup import build_registry
 from sentinel_core.tools.system import Timer, TimerManager, describe_span
 from sentinel_core.tools.web.config import SearchSettings
@@ -426,6 +427,7 @@ def _wire_tools(
         file_roots=app.state.file_roots,
         apps=app.state.apps,
         timers=app.state.timers,
+        player=make_player(),  # Windows 以外では None(音楽の道具を出さない)
     )
     tool = app.state.tools.get(SEARCH_SPEC.id)
     assert isinstance(tool, WebSearchTool)

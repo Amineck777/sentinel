@@ -363,6 +363,7 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8765/v1/affect" -Headers $h | ConvertTo
 - 承認は引数のハッシュに紐づく(カードに出した中身と違う引数では動かない)。待てる承認は1つだけで、新しい承認が来たら古いものは取り消し
 - **記録**: 1回ずつの実行は `tool_calls` 表(`status` = ok / error / declined / timeout / cancelled / blocked、`approval_id`)、承認は `approvals` 表(追記のみ)。歯車の「道具」の「最近の道具の記録」でも見られる。API は `Invoke-RestMethod http://127.0.0.1:8765/v1/tools/history -Headers $h`
 - 開いてよいアプリは歯車で登録した名前とパス(.exe / .lnk など)だけ。LLM がパスやコマンドを書く道は無い。シェルの道具は作らない(ADR 0123)
+- 音楽の道具(`music.*`、ADR 0133)は Windows の「メディアの操作」を使い、この仕組みに対応したアプリ(Spotify・ブラウザの動画など)だけを動かせる。曲名で選んで流すことはできない。動かないときは `core\.venv\Scripts\python.exe scripts\check_music.py` で、Windows から曲が見えているかを先に確かめる
 - タイマーはコアの中だけで数える(24 時間まで・同時に 10 個まで)。コアを閉じると消える。知らせのセリフは Pack の `lines: timer_done:` / `timer_done_plain:` で変えられる
 - 道具の選び方を測るときは評価セットの軸 F(`character_pack_template/evals/cases/tools.yaml` を Pack の `evals/cases/` に写す)。core モードだけで、返事は作らず道具も実行しない。`python scripts/eval_persona.py run --pack eva --axis F` のように軸を絞る
 - 承認のセリフは Pack の `lines: ask_approval / approval_declined / approval_timeout / approval_button_only`

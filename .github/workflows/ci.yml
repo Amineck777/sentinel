@@ -111,6 +111,10 @@ jobs:
           python-version: "3.13" # 配布用の sidecar は手元の版で作るので、同じ版で確かめる(M6)
       - name: Install core + PyInstaller
         run: pip install ./core pyinstaller
+      # 音楽の道具(ADR 0133)は Windows でしか動かないので、部品を読み込めて問い合わせられるかをここで見る
+      - name: Check music control (Windows)
+        if: runner.os == 'Windows'
+        run: python scripts/check_music.py
       - name: Build sidecar
         run: python scripts/build_sidecar.py
       - name: Smoke test sidecar

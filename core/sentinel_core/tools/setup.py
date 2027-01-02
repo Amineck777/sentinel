@@ -8,6 +8,7 @@ from sentinel_core.tools.approval import ApprovalGate, ApprovalPolicy
 from sentinel_core.tools.apps import AppList, OpenAppTool, OpenUrlTool
 from sentinel_core.tools.files.roots import FileRoots
 from sentinel_core.tools.files.tools import file_tools
+from sentinel_core.tools.music import MediaPlayer, music_tools
 from sentinel_core.tools.registry import ToolCallLog, ToolRegistry
 from sentinel_core.tools.system import GetInfoTool, SetTimerTool, TimerManager
 from sentinel_core.tools.web.fetch import SafeFetcher
@@ -27,6 +28,7 @@ def build_registry(
     file_roots: FileRoots | None = None,
     apps: AppList | None = None,
     timers: TimerManager | None = None,
+    player: MediaPlayer | None = None,
 ) -> ToolRegistry:
     """検索(web.search_web)とページ取得(web.fetch_page)を登録した ToolRegistry を作る。
 
@@ -34,7 +36,7 @@ def build_registry(
     gate / policy は承認ゲートと道具ごとの段階(ADR 0123)。gate が無ければ承認の要る道具は動かない。
     file_roots を渡すと、ファイルの道具(files.*)も登録する(ADR 0123 PR4)。
     apps を渡すとアプリと URL を開く道具(apps.*)、timers を渡すとタイマーと PC の様子(system.*)も
-    登録する(ADR 0123 PR5)。
+    登録する(ADR 0123 PR5)。player を渡すと音楽の道具(music.*)も登録する(ADR 0133)。
     検索のモードが off でも登録はする(使うかどうかは会話の側が決める)。
     """
     fetcher = fetcher or SafeFetcher(
@@ -62,4 +64,7 @@ def build_registry(
     if timers is not None:
         registry.register(SetTimerTool(timers))
         registry.register(GetInfoTool())
+    if player is not None:
+        for music_tool in music_tools(player):
+            registry.register(music_tool)
     return registry
