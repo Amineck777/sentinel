@@ -50,6 +50,9 @@ def main() -> None:
     extra += ["--collect-submodules", "send2trash"]
     # PC の様子(ADR 0128 PR3)。pynvml は関数の中で import するので、見落とされないよう明示する
     extra += ["--hidden-import", "pynvml"]
+    # 音楽の道具(ADR 0133)。winrt は Windows だけの部品で、中で必要な分を実行時に読むため全部入れる
+    if platform.system() == "Windows":
+        extra += ["--collect-all", "winrt"]
     if importlib.util.find_spec("voicevox_core") is not None:
         extra += ["--collect-all", "voicevox_core"]
         print("voicevox_core を同梱します")

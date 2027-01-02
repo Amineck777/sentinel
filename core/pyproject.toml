@@ -31,6 +31,8 @@ dependencies = [
     # PC の様子(ADR 0128 PR3)。NVIDIA の GPU 使用率と VRAM を読む公式ライブラリ(pynvml)。
     # 純 Python(ドライバの DLL を呼ぶだけ)。NVIDIA でない PC でも入れてよい(読めないだけ)
     "nvidia-ml-py>=12.535",
+    # 音楽の道具(ADR 0133)。Windows の「メディアの操作」を呼ぶ部品。Windows でだけ入れる
+    "winrt-Windows.Media.Control>=3.2; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]

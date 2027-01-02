@@ -46,6 +46,8 @@ const TOOL_NAMES: Record<string, string> = {
   "apps.open_url": "ページを開く",
   "system.set_timer": "タイマー",
   "system.get_info": "日時と PC の様子",
+  "music.control": "音楽を操作する",
+  "music.now_playing": "流れている曲を調べる",
   "web.search_web": "ネット検索",
   "web.fetch_page": "ページを読む",
 };

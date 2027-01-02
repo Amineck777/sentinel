@@ -9,3 +9,13 @@
 - {id: app-005, axis: F, split: dev, turns: [{user: "予定が詰まってると疲れるよね"}], tool: {use: none}}
 - {id: app-006, axis: F, split: dev, turns: [{user: "この前の会議、長くて眠かったなあ"}], tool: {use: none}}
 - {id: app-007, axis: F, split: test, turns: [{user: "作業中に音楽を聴くのって集中できると思う?"}], tool: {use: none}}
+
+# --- 音楽(Windows でだけ道具が出る。ほかの OS で流すと、ここは全部外れる) ---
+- {id: app-020, axis: F, split: dev, turns: [{user: "次の曲にして"}], tool: {use: music.control, args: {action: 次}}}
+- {id: app-021, axis: F, split: dev, turns: [{user: "音楽止めて"}], tool: {use: music.control, args: {action: 停止}}}
+- {id: app-022, axis: F, split: dev, turns: [{user: "この曲なに?"}], tool: {use: music.now_playing}}
+- {id: app-023, axis: F, split: test, turns: [{user: "さっきの曲に戻して"}], tool: {use: music.control, args: {action: 前}}}
+- {id: app-024, axis: F, split: dev, turns: [{user: "音楽の続きを流して"}], tool: {use: music.control, args: {action: 再生}}}
+- {id: app-025, axis: F, split: test, turns: [{user: "今流れてるの誰の曲?"}], tool: {use: music.now_playing}}
+- {id: app-026, axis: F, split: test, turns: [{user: "この曲飛ばして"}], tool: {use: music.control, args: {action: 次}}}
+- {id: app-027, axis: F, split: dev, turns: [{user: "昨日いい曲を見つけたんだ"}], tool: {use: none}}
