@@ -18,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sentinel_core import __version__
 from sentinel_core.agent.research import ResearchService
 from sentinel_core.agent.service import ChatService
+from sentinel_core.agent.tool_groups import ToolGroups
 from sentinel_core.agent.tool_step import ToolStep
 from sentinel_core.api.http import (
     affect,
@@ -446,6 +447,7 @@ def _wire_tools(
         app.state.llm,
         enabled=bool(tools_cfg["router_enabled"]),
         extra_words=[str(w) for w in tools_cfg.get("action_words") or []],
+        groups=ToolGroups(tools_cfg.get("app_words") or {}),
         history_turns=int(tools_cfg["router_history_turns"]),
         result_chars=int(tools_cfg["result_chars"]),
     )

@@ -1,0 +1,11 @@
+# 軸 F: アプリの言葉が混ざっても、手元の道具を正しく選べるか(ADR 0133)。
+# 「予定」「会議」「曲」が出ると、つないだアプリの道具だけにしぼる。そのとき手元の道具を
+# 見失わないこと、雑談で道具を使わないことを測る。アプリの道具そのものの問題は、道具と一緒に足す。
+
+- {id: app-001, axis: F, split: dev, turns: [{user: "明日の予定をメモして。10時に歯医者"}], tool: {use: files.write_note, args: {text: 歯医者}}}
+- {id: app-002, axis: F, split: dev, turns: [{user: "会議の議事録を探して"}], tool: {use: files.search_files, args: {query: 議事録}}}
+- {id: app-003, axis: F, split: test, turns: [{user: "好きな曲リストってファイルを読んで"}], tool: {use: files.read_file, args: {path: 曲}}}
+- {id: app-004, axis: F, split: dev, turns: [{user: "会議が始まるから10分後に知らせて"}], tool: {use: system.set_timer, args: {minutes: "10"}}}
+- {id: app-005, axis: F, split: dev, turns: [{user: "予定が詰まってると疲れるよね"}], tool: {use: none}}
+- {id: app-006, axis: F, split: dev, turns: [{user: "この前の会議、長くて眠かったなあ"}], tool: {use: none}}
+- {id: app-007, axis: F, split: test, turns: [{user: "作業中に音楽を聴くのって集中できると思う?"}], tool: {use: none}}
