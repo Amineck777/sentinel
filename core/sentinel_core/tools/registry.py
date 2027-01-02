@@ -14,7 +14,15 @@ from typing import Any, Protocol
 
 from sentinel_core.db import now_iso
 from sentinel_core.tools.approval import ApprovalGate, ApprovalPolicy, Decision
-from sentinel_core.tools.base import Tool, ToolContext, ToolResult, ToolSpec, needs_approval
+from sentinel_core.tools.base import (
+    AskBack,
+    PreparedTool,
+    Tool,
+    ToolContext,
+    ToolResult,
+    ToolSpec,
+    needs_approval,
+)
 
 log = logging.getLogger("sentinel.tools")
 
@@ -87,6 +95,8 @@ class ToolRegistry:
         - 承認が要る道具(needs_approval)は、承認ゲートでマスターの答えを待ってから動かす。
           やめて・時間切れなら動かさず、status を declined / timeout / cancelled にする
         - ゲートが無ければ、承認の要る道具は動かさず blocked にする
+        - prepare を持つ道具は、承認の前に引数の中身を確定させる(ADR 0133)。確定できなければ
+          何もせず、status を missing にして返す(呼んだ側が聞き返す)
         - 外部の文を返したツールなら、ctx に汚れの印を付ける(同じターンの後のツールに効く)
         """
         tool = self._tools.get(tool_id)
@@ -106,6 +116,15 @@ class ToolRegistry:
             )
             self._record(spec, args, ctx, result, "blocked", started_at, t0)
             return result
+        if isinstance(tool, PreparedTool):
+            try:
+                args = json.loads(json.dumps(tool.prepare(args), ensure_ascii=False))
+            except AskBack as e:  # 何もしていないので、記録には残さない
+                return ToolResult(ok=False, status="missing", missing=e.missing)
+            except ValueError as e:  # 中身がおかしい(終わりが始まりより前 など)
+                result = ToolResult(ok=False, error=str(e), status="error")
+                self._record(spec, args, ctx, result, "error", started_at, t0)
+                return result
         level = self.policy.level(spec)
         granted = self.gate.session_granted(spec, ctx) if self.gate else False
         if needs_approval(spec, ctx, level, session_granted=granted):
@@ -123,6 +142,7 @@ class ToolRegistry:
         else:
             result, status = await self._execute(tool, args, ctx)
         result.status = status
+        result.args = args
         if result.external:
             ctx.tainted = True
         self._record(spec, args, ctx, result, status, started_at, t0, approval_id)

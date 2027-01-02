@@ -36,6 +36,7 @@
 | [0130](0130-memory-tuning-export-knowledge.md) | 記憶の調整:実際の記憶で測ってから直し、Markdown は片道の書き出し、手元の資料は記憶と別の「知識」にする | Accepted |
 | [0131](0131-memory-backup.md) | 記憶のバックアップ:毎日まるごと ZIP にして別のディスクへ写し、戻すのは次の起動で行う | Accepted |
 | [0132](0132-encrypted-offsite-copy.md) | PC の外へのコピー:週1回、合言葉で暗号化した1ファイルを選んだフォルダへ置く(初めはオフ) | Accepted |
+| [0133](0133-app-tools-and-mcp.md) | ほかのアプリの操作:外の道具は少数の日本語の道具に包み直し、話に出たアプリの分だけを見せる | Accepted |
 
 Proposed はロードマップで決めた方針で、作者の確認後に Accepted に変える。
 0102〜0104 はまだ着手していない(作るときに中身を確かめて Accepted にする)。

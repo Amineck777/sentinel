@@ -353,6 +353,7 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8765/v1/affect" -Headers $h | ConvertTo
 | `router_enabled` | true | 振り分け役(道具を使うかを LLM に聞く係)を使うか。false なら道具は一切使わない | 誤って道具を選ぶのが続き、すぐ止めたいとき |
 | `call_mode` | router | 道具の選び方。今は router だけ(native は書いても router で動く) | 26B など関数呼び出しが安定するモデルにしてから native を作る |
 | `action_words` | [] | 振り分け役を呼ぶきっかけに足す言葉(書き足し・場所を聞く言葉は 2026-12-12 に標準へ追加済み)。標準の一覧は `core/sentinel_core/agent/tool_step.py` の `_ACTION_WORDS` | 頼んだのに道具を使わない → その言い回しを足す |
+| `app_words` | {} | つなぐアプリ(`calendar` / `music`)の話だと気づく言葉に足すもの。標準の一覧は `core/sentinel_core/agent/tool_groups.py` の `APP_WORDS`。アプリの言葉が出た発言では、そのアプリの道具だけを振り分け役に見せる(ADR 0133) | アプリのことを頼んだのに道具を使わない → その言い回しを足す |
 | `router_history_turns` | 4 | 振り分け役に見せる直近の発言の数 | 「それ消して」が通じない → 増やす。古い話の道具を選ぶ → 減らす |
 | `result_chars` | 1500 | 道具の結果(ファイルの中身など)を返事の材料に渡す文字数 | 要約が途中で切れる → 増やす(`num_ctx` を押し出さない範囲で) |
 | `files_default_root` | "" | ファイルの道具の既定のフォルダ。空ならドキュメント\エヴァ(初めて使うときに作る) | 別のドライブに置きたいとき。歯車でフォルダを決めたらそちらが優先 |

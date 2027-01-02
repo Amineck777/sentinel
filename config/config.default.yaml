@@ -91,6 +91,7 @@ tools:                                # 道具と承認(docs/adr/0123)。道具�
   router_enabled: true                # 振り分け役(道具を使うかを LLM に聞く係)。false なら道具を使わない
   call_mode: "router"                 # 道具の選び方。今は router だけ(native は 26B にしてから)
   action_words: []                    # 振り分け役を呼ぶきっかけに足したい言葉(例: ["片付けて"])
+  app_words: {}                       # つなぐアプリの話だと気づく言葉を足す(例: {music: ["ジャズ"], calendar: ["シフト"]})
   router_history_turns: 4             # 振り分け役に見せる直近の発言の数
   result_chars: 1500                  # 道具の結果を返事の材料に渡す文字数の上限
   files_default_root: ""              # ファイルの道具の既定のフォルダ。空ならドキュメント\エヴァ(歯車で決めたフォルダが優先)

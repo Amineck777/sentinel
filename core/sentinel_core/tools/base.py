@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 
 class Risk(StrEnum):
@@ -130,8 +130,13 @@ class ToolResult:
     error: str | None = None
     external: bool = False
     # 実行の結末(tool_calls.status と同じ: ok / error / blocked / declined / timeout / cancelled)。
-    # ToolRegistry.run が入れる。道具自身は入れなくてよい
+    # ToolRegistry.run が入れる。道具自身は入れなくてよい。
+    # missing は、中身を確定できず何もしなかったとき(記録には残さない)
     status: str = "ok"
+    # 実際に使った引数(prepare で確定したあと)と、missing のときに聞き返す引数の名前。
+    # どちらも ToolRegistry.run が入れる
+    args: dict[str, Any] | None = None
+    missing: list[str] = field(default_factory=list)
 
 
 class Tool(Protocol):
@@ -141,6 +146,29 @@ class Tool(Protocol):
     def spec(self) -> ToolSpec: ...
 
     async def run(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult: ...
+
+
+class AskBack(Exception):
+    """中身を確定できないので、マスターに聞き返してほしい(prepare が投げる)。
+
+    missing は聞き返す引数の名前。勝手に決めて実行しないために使う。
+    """
+
+    def __init__(self, *missing: str) -> None:
+        super().__init__("・".join(missing))
+        self.missing = list(missing)
+
+
+@runtime_checkable
+class PreparedTool(Protocol):
+    """承認の前に、引数の中身を確定させる道具(ADR 0133)。作りたい道具だけが持つ。
+
+    「火曜」のような言葉のまま承認を聞くと、許可した日と実際の日がずれるかもしれない。
+    先に「1月5日(火) 15:00」まで計算し、カードの文・許可のハッシュ・実行に同じ中身を使う。
+    prepare は計算だけをする(外への書き込みはしない。まだ許可をもらっていないため)。
+    """
+
+    def prepare(self, args: dict[str, Any]) -> dict[str, Any]: ...
 
 
 def needs_approval(

@@ -7,7 +7,8 @@
 流れ:
 1. 前ふるい(wants): 「開いて」「消して」「メモして」「〜分後」などの動きの言葉があるときだけ進む。
    ふつうの雑談では何もしない(1〜2 秒の問い合わせを足さないため)
-2. 振り分け(choose): オンの道具の宣言と直近の会話だけを見せて、{tool, args, missing} を答えさせる。
+2. 振り分け(choose): オンの道具のうち話に出たアプリの分(tool_groups.py)の宣言と、直近の会話だけを
+   見せて、{tool, args, missing} を答えさせる。
    長期記憶や内面メモは見せない
 3. 確かめ: 必須の引数が足りなければ道具は使わず、エヴァが聞き返す(返事の欄にそう書く)
 4. 実行(run): ToolRegistry.run。承認が要る道具はここで画面に聞いて待つ
@@ -26,6 +27,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from sentinel_core.agent.tool_groups import ToolGroups
 from sentinel_core.llm.client import LLMClient
 from sentinel_core.llm.json_reply import json_object
 from sentinel_core.tools.approval_lines import approval_line
@@ -57,7 +59,7 @@ _JAPANESE = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
 # 「何かをした・しておく」と言い切る言い方。道具を使っていないターンで見つけたら言い直しを足す
 _CLAIM = re.compile(
     r"(作成|作り|作っ|書き込み|書き足し|記述|保存|入力|追記|移動|移し|起動|開き|削除|消し|設定|"
-    r"かけ|送り|捨て)(い?たしました|しました|ました|ておきました|ておきます|ておきますね|しておきます)"
+    r"かけ|送り|捨て|登録|追加|入れ|再生|停止|止め)(い?たしました|しました|ました|ておきました|ておきます|ておきますね|しておきます)"
     r"|完了(です|しました|いたしました)"
 )
 
@@ -172,6 +174,7 @@ class ToolStep:
         *,
         enabled: bool = True,
         extra_words: Sequence[str] = (),
+        groups: ToolGroups | None = None,
         history_turns: int = 4,
         result_chars: int = 1500,
         now: Any = None,
@@ -181,6 +184,8 @@ class ToolStep:
         self.enabled = enabled
         # config の tools.action_words(足したい動きの言葉)
         self._extra = [w for w in extra_words if w]
+        # 話に出たアプリの道具だけにしぼる係(ADR 0133)
+        self._groups = groups or ToolGroups()
         self._history_turns = history_turns
         self._result_chars = result_chars
         self._now = now or datetime.now  # テストで時刻を固定するため
@@ -207,13 +212,17 @@ class ToolStep:
             return False
         if any_text or _ACTION_WORDS.search(content):
             return True
+        # つないだアプリの言葉(「明日の予定は?」「この曲なに?」)。動きの言葉が無くても聞く
+        if self._groups.apps_in(content, self.specs()):
+            return True
         return any(w in content for w in self._extra)
 
     async def choose(
         self, history: Sequence[dict[str, Any]], *, model: str | None = None
     ) -> ToolChoice | None:
         """振り分け役に聞く。使わない・答えが読めない・知らない道具なら None。"""
-        specs = {s.id: s for s in self.specs()}
+        said = [str(m["content"]) for m in history if m["role"] == "user"]
+        specs = {s.id: s for s in self._groups.narrow(self.specs(), said)}
         system = ROUTER_PROMPT.format(
             now=f"{self._now():%Y年%m月%d日 %H:%M}",
             tools="\n".join(_spec_line(s) for s in specs.values()),
@@ -250,6 +259,13 @@ class ToolStep:
         if choice.missing:
             return ToolOutcome(choice)
         result = await self._registry.run(choice.spec.id, choice.args, ctx)
+        if result.args is not None:
+            # 実際に使った中身(「火曜」→「1月5日(火)」)で、返事の材料と画面の文を作る
+            choice.args = result.args
+        if result.status == "missing":
+            # 中身を確定できなかった(日付が読めないなど)。引数が足りないのと同じく聞き返す
+            choice.missing = list(result.missing)
+            return ToolOutcome(choice)
         return ToolOutcome(choice, result)
 
     def fixed_line(self, outcome: ToolOutcome, lines: dict[str, str] | None) -> str | None:
